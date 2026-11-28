@@ -57,7 +57,7 @@ final class Schema2SavingThrowRules {
         if (check.mode() == CheckMode.AUTO_FAILURE)
             return check.firstD20() == null && check.secondD20() == null && check.blessingEffectKey() == null
                     && check.blessingD4() == null && check.total() == 0 && !check.success();
-        if (!validDie(check.firstD20(), 20) || (check.advantage() != check.disadvantage()) != (check.secondD20() != null)
+        if (check.mode() != CheckMode.ROLL || !validDie(check.firstD20(), 20) || (check.advantage() != check.disadvantage()) != (check.secondD20() != null)
                 || check.secondD20() != null && !validDie(check.secondD20(), 20)
                 || (check.blessingEffectKey() == null ? check.blessingD4() != null : !validDie(check.blessingD4(), 4)))
             return false;

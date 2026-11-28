@@ -54,19 +54,20 @@ final class Schema2SaveDamageRules {
             defenses(roster,b,ref);
         }
     }
-    static void prepareSpell(Map<UUID,Context> roster,Battle b,UUID caster,CastInput input,Set<UUID> knownPositions) {
+    static TargetSetProof prepareSpellArea(Map<UUID,Context> roster,Battle b,UUID caster,int direction,Set<UUID> knownPositions) {
         if(b.status()!=Status.ACTIVE)throw invalid("S2_SPELL_AREA_SCENE");
         if(b.environmentZones().stream().anyMatch(z->z.endedOperationId()==null))throw invalid("S2_SPELL_AREA_ANTIMAGIC_UNSUPPORTED");
         if(b.saveDamageBatches().size()>=128||b.activeFlow()==null&&b.version()>=Schema2CombatRules.MAX_FACTS-4
                 ||b.activeFlow()!=null&&b.activeFlow().frames().size()>=1024)throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
-        TargetSetProof proof=targets(roster,b,caster,input.coneDirection(),b.version());
+        TargetSetProof proof=targets(roster,b,caster,direction,b.version());
         prepareNestedObjectBoundary(roster,b,caster);
         // This scene has no independent flammable-object owner. Even a known ground item
         // cannot be ignored or guessed nonflammable; such a cone is rejected before payment.
         for(Context context:roster.values())for(var item:context.character().equipment())
             if("GROUND".equals(item.location())&&b.combatId().equals(item.groundCombatId())
-                    &&inside(proof.origin(),new Position(item.groundX(),item.groundY()),input.coneDirection()))throw invalid("S2_SPELL_OBJECT_EFFECT_UNSUPPORTED");
+                    &&inside(proof.origin(),new Position(item.groundX(),item.groundY()),direction))throw invalid("S2_SPELL_OBJECT_EFFECT_UNSUPPORTED");
         prepareTargets(roster,b,proof,knownPositions);
+        return proof;
     }
     private static void prepareNestedObjectBoundary(Map<UUID,Context> roster,Battle b,UUID caster) {
         Set<UUID> countercasters=reactionCasters(roster,b,Schema2SpellRules.COUNTERSPELL);
@@ -97,22 +98,26 @@ final class Schema2SaveDamageRules {
                 .map(Map.Entry::getKey).collect(java.util.stream.Collectors.toSet());
     }
     static SaveDamageBatch rollSpell(UUID operation,Map<UUID,Context> roster,Battle b,CastAttempt cast,UUID frame,Schema2ActionFlowRules.Roller dice) {
-        CastInput input=new CastInput(cast.castingRule(),cast.spell(),List.of(),null,cast.slotLevel(),null,cast.coneDirection());
-        prepareSpell(roster,b,cast.actorId(),input,null);
+        var proof=prepareSpellArea(roster,b,cast.actorId(),cast.coneDirection(),null);
         var state=roster.get(cast.actorId()).character();
-        var source=new SpellDamageSource(cast.frameKey(),cast.spell(),cast.slotLevel(),Math.floorDiv(state.abilities().get("ability.intelligence")-10,2),state.proficiencyBonus());
-        var proof=targets(roster,b,cast.actorId(),cast.coneDirection(),b.version());
+        var source=new SpellDamageSource(cast.frameKey(),cast.spell(),cast.slotLevel(),Math.floorDiv(state.abilities().get("ability.intelligence")-10,2),state.proficiencyBonus(),sculptedInArea(cast,proof));
         UUID batch=key(cast.frameKey(),"spell-save-damage");List<Integer> rolls=new ArrayList<>();
         if(!proof.targets().isEmpty())for(int i=0;i<source.diceCount();i++)rolls.add(dice.draw("SPELL_SHARED_DAMAGE",cast.actorId(),6));
         int total=rolls.stream().mapToInt(Integer::intValue).sum();
         SharedDamageRoll shared=rolls.isEmpty()?null:new SharedDamageRoll(key(batch,"shared-roll"),rolls,total,total);
         return new SaveDamageBatch(batch,frame,cast.actorId(),null,operation,b.turnNumber(),proof,
-                rolls.isEmpty()?BatchStatus.NO_TARGETS:BatchStatus.ROLLED,shared,List.of(),List.of(),List.of(),source);
+                BatchStatus.ROLLED,shared,List.of(),List.of(),List.of(),source);
+    }
+    static List<UUID> sculptedInArea(CastAttempt cast, TargetSetProof proof) {
+        if (cast.sculptSpells() == null) return List.of();
+        return proof.targets().stream().map(CreatureRef::creatureId)
+                .filter(cast.sculptSpells().targets()::contains).toList();
     }
     static void validateSpellSource(Map<UUID,Context> roster,Battle b,SaveDamageBatch batch) {
         var source=batch.spellSource();var cast=Schema2SpellRules.findCast(b,source.castFrameKey());
         if(batch.action()!=null||cast==null||cast.coneDirection()==null||!cast.actorId().equals(batch.sourceId())||!cast.spell().equals(source.spell())||cast.slotLevel()!=source.slotLevel()
-                ||!Objects.equals(cast.coneDirection(),batch.targetProof().direction()))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
+                ||!Objects.equals(cast.coneDirection(),batch.targetProof().direction())
+                ||!source.sculptedTargets().equals(sculptedInArea(cast,batch.targetProof())))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
         var context=roster.get(cast.actorId());var state=context.character();
         if(source.slotLevel()<1||source.slotLevel()>3||source.abilityModifier()!=Math.floorDiv(state.abilities().get("ability.intelligence")-10,2)||source.proficiencyBonus()!=state.proficiencyBonus()
                 ||context.material().projection().rules().stream().noneMatch(r->r instanceof FinalSpell s&&s.enabled()&&s.identity().equals(source.spell())&&Schema2SpellRules.BURNING_HANDS.equals(s.definition().algorithm())))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
@@ -144,6 +149,10 @@ final class Schema2SaveDamageRules {
         SaveDamageBatch batch=b.saveDamageBatches().stream().filter(v->v.frameKey().equals(c.leafKey())).findFirst().orElseThrow();
         var targets=batch.targetProof().targets();List<BatchCheck> checks=new ArrayList<>();List<DamagePacket> packets=new ArrayList<>();
         for(int i=0;i<targets.size();i++) {
+            if (batch.sculpted(i)) {
+                checks.add(sculptedSave(i,batch.difficultyClass()));
+                continue;
+            }
             CreatureRef ref=targets.get(i);var basis=Schema2SavingThrowRules.prepare(roster,b,ref,"ability.dexterity");
             checks.add(Schema2SavingThrowRules.resolve(basis,i,batch.spellSource()==null?"BREATH_DEX":"SPELL_DEX",ref.creatureId(),batch.difficultyClass(),dice));
         }
@@ -151,7 +160,7 @@ final class Schema2SaveDamageRules {
         List<MonsterInstance> monsters=new ArrayList<>(b.monsters());
         for(int i=0;i<targets.size();i++) {
             CreatureRef ref=targets.get(i);List<DefenseContribution> defenses=defenses(roster,b,ref);
-            int amount=damage(batch.sharedRoll().effectiveTotal(),checks.get(i).success(),defenses);
+            int amount=packetDamage(batch,checks.get(i),defenses);
             int hp,temp,max,afterHp,afterTemp;boolean dead;UUID packet=key(batch.batchKey(),"packet-"+i);
             if(ref.kind()==CreatureKind.CHARACTER) {
                 var ctx=roster.get(ref.creatureId());var old=ctx.character();hp=Math.toIntExact(old.hitPoints());temp=old.health().temporaryHitPoints();max=Math.toIntExact(old.maximumHitPoints());
@@ -201,7 +210,8 @@ final class Schema2SaveDamageRules {
         }
         for(UUID subject:failed)b=Schema2SpellRules.end(b,subject,"CONCENTRATION_SAVE_FAILED",facts);
         obligations.sort(Comparator.comparingInt(ConcentrationDamageObligation::targetOrdinal));
-        SaveDamageBatch completed=new SaveDamageBatch(batch.batchKey(),batch.frameKey(),batch.sourceId(),batch.action(),batch.releaseOperationId(),batch.releasedTurnNumber(),batch.targetProof(),BatchStatus.COMPLETED,batch.sharedRoll(),checks,packets,obligations,batch.spellSource());
+        var status = targets.isEmpty() ? BatchStatus.NO_TARGETS : BatchStatus.COMPLETED;
+        SaveDamageBatch completed=new SaveDamageBatch(batch.batchKey(),batch.frameKey(),batch.sourceId(),batch.action(),batch.releaseOperationId(),batch.releasedTurnNumber(),batch.targetProof(),status,batch.sharedRoll(),checks,packets,obligations,batch.spellSource());
         b=Schema2MonsterRules.with(b,b.monsters(),b.saveDamageBatches().stream().map(v->v.batchKey().equals(batch.batchKey())?completed:v).toList());
         b=Schema2ActionFlowRules.rebuild(b,b.combatants(),b.flows(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),before.version()+1);
         reconciled=Schema2OngoingEffectRules.reconcile(b,operation,1);b=Schema2OngoingEffectRules.withCauses(b,reconciled.causes());facts.addAll(reconciled.facts());
@@ -209,6 +219,18 @@ final class Schema2SaveDamageRules {
         var actions=new Schema2ActionFlowRules(new Schema2CombatRules());
         var after=batch.spellSource()==null?actions.afterBatch(operation,roster,b,batch.sourceId(),batch.frameKey(),dice):actions.afterSpellBatch(operation,roster,b,completed,dice);facts.addAll(after.facts());changes.addAll(after.healthChanges());
         return new Resolution(after.after(),changes,List.of(),facts);
+    }
+    private static BatchCheck sculptedSave(int ordinal, int dc) {
+        return new BatchCheck(ordinal,"SPELL_DEX","ability.dexterity",CheckMode.AUTO_SUCCESS,
+                null,null,0,0,false,false,null,null,dc,0,true);
+    }
+    static boolean validCheck(SaveDamageBatch batch, BatchCheck check, boolean areaSave) {
+        return areaSave && batch.sculpted(check.targetOrdinal())
+                ? sculptedSave(check.targetOrdinal(),batch.difficultyClass()).equals(check)
+                : Schema2SavingThrowRules.validResult(check);
+    }
+    static int packetDamage(SaveDamageBatch batch, BatchCheck save, List<DefenseContribution> defenses) {
+        return batch.sculpted(save.targetOrdinal()) ? 0 : damage(batch.sharedRoll().effectiveTotal(),save.success(),defenses);
     }
     static int damage(int shared,boolean saved,List<DefenseContribution> defenses) {
         long amount=saved?shared/2:shared;
@@ -223,19 +245,18 @@ final class Schema2SaveDamageRules {
                 .filter(d->d.damageType()==DamageType.FIRE&&d.qualifier()==MonsterDefenseQualifier.ALL).map(d->new DefenseContribution(m.monster(),d.kind().name())).toList();
     }
     static TargetSetProof targets(Map<UUID,Context> roster,Battle b,UUID source,int direction,long version) {
-        Position origin=actor(b,source).position();int[] dir=DIRECTIONS[direction];List<AreaCandidate> candidates=new ArrayList<>();List<CreatureRef> targets=new ArrayList<>();
+        Position origin=actor(b,source).position();List<AreaCandidate> candidates=new ArrayList<>();List<CreatureRef> targets=new ArrayList<>();
         for(var a:b.combatants()) {
             boolean monster=Schema2MonsterRules.isMonster(b,a.characterId());CreatureRef ref=new CreatureRef(monster?CreatureKind.MONSTER:CreatureKind.CHARACTER,a.characterId());
-            long x=(long)a.position().x()-origin.x(),y=(long)a.position().y()-origin.y(),dot=x*dir[0]+y*dir[1],cross=x*dir[1]-y*dir[0];
             boolean corpse=monster?Schema2MonsterRules.instance(b,a.characterId()).dead():roster.get(a.characterId()).character().health().dead();
-            boolean included=!corpse&&dot>0&&dot<=3L*(dir[0]*dir[0]+dir[1]*dir[1])&&2*Math.abs(cross)<=dot;
-            candidates.add(new AreaCandidate(ref,a.position(),included,corpse?"CORPSE_NOT_CREATURE":x==0&&y==0?"ORIGIN_EXCLUDED":included?"INSIDE_CONE":"OUTSIDE_CONE"));if(included)targets.add(ref);
+            boolean included=!corpse&&inside(origin,a.position(),direction);
+            candidates.add(new AreaCandidate(ref,a.position(),included,corpse?"CORPSE_NOT_CREATURE":a.position().equals(origin)?"ORIGIN_EXCLUDED":included?"INSIDE_CONE":"OUTSIDE_CONE"));if(included)targets.add(ref);
         }
         Comparator<CreatureRef> order=Comparator.comparing(CreatureRef::kind).thenComparing(CreatureRef::creatureId,(a,z)-> {int high=Long.compareUnsigned(a.getMostSignificantBits(),z.getMostSignificantBits());return high!=0?high:Long.compareUnsigned(a.getLeastSignificantBits(),z.getLeastSignificantBits());});
         targets.sort(order);candidates.sort(Comparator.comparing(AreaCandidate::creature,order));
         return new TargetSetProof(SPACE_POLICY,version,origin,direction,candidates,targets);
     }
-    private static boolean inside(Position origin,Position target,int direction) {
+    static boolean inside(Position origin,Position target,int direction) {
         int[] dir=DIRECTIONS[direction];long x=(long)target.x()-origin.x(),y=(long)target.y()-origin.y(),dot=x*dir[0]+y*dir[1],cross=x*dir[1]-y*dir[0];
         return dot>0&&dot<=3L*(dir[0]*dir[0]+dir[1]*dir[1])&&2*Math.abs(cross)<=dot;
     }

@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import static com.dndtool.service.Schema2ChannelDivinityRules.MAX_HEALING_POOL;
+import static com.dndtool.service.Schema2CombatState.MAX_SCULPT_TARGETS;
 
 /** Run-scoped transport authority. Every access and Host mutation shares the storage monitor. */
 public final class PlayerGatewayService {
@@ -30,7 +31,8 @@ public final class PlayerGatewayService {
     private final Map<String, Session> sessions = new HashMap<>();
     private record Writer(String sessionToken, String connection) { }
     private record IssuedCandidate(PlayerCandidateFactory.Candidate candidate, String receiptKey,
-                                   Map<String, PlayerCandidateFactory.HealingTarget> healingTargets) { }
+                                   Map<String, PlayerCandidateFactory.HealingTarget> healingTargets,
+                                   Map<String, PlayerCandidateFactory.SculptTarget> sculptTargets) { }
     private final Map<UUID, Writer> writers = new HashMap<>();
     private final List<Proposal> proposals = new ArrayList<>();
     private final Map<String,JsonObject> adjudications = new HashMap<>();
@@ -124,6 +126,7 @@ public final class PlayerGatewayService {
                 case "command" -> {
                     if (input.has("route")) fields(input, "connectionId", "candidateId", "precondition", "requestId", "route");
                     else if (input.has("allocations")) fields(input, "connectionId", "candidateId", "precondition", "requestId", "allocations");
+                    else if (input.has("sculptedTargets")) fields(input, "connectionId", "candidateId", "precondition", "requestId", "sculptedTargets");
                     else fields(input, "connectionId", "candidateId", "precondition", "requestId");
                     AccessSnapshot access = authorize(session, true);
                     String writer = text(input, "connectionId"), candidateId = text(input, "candidateId"), precondition = text(input, "precondition"), requestId = uuid(input, "requestId");
@@ -181,10 +184,28 @@ public final class PlayerGatewayService {
             input.add("command", CampaignDomainCodec.toJson(healingCommand(issued.healingTargets(), character, request.get("allocations"))));
         } else if (route != null) {
             input.add("command", CampaignDomainCodec.toJson(routeCommand(route, character, request.get("route"))));
-        } else if (request.has("route") || request.has("allocations")) {
+        } else if (request.has("sculptedTargets") && !issued.sculptTargets().isEmpty()) {
+            input.getAsJsonObject("command").getAsJsonObject("castInput")
+                    .add("sculptedTargets", sculptSelection(issued.sculptTargets(), request.get("sculptedTargets")));
+        } else if (request.has("route") || request.has("allocations") || request.has("sculptedTargets")) {
             throw denied(400, "PLAYER_INVALID_REQUEST");
         }
         return input;
+    }
+
+    private static JsonArray sculptSelection(Map<String, PlayerCandidateFactory.SculptTarget> targets, JsonElement selection) {
+        if (!selection.isJsonArray()) throw denied(400, "PLAYER_INVALID_REQUEST");
+        JsonArray submitted = selection.getAsJsonArray();
+        if (submitted.size() > MAX_SCULPT_TARGETS) throw denied(400, "PLAYER_INVALID_REQUEST");
+        Set<String> seen = new HashSet<>();
+        for (JsonElement element : submitted) {
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()
+                    || !targets.containsKey(element.getAsString()) || !seen.add(element.getAsString()))
+                throw denied(400, "PLAYER_INVALID_REQUEST");
+        }
+        JsonArray selected = new JsonArray();
+        targets.forEach((key, target) -> { if (seen.contains(key)) selected.add(target.id().toString()); });
+        return selected;
     }
 
     private static Command healingCommand(Map<String, PlayerCandidateFactory.HealingTarget> targets,
@@ -338,8 +359,10 @@ public final class PlayerGatewayService {
                     String id = token();
                     Map<String, PlayerCandidateFactory.HealingTarget> healingTargets = new LinkedHashMap<>();
                     for (var target : candidate.healingTargets()) healingTargets.put(token(), target);
+                    Map<String, PlayerCandidateFactory.SculptTarget> sculptTargets = new LinkedHashMap<>();
+                    for (var target : candidate.sculptTargets()) sculptTargets.put(token(), target);
                     choices.put(id, new IssuedCandidate(candidate, receiptKey(session, id, session.precondition),
-                            Collections.unmodifiableMap(healingTargets)));
+                            Collections.unmodifiableMap(healingTargets), Collections.unmodifiableMap(sculptTargets)));
                 }
                 session.candidates = Collections.unmodifiableMap(new LinkedHashMap<>(choices));
             }
@@ -376,6 +399,19 @@ public final class PlayerGatewayService {
                     });
                     selection.add("targets", targets);
                     choice.add("preserveLife", selection);
+                }
+                if (!authorized.sculptTargets().isEmpty()) {
+                    JsonObject selection = new JsonObject();
+                    selection.addProperty("limit", MAX_SCULPT_TARGETS);
+                    JsonArray targets = new JsonArray();
+                    authorized.sculptTargets().forEach((key, target) -> {
+                        JsonObject row = new JsonObject();
+                        row.addProperty("key", key);
+                        row.addProperty("name", target.name());
+                        targets.add(row);
+                    });
+                    selection.add("targets", targets);
+                    choice.add("sculptSpells", selection);
                 }
                 candidates.add(choice);
             }

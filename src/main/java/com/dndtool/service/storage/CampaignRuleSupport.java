@@ -130,6 +130,12 @@ public final class CampaignRuleSupport {
                 if (definition.level() > fighter.supportedMaximumLevel()) throw unsupported("FEATURE_RANGE");
                 continue;
             }
+            if (SCULPT_SPELLS_ALGORITHM.equals(definition.executionAlgorithm())) {
+                if (enabled(rules, FinalSubclass.class).stream().noneMatch(subclass ->
+                        subclass.identity().equals(definition.owner()) && subclass.definition().ownerClass().equals(wizard.ownerClass())))
+                    throw unsupported("FEATURE_OWNER");
+                continue;
+            }
             if (CHAMPION_IMPROVED_CRITICAL_ALGORITHM.equals(definition.executionAlgorithm())) {
                 if (enabled(rules, FinalSubclass.class).stream().noneMatch(subclass ->
                         subclass.identity().equals(definition.owner()) && subclass.definition().ownerClass().equals(fighter.ownerClass())))

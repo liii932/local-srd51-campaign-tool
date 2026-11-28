@@ -13,9 +13,14 @@ import static com.dndtool.service.Schema2CombatState.*;
 public final class PlayerCandidateFactory {
     public record ExplorationRoute(int x, int y, int maxSteps, int stepCostFeet, Integer width, Integer height) { }
     public record HealingTarget(UUID id, String name, int maximum, boolean own) { }
+    public record SculptTarget(UUID id, String name) { }
     public record Candidate(String id, String label, String characterId, String action, JsonObject input,
-                            ExplorationRoute route, List<HealingTarget> healingTargets) {
-        public Candidate { input = input.deepCopy(); healingTargets = List.copyOf(healingTargets); }
+                            ExplorationRoute route, List<HealingTarget> healingTargets, List<SculptTarget> sculptTargets) {
+        public Candidate {
+            input = input.deepCopy();
+            healingTargets = List.copyOf(healingTargets);
+            sculptTargets = List.copyOf(sculptTargets);
+        }
         @Override public JsonObject input() { return input.deepCopy(); }
     }
     private static final int MAX_CHOICES = 1024;
@@ -120,7 +125,7 @@ public final class PlayerCandidateFactory {
                 }
                 factory.attacks(actor, visible, visibleMonsters);
                 factory.attackReplacements(actor, visible);
-                factory.moves(actor); factory.spells(actor, visible);
+                factory.moves(actor); factory.spells(actor, visible, player);
             } else if (battle.status() == Status.EXPLORATION) {
                 if (CampaignParticipationCommands.permitted(domain, actor, "EXPLORATION_MOVE")) {
                     factory.add(Command.action(Kind.DROP_PRONE, actor), label(Kind.DROP_PRONE));
@@ -129,7 +134,7 @@ public final class PlayerCandidateFactory {
                 }
                 if (CampaignParticipationCommands.permitted(domain, actor, "END_CONCENTRATION")) factory.add(Command.action(Kind.END_CONCENTRATION, actor), "结束专注");
                 // Spell use in exploration must be explicitly granted for this exact scene.
-                if (CampaignParticipationCommands.permitted(domain, actor, "CHARACTER_COMMAND")) factory.spells(actor, visible);
+                if (CampaignParticipationCommands.permitted(domain, actor, "CHARACTER_COMMAND")) factory.spells(actor, visible, player);
             }
         }
         return List.copyOf(result);
@@ -163,16 +168,16 @@ public final class PlayerCandidateFactory {
         input.add("command", CampaignDomainCodec.toJson(command)); add(result, label, character.id(), "character-command", input);
     }
     private static void add(List<Candidate> result, String label, UUID actor, String action, JsonObject input) {
-        add(result, label, actor, action, input, null, List.of());
+        add(result, label, actor, action, input, null, List.of(), List.of());
     }
     private static void add(List<Candidate> result, String label, UUID actor, String action, JsonObject input,
-            ExplorationRoute route, List<HealingTarget> healingTargets) {
+            ExplorationRoute route, List<HealingTarget> healingTargets, List<SculptTarget> sculptTargets) {
         if (result.size() >= MAX_CHOICES) return;
         JsonObject identity = new JsonObject(); identity.addProperty("action", action); identity.addProperty("actor", actor.toString()); identity.add("input", input);
         if (!healingTargets.isEmpty()) identity.addProperty("selection", Kind.PRESERVE_LIFE.name());
         String id = CampaignJson.digest("DND-PLAYER-CANDIDATE", CampaignJson.canonical(identity));
         if (result.stream().noneMatch(c -> c.id().equals(id)))
-            result.add(new Candidate(id, label, actor.toString(), action, input, route, healingTargets));
+            result.add(new Candidate(id, label, actor.toString(), action, input, route, healingTargets, sculptTargets));
     }
     private static String locationLabel(String value) { return switch (value) { case "MAIN_HAND" -> "主手"; case "OFF_HAND" -> "副手"; case "BOTH_HANDS" -> "双手"; default -> "穿戴"; }; }
     private static String label(Kind kind) { return switch (kind) {
@@ -203,15 +208,18 @@ public final class PlayerCandidateFactory {
                 return result;
             });
         }
-        void add(Command command, String label) {
-            if (result.size() >= MAX_CHOICES) return;
+        private boolean canOffer(Command command) {
+            if (result.size() >= MAX_CHOICES) return false;
             try {
                 Set<UUID> knownPositions = visibleOccupants(command.actorId());
                 CampaignDomainCommands.preflightGrid(domain, command, sharedScene, knownPositions::contains);
                 rules.preflightCandidate(UUID.randomUUID(), roster, battle, command, knownPositions);
             }
-            catch (StorageException | IllegalArgumentException unavailable) { return; }
-            addPrepared(command, label);
+            catch (StorageException | IllegalArgumentException unavailable) { return false; }
+            return true;
+        }
+        void add(Command command, String label) {
+            if (canOffer(command)) addPrepared(command, label);
         }
         private void addPrepared(Command command, String label) {
             if (result.size() >= MAX_CHOICES) return;
@@ -226,7 +234,7 @@ public final class PlayerCandidateFactory {
             return input;
         }
         void preserveLife(UUID actor, UUID member) {
-            var audience = PlayerCampaignProjection.healingAudience(domain, member, battle, actor);
+            var audience = PlayerCampaignProjection.visibleCreatureAudience(domain, member, battle, actor);
             var owned = PlayerCampaignProjection.owned(domain, member);
             var targets = CampaignCombatView.preserveLifeTargets(roster, battle).entrySet().stream()
                     .filter(target -> audience.contains(target.getKey()))
@@ -234,7 +242,7 @@ public final class PlayerCandidateFactory {
                             PlayerCampaignProjection.combatantName(domain, target.getKey()), target.getValue(), owned.contains(target.getKey())))
                     .toList();
             if (!targets.isEmpty()) PlayerCandidateFactory.add(result, label(Kind.PRESERVE_LIFE), actor,
-                    "combat-command", combatInput(), null, targets);
+                    "combat-command", combatInput(), null, targets, List.of());
         }
         void route(UUID actor) {
             Schema2ExplorationRules.MoveBudget budget;
@@ -246,7 +254,7 @@ public final class PlayerCandidateFactory {
             var route = new ExplorationRoute(budget.start().x(), budget.start().y(), budget.maxSteps(), budget.stepCostFeet(),
                     sharedScene ? scene.width() : null, sharedScene ? scene.height() : null);
             PlayerCandidateFactory.add(result, budget.stepCostFeet() == 10 ? "规划探索匍匐路线" : "规划探索移动路线",
-                    actor, "combat-command", combatInput(), route, List.of());
+                    actor, "combat-command", combatInput(), route, List.of(), List.of());
         }
         void relationChoices(Set<UUID> own, Set<UUID> visible) {
             int hiddenSources = 0;
@@ -350,7 +358,7 @@ public final class PlayerCandidateFactory {
                 addPrepared(choice.command(actor), PlayerCampaignProjection.ruleName(domain, choice.spell()) + " · " + name);
             }
         }
-        void spells(UUID actor, Set<UUID> visible) {
+        void spells(UUID actor, Set<UUID> visible, UUID member) {
             var state = roster.get(actor).character();
             List<UUID> targets = visible.stream().filter(roster::containsKey).sorted().toList();
             for (var rule : domain.material().rules()) {
@@ -370,8 +378,20 @@ public final class PlayerCandidateFactory {
                     for (RuleIdentity spell : state.spellbook().prepared()) {
                         var definition = domain.material().rules().stream().filter(r -> r.identity().equals(spell) && r instanceof FinalSpell).map(r -> (FinalSpell) r).findFirst().orElseThrow().definition();
                         if (!definition.algorithm().equals(Schema2SpellRules.BURNING_HANDS)) continue;
-                        for (int level = 1; level <= 3; level++) for (int direction = 0; direction < 8; direction++)
-                            add(Command.cast(actor, new CastInput(casting.identity(), spell, List.of(), null, level, null, direction)), definition.displayName() + " · 方向 " + direction + " · " + level + "环");
+                        var audience = PlayerCampaignProjection.visibleCreatureAudience(domain, member, battle, actor);
+                        for (int level = 1; level <= 3; level++) for (int direction = 0; direction < 8; direction++) {
+                            var cast = new CastInput(casting.identity(), spell, List.of(), null, level, null, direction);
+                            var command = Command.cast(actor, cast);
+                            if (!canOffer(command)) continue;
+                            String label = definition.displayName() + " · " + DIRECTIONS[(direction + 2) % 8] + " · " + level + "环";
+                            var sculptTargets = Schema2SpellRules.sculptSpellTargets(roster, battle, actor, cast).stream()
+                                    .filter(audience::contains)
+                                    .map(id -> new SculptTarget(id, PlayerCampaignProjection.combatantName(domain, id)))
+                                    .toList();
+                            JsonObject input = combatInput();
+                            input.add("command", CampaignDomainCodec.toJson(command));
+                            PlayerCandidateFactory.add(result, label, actor, "combat-command", input, null, List.of(), sculptTargets);
+                        }
                     }
                 }
             }

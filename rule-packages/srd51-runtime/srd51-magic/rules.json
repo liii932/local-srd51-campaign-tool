@@ -49,7 +49,7 @@
       "rule_key": "feature.sculpt_spells"
     },
     "display_name": "Sculpt Spells",
-    "description": "Catalog metadata only. This finite application profile does not acquire or execute this class or subclass feature.",
+    "description": "A Wizard who chooses Evocation at level 2 may protect up to two visible creatures within first-rank Burning Hands. Chosen creatures automatically succeed on the Dexterity save and take no damage.",
     "source_page": 54,
     "owner": {
       "kind": "rule",
@@ -58,9 +58,9 @@
       "rule_key": "subclass.evocation"
     },
     "level": 2,
-    "feature_kind": "OPTION",
-    "execution_mode": "BLOCKED",
-    "execution_algorithm": "BLOCKED_DOWNSTREAM_SYSTEM_V1"
+    "feature_kind": "FEATURE",
+    "execution_mode": "AUTOMATIC",
+    "execution_algorithm": "SRD_2014_SCULPT_SPELLS_V1"
   },
   {
     "identity": {

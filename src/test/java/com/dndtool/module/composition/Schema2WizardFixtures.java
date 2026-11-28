@@ -18,6 +18,7 @@ public final class Schema2WizardFixtures {
     public static final RuleIdentity WIZARD_PROGRESSION=id("character.class_progression","progression.wizard"), SPELLCASTING=id("character.feature","feature.wizard_spellcasting");
     public static final RuleIdentity SLOT1=id("character.resource","resource.wizard.slot1"), SLOT2=id("character.resource","resource.wizard.slot2"), SLOT3=id("character.resource","resource.wizard.slot3");
     public static final RuleIdentity EVOCATION=id("character.subclass","subclass.evocation"), ENVIRONMENT=id("adventure.environment","environment.antimagic_zone");
+    public static final RuleIdentity SCULPT_SPELLS = id("character.feature", SCULPT_SPELLS_FEATURE_KEY);
     public static final RuleIdentity SHIELD=spell("shield"), COUNTERSPELL=spell("counterspell");
     public static final List<String> METADATA=List.of("alarm","burning_hands","charm_person","color_spray","comprehend_languages","detect_magic","disguise_self","expeditious_retreat","false_life","feather_fall","find_familiar","fog_cloud","grease","mage_armor","magic_missile","sleep","thunderwave");
     public static final List<RuleIdentity> INITIAL_BOOK=List.of(SHIELD,spell("alarm"),spell("burning_hands"),spell("charm_person"),spell("color_spray"),spell("comprehend_languages"));
@@ -35,7 +36,7 @@ public final class Schema2WizardFixtures {
         rows.add(feature(SPELLCASTING,WIZARD,1,"AUTOMATIC","SRD_2014_WIZARD_SPELLCASTING_V1"));
         rows.add(feature(id("character.feature","feature.arcane_recovery"),WIZARD,1,"BLOCKED","SRD_2014_WIZARD_ARCANE_RECOVERY_V1"));
         rows.add(feature(id("character.feature","feature.evocation_savant"),EVOCATION,2,"BLOCKED","SRD_2014_EVOCATION_SAVANT_V1"));
-        rows.add(feature(id("character.feature","feature.sculpt_spells"),EVOCATION,2,"BLOCKED","SRD_2014_SCULPT_SPELLS_V1"));
+        rows.add(feature(SCULPT_SPELLS, EVOCATION, 2, "AUTOMATIC", SCULPT_SPELLS_ALGORITHM));
         for(var pair:List.of(Map.entry(SLOT1,"1:2,2:3,3-20:4"),Map.entry(SLOT2,"3:2,4-20:3"),Map.entry(SLOT3,"5:2,6-20:3"))) {
             var resource=def(pair.getKey(),52);resource.add("owner_class",jsonIdentity(WIZARD));resource.addProperty("maximum_profile",pair.getValue());resource.addProperty("recovery_profile","1-20:LONG_REST");resource.addProperty("execution_mode","AUTOMATIC");rows.add(resource);
         }

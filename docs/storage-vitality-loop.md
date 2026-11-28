@@ -99,13 +99,13 @@ runtime 的作者源在 `rule-packages/srd51-runtime/`，资源在
 
 | 包 | 角色与直接依赖 |
 |---|---|
-| `srd51_runtime@16` | base，语言、工具、熟练、角色来源、步行速度与休息等基础 |
-| `srd51_characters@18` | extension，直接依赖 `srd51_runtime@16`，声明牧师二级授予、法术位与共享引导神力，短弓、箭、武器熟练与攻击配置，游荡者专精、偷袭、灵巧动作，以及战士 Defense、Second Wind、Action Surge、Extra Attack 和勇士 Improved Critical |
-| `srd51_magic@22` | extension，直接依赖前两包，含骷髅短剑和短弓、地精弯刀和短弓、灵巧逃脱，以及法师和牧师的戏法来源和法术参数 |
-| `dm_runtime_house_rules@33` | 标准组合的第四成员，extension，直接依赖 `srd51_runtime@16` |
-| `dm_runtime_house_rules@34` | 家规组合的第四成员，extension，直接依赖 `srd51_runtime@16` 与 `srd51_characters@18` |
+| `srd51_runtime@17` | base，语言、工具、熟练、角色来源、步行速度与休息等基础 |
+| `srd51_characters@19` | extension，直接依赖 `srd51_runtime@17`，声明牧师二级授予、法术位与共享引导神力，短弓、箭、武器熟练与攻击配置，游荡者专精、偷袭、灵巧动作，以及战士 Defense、Second Wind、Action Surge、Extra Attack 和勇士 Improved Critical |
+| `srd51_magic@23` | extension，直接依赖前两包，含骷髅短剑和短弓、地精弯刀和短弓、灵巧逃脱，以及法师和牧师的戏法来源、法术参数与二级塑能学派的法术塑形 |
+| `dm_runtime_house_rules@35` | 标准组合的第四成员，extension，直接依赖 `srd51_runtime@17` |
+| `dm_runtime_house_rules@36` | 家规组合的第四成员，extension，直接依赖 `srd51_runtime@17` 与 `srd51_characters@19` |
 
-标准组合选择家规 @33，变体选择 @34。变体允许运动等技能临时搭配其他属性，并把运动的默认属性改为感知。
+变体允许运动等技能临时搭配其他属性，并把运动的默认属性改为感知。
 同一变体把石工知识从双倍熟练改为三倍、固定直接伤害从 6 改为 3、工匠背景固定语言从矮人语改为侏儒语。说明见[变体指南](../rule-packages/srd51-runtime/dm-runtime-check-variant/package-guide.md)。
 
 一个专属包缺失或与清单不符时，依赖它的内置组合返回 `BUNDLED_RULES_UNAVAILABLE`。三个共享包中任一损坏会影响两组。
@@ -118,7 +118,7 @@ runtime 的作者源在 `rule-packages/srd51-runtime/`，资源在
 或局部键合并外部内容。新建与文件打开按绑定的原包重组。标准组合使用应用随附字节，自定义组合使用本机接受的原包。打开时逐项比对全部冻结材料。
 最多两份上下文缓存以完整不可变材料为键，损坏规则行或链不能借相同摘要绕过校验。
 改变成员、版本或规则解释必须新建战役，不在历史上热改规则。
-冻结材料使用解释标识 `DND_CAMPAIGN_SCHEMA_2_V9`；读取时拒绝不匹配的解释标识和缺失字段。
+冻结材料使用解释标识 `DND_CAMPAIGN_SCHEMA_2_V10`；读取时拒绝不匹配的解释标识和缺失字段。
 数据来源、许可、确定性构建和完整限制见[包指南](../rule-packages/srd51-runtime/package-guide.md)。
 
 Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 2 级、Wizard 到 5 级。`character-create` 默认用
@@ -146,8 +146,8 @@ Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 2 级�
 [精通重击](rules/schema-2-improved-critical.md)由真实子职业授予驱动，普通近战与短弓，以及近战 OA 与 Ready
 选中 19 或 20 时重击；未决反应与原骰沿完整文件保留。战士正常升到职业 5 级
 获得[额外攻击](rules/schema-2-extra-attack.md)，单职业战士可在自己回合的一个 Attack 动作内
-执行至多两次已支持的武器或替代攻击。其余未接入的 Fighter 特性和 Evocation Savant/Sculpt Spells
-保留为 `OPTION` 目录，选择的 Champion/Evocation 身份仍保留。Wizard Spellcasting、
+执行至多两次已支持的武器或替代攻击。其余未接入的 Fighter 特性与 Evocation Savant 保留为 `OPTION` 目录。二级塑能学派法师取得法术塑形。一环燃烧之手的宣告、保护选择、完整区域、共享伤害骰与逐人裁定随战役保存。[法术塑形](rules/schema-2-spell-save-damage.md#法术塑形)
+Wizard Spellcasting、
 Arcane Recovery 和一级 Life profile 由各自施法和休息消费者解释。
 Grappler 仅保留阻断元数据，不允许在当前 SQLite 运行中获得；缺少执行 owner 的自动影响失败关闭。
 

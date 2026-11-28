@@ -31,7 +31,7 @@ final class Schema2ActionFlowRules {
         require(c.meleeInput()==null&&(c.dragInput()==null||c.kind()==Kind.MOVE),"S2_COMBAT_COMMAND");
         if(b.activeFlow()!=null)for(CastAttempt cast:b.activeFlow().casts())if(cast.status()==CastStatus.PENDING&&cast.coneDirection()!=null
                 &&areaInterruption(roster,b,cast)==null&&b.saveDamageBatches().stream().noneMatch(v->v.spellSource()!=null&&v.spellSource().castFrameKey().equals(cast.frameKey())))
-            Schema2SaveDamageRules.prepareSpell(roster,b,cast.actorId(),new CastInput(cast.castingRule(),cast.spell(),List.of(),null,cast.slotLevel(),null,cast.coneDirection()),knownPositions);
+            Schema2SaveDamageRules.prepareSpellArea(roster,b,cast.actorId(),cast.coneDirection(),knownPositions);
         if (b.activeFlow() != null) for (CastAttempt cast : b.activeFlow().casts()) {
             if (cast.status() != CastStatus.PENDING || cast.slotLevel() != 0
                     || spellAttackStarted(b.activeFlow(), cast.frameKey())) continue;
@@ -1012,7 +1012,7 @@ final class Schema2ActionFlowRules {
             }
             if(invocation==Invocation.ROOT&&b.status()==Status.ACTIVE)spendAction(subject);
             if(prepared.concentration()||readyKey!=null)endConcentration(subject,"REPLACED_BY_CONCENTRATION");
-            casts.add(new CastAttempt(id,subject,prepared.castingIdentity(),input.spell(),input.targets(),prepared.slotResource(),input.slotLevel(),input.materialItemId(),List.of(),prepared.concentration()?0:prepared.healingModifier(),0,0,null,CastStatus.PENDING,input.targetCastFrameKey(),readyKey,input.coneDirection()));
+            casts.add(new CastAttempt(id,subject,prepared.castingIdentity(),input.spell(),input.targets(),prepared.slotResource(),input.slotLevel(),input.materialItemId(),List.of(),prepared.concentration()?0:prepared.healingModifier(),0,0,null,CastStatus.PENDING,input.targetCastFrameKey(),readyKey,input.coneDirection(),null,prepared.sculptSpells()));
             if(readyKey!=null) {ReadyPreparation r=Schema2ActionFlowRules.ready(b,readyKey);ready(new ReadyPreparation(r.readyKey(),r.actorId(),r.declaredTurnNumber(),r.expiresAtTurnNumber(),r.input(),r.status(),id,null));holder(new ConcentrationHolder(subject,ConcentrationKind.READY_SPELL,readyKey));}
             if(open(id,TriggerKind.CAST_BEFORE_COMPLETION,subject,null,null,0,0))return;completeCast(id,false);
         }
@@ -1023,7 +1023,7 @@ final class Schema2ActionFlowRules {
             b=rebuild(b,b.combatants(),all,b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.version());
         }
         CastAttempt castResult(CastAttempt c,CastStatus status,List<Integer> healing,int requested,int applied,UUID effect) {
-            return new CastAttempt(c.frameKey(),c.actorId(),c.castingRule(),c.spell(),c.targets(),c.slotResource(),c.slotLevel(),c.materialItemId(),healing,c.healingModifier(),requested,applied,effect,status,c.targetCastFrameKey(),c.readyKey(),c.coneDirection());
+            return new CastAttempt(c.frameKey(),c.actorId(),c.castingRule(),c.spell(),c.targets(),c.slotResource(),c.slotLevel(),c.materialItemId(),healing,c.healingModifier(),requested,applied,effect,status,c.targetCastFrameKey(),c.readyKey(),c.coneDirection(),null,c.sculptSpells());
         }
         String algorithm(CastAttempt c) {return roster.get(c.actorId()).material().projection().rules().stream().filter(FinalSpell.class::isInstance).map(FinalSpell.class::cast).filter(s->s.enabled()&&s.identity().equals(c.spell())).findFirst().orElseThrow(()->invalid("S2_SPELL_UNAVAILABLE")).definition().algorithm();}
         void completeCast(UUID id,boolean release) {
@@ -1093,10 +1093,9 @@ final class Schema2ActionFlowRules {
             SaveDamageBatch batch=Schema2SaveDamageRules.rollSpell(operation,roster,snapshot(),cast,frame,dice);
             addFrame(FrameKind.SAVE_DAMAGE,frame,cast.frameKey(),Invocation.CONTINUATION,Stage.SAVE_DAMAGE_ROLLED);
             set(new Frame(frame,cast.frameKey(),FrameKind.SAVE_DAMAGE,batch.batchKey(),Invocation.CONTINUATION,
-                    batch.status()==BatchStatus.NO_TARGETS?FrameStatus.RUNNABLE:FrameStatus.PENDING,Stage.SAVE_DAMAGE_ROLLED,null,null));
+                    FrameStatus.PENDING,Stage.SAVE_DAMAGE_ROLLED,null,null));
             List<SaveDamageBatch> batches=new ArrayList<>(b.saveDamageBatches());batches.add(batch);b=Schema2MonsterRules.with(b,b.monsters(),batches);
-            facts.add(new CombatFact("SPELL_SAVE_DAMAGE_RELEASED",cast.actorId(),batch.batchKey(),batch.status()==BatchStatus.NO_TARGETS?"NO_TARGETS":null));
-            if(batch.status()==BatchStatus.NO_TARGETS)finishSpellBatch(batch);
+            facts.add(new CombatFact("SPELL_SAVE_DAMAGE_RELEASED",cast.actorId(),batch.batchKey(),null));
         }
         void finishSpellBatch(SaveDamageBatch batch) {
             stage(batch.frameKey(),FrameStatus.TERMINAL,Stage.SAVE_DAMAGE_COMPLETED,null,null);

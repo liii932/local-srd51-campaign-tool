@@ -92,7 +92,7 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | Rogue / Thief（[39—41](../references/srd-5.1/pages/page-039.md)） | 单职业 1–2 级的专精、每回合偷袭和灵巧动作已接入，另有 Stroke of Luck 资源协议 | 更高等级的偷袭骰阶与新增专精、Uncanny Dodge、Evasion、Reliable Talent、Blindsense/Elusive、Thief 特性和 Stroke of Luck 的使用时机仍待采用 | [游荡者规则与恢复](schema-2-rogue.md)、[检定](#foundation)、[战斗](#combat) |
 | Sorcerer / Draconic（[42—45](../references/srd-5.1/pages/page-042.md)） | Font of Magic 资源协议 | 已知施法/戏法、sorcery point↔slot 转换、全部 Metamagic 的授权/成本/变换、Sorcerous Restoration、Draconic Resilience/Elemental Affinity/飞行/Draconic Presence 未闭合 | [成长](#growth)、[施法](#spells)；不得把任意参数当 Metamagic。 |
 | Warlock / Fiend（[46—51](../references/srd-5.1/pages/page-046.md)） | 旧元数据/获得；Pact Magic/Mystic Arcanum 特殊资源阻断 | Pact 分池/短休/已知、Pact Boon 的真实实体、各 Invocation、Eldritch Master、临时 HP/骰后加值/Fiendish Resilience/Hurl Through Hell 均缺执行与恢复 | [成长](#growth)保守阻断未接恢复义务；施法/宠物/武器/效果须分别消费。 |
-| Wizard / Evocation（[52—54](../references/srd-5.1/pages/page-052.md)） | 单职业 1—5 级法术书学习/准备、Shield/Counterspell 及已知 Fire Bolt；其他学习条目有元数据 | Arcane Recovery 已接入[有限内部恢复](schema-2-arcane-recovery.md)；Evocation Savant 抄录、Sculpt Spells、Potent Cantrip/Empowered/Overchannel、仪式、其余戏法、Spell Mastery/Signature Spells、六级以上成长/施法仍缺 | [施法](#spells)、[休息](#rest)；恢复须证明实际短休、每日标记、slot 选择及原事实恢复，不能将资源填满作为替代。 |
+| Wizard / Evocation（[52—54](../references/srd-5.1/pages/page-052.md)） | 单职业 1—5 级法术书学习/准备、Shield/Counterspell、已知 Fire Bolt，以及二级塑能学派在一环燃烧之手上的法术塑形 | Arcane Recovery 已接入[有限内部恢复](schema-2-arcane-recovery.md)；Evocation Savant 抄录、其他适用法术与位阶的塑形、Potent Cantrip/Empowered/Overchannel、仪式、其余戏法、Spell Mastery/Signature Spells、六级以上成长/施法仍缺 | [施法](#spells)、[休息](#rest)；恢复须证明实际短休、每日标记、slot 选择及原事实恢复，不能将资源填满作为替代。 |
 
 ## 检定与骰子
 
@@ -204,7 +204,7 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | Bless（[122](../references/srd-5.1/pages/page-122.md)） | 有限类型化、真实一级 Life 授权、有限目标选择、成本/专注/d4 贡献 | 局部闭环；新增 save/attack 消费者必须显式消费有效贡献；不证明所有职业/升环/目标范围已支持 | [施法](#spells) |
 | Cure Wounds（[132](../references/srd-5.1/pages/page-132.md)） | 有限类型化、一级 Life、触及/组件/slot/d8+WIS+生命门徒 | 局部闭环；缺其他授权/升环、怪物类型例外及其他治疗/复活效果；不能把普通环境治疗当作施法 | [施法](#spells)、[健康](#foundation) |
 | Shield / Counterspell（[179](../references/srd-5.1/pages/page-179.md)、[131](../references/srd-5.1/pages/page-131.md)） | Wizard 已准备来源、准确反应窗口、AC 重判/有限自动反制、嵌套与一次成本 | 局部闭环；Magic Missile producer、四环以上 counter ability check/升环、未知施法来源与其他反应尚缺 | [施法](#spells)、[动作流](#combat) |
-| Burning Hands（[123](../references/srd-5.1/pages/page-123.md)） | **有限类型化／自动＋有限选择／局部闭环**：[真实法术来源消费者](schema-2-spell-save-damage.md)接入 Wizard 授权、一次成本、反制、完整锥形目标、共享 3d6/有限升环、DEX 半伤/防御、健康/专注、伤害后 Ready 与暂停直接恢复；旧元数据不升级 | 仅正常发声、双手空闲、未获得 Sculpt 的合同分支；点燃对象、活动抗魔、Ready 持有范围法术、探索施放和其他位阶仍阻断；未支持的嵌套对象风险在付款前拒绝 | [施法](#spells)、[共享伤害](#monsters) |
+| Burning Hands（[123](../references/srd-5.1/pages/page-123.md)） | **有限类型化／自动＋有限选择／局部闭环**：[真实法术来源消费者](schema-2-spell-save-damage.md)接入 Wizard 授权、一次成本、反制、完整锥形目标、共享 3d6/有限升环、DEX 半伤/防御、健康/专注、伤害后 Ready 与暂停直接恢复；旧元数据不升级 | 一环燃烧之手支持保护至多两名可见的其他生物。其余有限施放分支要求正常发声、双手空闲。点燃对象、活动抗魔、Ready 持有范围法术、探索施放和其他位阶仍阻断；未支持的嵌套对象风险在付款前拒绝 | [施法](#spells)、[共享伤害](#monsters) |
 | 其他瞬时伤害：法术攻击/单体 save/自动命中/多束（[114—194](../references/srd-5.1/pages/page-114.md)） | 元数据名单中的 Magic Missile 等仍拒绝执行；没有通用执行授权 | 须分别建攻击/命中/多束目标分配、每束或共享骰、伤害类型/升环、Shield 免伤、反应与完整后果；共享吐息不能替代 | [施法](#spells)扩展边界 |
 | 持续伤害/治疗/区域、光环、重复豁免（[114—194](../references/srd-5.1/pages/page-114.md)） | 无这些法术的闭合消费者 | 缺进入/离开/开始/结束触发、同回合频率、来源移动/失能、批量伤害及共同贡献 cut、结束/压制/到期/恢复 | [效果协议](#spells)为目标，不能按 Bless 实例结构推断完成 |
 | 控制/魅惑/恐惧/失明/睡眠/麻痹等（[114—194](../references/srd-5.1/pages/page-114.md)） | 部分名称可学习为元数据；具体效果未接入 | 缺各法术目标 gate/HP 池/重复豁免/受击解除、完整状态贡献/免疫、专注和跨场景期限；逐内容映射到上方状态族 | [施法](#spells)、状态表 |
@@ -252,7 +252,7 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | 闭合单元 | 现有实际 owner | 必须一起交付的边界 |
 |---|---|---|
 | 其余法术位特殊恢复 | 角色服务、休息规则、法术书规则及角色仓储 | 以已接入的有限 Arcane Recovery 为基础，扩展其余准确恢复来源；Natural Recovery 等仍须自己的资格、休息/日界、位阶选择和原事实恢复，不能借同类算法自动开放。 |
-| 范围法术的其余完整语义 | 战斗服务、施法规则、共享伤害规则、场景仓储 | 以有限 Burning Hands 为基础，分别接通点燃对象、Sculpt 选择、抗魔区域、Ready 持有及探索施放的真实 owner；每个新法术仍须自己的授权、成本、目标/伤害参数、反应与恢复闭环。 |
+| 范围法术的其余完整语义 | 战斗服务、施法规则、共享伤害规则、场景仓储 | 以有限 Burning Hands 为基础，分别接通点燃对象、其他位阶的塑形、抗魔区域、Ready 持有及探索施放的真实 owner；每个新法术仍须自己的授权、成本、目标/伤害参数、反应与恢复闭环。 |
 | 普通生物攻击与怪物 OA | 战斗规则/服务、怪物规则、动作流及装备/健康事实 | 已接入有限近战、短弓、逐步近战 OA 与狼啮咬的命中后豁免击倒。其余命中附带后果和 Multiattack 仍需独立执行与恢复边界。 |
 | 通用 save/对抗与 Grapple/Shove | 检定规则、战斗规则/服务、角色/场景仓储 | 受支持的战斗角色已接入目标选技能、替代一击、手位、拖带及失能解除。狼啮咬采用力量豁免。通用豁免、其他体型及专长各需自己的规则来源。 |
 | 条件 producer 与贡献 | 持续效果、健康、战斗/检定、施法 owner | 先按逐状态表闭合一个真实 producer、免疫、叠加/期限及所有受影响消费者，再扩展内容；不能用通用条件名称集合代替语义。 |

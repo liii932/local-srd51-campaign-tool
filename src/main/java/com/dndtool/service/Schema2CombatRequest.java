@@ -124,6 +124,11 @@ public record Schema2CombatRequest(UUID operationId, UUID combatId, UUID campaig
         for(UUID target:cast.targets())id(out,target);id(out,cast.materialItemId());out.writeInt(cast.slotLevel());id(out,cast.targetCastFrameKey());
         // Only the area branch writes a direction. Targeted spell inputs already identify their targets.
         if(cast.coneDirection()!=null){text(out,"S2_SPELL_CONE_DIRECTION_V1");out.writeInt(cast.coneDirection());}
+        if (!cast.sculptedTargets().isEmpty()) {
+            text(out,"S2_SPELL_SCULPT_TARGETS_V1");
+            out.writeInt(cast.sculptedTargets().size());
+            for (UUID target : cast.sculptedTargets()) id(out,target);
+        }
     }
     private static void entryIdentity(DataOutputStream out,com.dndtool.module.composition.Schema2CompositionKernel.EntryIdentity identity)throws IOException {
         ruleIdentity(out,identity.rule());text(out,identity.collectionKey());text(out,identity.moduleKey());text(out,identity.entryKey());

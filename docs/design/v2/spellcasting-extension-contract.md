@@ -19,7 +19,7 @@ producer、输入和消费接点，不建立第二个施法栈、效果栈、时
 Wizard 1—5 级已学且已准备的 Shield/Counterspell；`Schema2WizardSpellbookRules` 拥有
 真实学习、准备及长休标记；`Schema2ActionFlowRules.beginCast/applySpell` 连接付款、窗口、
 具体效果与 Ready。另有[有限 Burning Hands](../../rules/schema-2-spell-save-damage.md)
-真实入口及其一至三环共享伤害，受自己较窄的区域、装备和特性守卫。法师元数据名单
+覆盖战斗中的一至三环共享伤害。二级塑能学派的一环施法允许从锥形中选择保护对象，场景记录原始选择、共享骰和各目标的实际裁定。法师元数据名单
 可学习、可准备，不因此可执行。法术位、组件、目标和效果仍由这些有限 profile/算法约束。
 
 | 责任 | 目标 owner 与边界 |

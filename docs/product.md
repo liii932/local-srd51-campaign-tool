@@ -52,8 +52,9 @@ Wizard 到 5 级；成长、子职业身份、ASI、多职业前提/熟练、HP/
 [Improved Critical](rules/schema-2-improved-critical.md)经正常成长取得并由武器攻击消费者执行。
 单职业战士 1–6 级的 [Second Wind](rules/schema-2-second-wind.md)从一级创建取得，
 在本人战斗回合使用一次附赠动作和一次职业资源治疗，可同回合执行普通攻击。标准短休或长休恢复回气次数。
-其余未接入的 Fighter 特性与 Evocation Savant/Sculpt Spells 是可查的 `OPTION` 元数据，不自动获得；
-Wizard Spellcasting、Arcane Recovery 与一级 Life profile 则由真实消费者拥有。
+其余未接入的 Fighter 特性与 Evocation Savant 保留为目录选项。
+
+二级法师选择塑能学派并完成本级法术书学习后，可在施放已准备的一环燃烧之手时保护锥形内至多两名其他可见生物。受保护者自动豁免成功、承受零伤害。其余实际目标按共享火焰伤害和各自的敏捷豁免结算。[法术塑形](rules/schema-2-spell-save-damage.md#法术塑形)
 
 规则角色可在活动战斗中用本人 Attack 的一击擒抱或推撞，受擒者可用动作挣脱。两次攻击之间和拖带的反应停点均可保存重开。[近战控制](rules/schema-2-melee-control.md)
 

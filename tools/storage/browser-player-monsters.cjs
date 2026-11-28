@@ -14,7 +14,7 @@ const wolfName = '林地灰狼';
 async function main() {
   const [flag, storageRoot, scenario] = process.argv.slice(2);
   assert.ok(flag === '--fresh-root' && path.isAbsolute(storageRoot), 'Expected --fresh-root /absolute/disposable/player-store');
-  const scenarios = ['--movement', '--ranged', '--observation', '--surprise', '--cantrips', '--fighter', '--rogue', '--sneak-attack', '--channel-divinity'];
+  const scenarios = ['--movement', '--ranged', '--observation', '--surprise', '--cantrips', '--fighter', '--rogue', '--sneak-attack', '--channel-divinity', '--sculpt-spells', '--sculpt-spells-privacy'];
   assert.ok(scenario === undefined || scenarios.includes(scenario), 'Expected a scenario from ' + scenarios.join(', '));
   const ranged = scenario === '--ranged';
   const observation = scenario === '--observation';
@@ -24,8 +24,12 @@ async function main() {
   const rogueFeatures = scenario === '--rogue';
   const sneakAttack = scenario === '--sneak-attack';
   const channelDivinity = scenario === '--channel-divinity';
+  const sculptPrivacy = scenario === '--sculpt-spells-privacy';
+  const sculptSpells = scenario === '--sculpt-spells' || sculptPrivacy;
   const monsterName = channelDivinity ? '近处骷髅' : fighterFeatures || sneakAttack ? '林间地狱犬' : observation ? '林间哥布林' : ranged ? '林间骷髅' : wolfName;
   const hiddenUndeadName = '墙后骷髅';
+  const hiddenWolfName = '未揭示的原野狼';
+  const privateCharacterName = '不公开的斥候';
   const root = await fs.realpath(storageRoot);
   const repo = await fs.realpath(path.join(__dirname, '../..'));
   assert.ok(root !== repo && !root.startsWith(repo + path.sep));
@@ -51,7 +55,7 @@ async function main() {
     const field = (form, name) => host.locator('#' + form).locator('[name="' + name + '"]');
     const submit = form => host.locator('#' + form + ' button').click();
     const hostAction = async (action, trigger) => {
-      if (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack && !channelDivinity)
+      if (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack && !channelDivinity && !sculptSpells)
         return (await observeStorageAction(host, action, trigger, {})).body;
       // Participation polling can refresh the Host while a form submission is finishing.
       const [response] = await Promise.all([
@@ -157,7 +161,7 @@ async function main() {
     await host.goto(hostOrigin + '/host/storage');
     await waitForStorageReady(host);
     assert.equal((await readHost()).storage.state, 'IDLE');
-    const campaignName = channelDivinity ? '生命牧师引导神力验收' : sneakAttack ? '游荡者偷袭验收' : rogueFeatures ? '游荡者专精与灵巧动作验收'
+    const campaignName = sculptSpells ? '塑能法师法术塑形验收' : channelDivinity ? '生命牧师引导神力验收' : sneakAttack ? '游荡者偷袭验收' : rogueFeatures ? '游荡者专精与灵巧动作验收'
       : fighterFeatures ? '战士防御与动作如潮验收' : cantrips ? '已知戏法验收' : surprise ? '受惊与分组先攻验收'
       : observation ? '玩家观测与掩护验收' : ranged ? '玩家远程验收' : '玩家近战验收';
     await field('storage-create', 'name').fill(campaignName);
@@ -166,6 +170,10 @@ async function main() {
     const characters = channelDivinity ? [
       {name: '生命牧师', owner: 'class.cleric', known: ['spell.sacred_flame', 'spell.guidance', 'spell.light']},
       {name: '受伤旅伴', owner: 'class.fighter'}
+    ] : sculptSpells ? [
+      {name: '塑能法师', owner: 'class.wizard', known: ['spell.fire_bolt', 'spell.mage_hand', 'spell.prestidigitation']},
+      {name: '前排战士', owner: 'class.fighter'},
+      {name: privateCharacterName, owner: 'class.fighter'}
     ] : cantrips
       ? [
         {name: '巡林法师', owner: 'class.wizard', known: ['spell.fire_bolt', 'spell.mage_hand', 'spell.prestidigitation']},
@@ -227,7 +235,7 @@ async function main() {
       }
     }
     let weapon;
-    if (!cantrips && !rogueFeatures && !channelDivinity) {
+    if (!cantrips && !rogueFeatures && !channelDivinity && !sculptSpells) {
       await host.locator('[data-pane="actions"]').click();
       await field('domain-equipment', 'characterId').selectOption(fighters[0]);
       await field('domain-equipment', 'kind').selectOption('ITEM_ACQUIRED');
@@ -254,6 +262,8 @@ async function main() {
       .find(resource => resource.identity.ruleKey === 'resource.fighter.action_surge');
     const divinityResource = (domain, id) => card(domain, id).state.resources
       .find(resource => resource.identity.ruleKey === 'resource.channel_divinity');
+    const firstRankSlots = (domain, id) => card(domain, id).state.resources
+      .find(resource => resource.identity.ruleKey === 'resource.wizard.slot1');
     const wound = async (id, times) => {
       await host.locator('[data-pane="magic"]').click();
       const form = 'domain-health';
@@ -283,6 +293,35 @@ async function main() {
       await domainAction(equipment);
       await wound(cleric, 2);
       await wound(ally, 2);
+      await host.locator('[data-pane="world"]').click();
+    }
+    if (sculptSpells) {
+      const [wizard] = fighters, book = 'domain-spellbook', growth = 'domain-growth';
+      await host.locator('[data-pane="magic"]').click();
+      await field(book, 'characterId').selectOption(wizard);
+      await selectRule(book, 'castingRule', 'spellcasting.wizard');
+      await selectRules(book, 'learned', ['shield', 'burning_hands', 'alarm', 'charm_person', 'color_spray', 'comprehend_languages'].map(spell => `spell.${spell}`));
+      await selectRules(book, 'prepared', ['spell.shield', 'spell.burning_hands']);
+      const initial = (await domainAction(book)).campaign.domain;
+      assert.equal(card(initial, wizard).level, 1);
+      assert.equal(firstRankSlots(initial, wizard).current, 2);
+      await host.locator('[data-pane="growth"]').click();
+      await field(growth, 'characterId').selectOption(wizard);
+      await selectRule(growth, 'class', 'class.wizard');
+      await selectRule(growth, 'subclass', 'subclass.evocation');
+      const advanced = (await domainAction(growth)).campaign.domain;
+      assert.equal(card(advanced, wizard).level, 2);
+      assert.equal(card(advanced, wizard).state.features.find(feature => feature.feature.ruleKey === 'feature.sculpt_spells').acquiredAtClassLevel, 2);
+      assert.equal(firstRankSlots(advanced, wizard).current, 3);
+      assert.equal(firstRankSlots(advanced, wizard).maximum, 3);
+      await host.locator('[data-pane="magic"]').click();
+      await field(book, 'kind').selectOption('SPELLBOOK_ADVANCED');
+      await selectRules(book, 'learned', ['spell.detect_magic', 'spell.disguise_self']);
+      const learned = card((await domainAction(book)).campaign.domain, wizard).state;
+      assert.equal(learned.spellbook.learnedThroughLevel, 2);
+      assert.equal(learned.spellbook.learned.length, 8);
+      assert.deepEqual(learned.spellbook.prepared.map(spell => spell.ruleKey).sort(), ['spell.burning_hands', 'spell.shield']);
+      assert.deepEqual(learned.knownCantrips, card(initial, wizard).state.knownCantrips);
       await host.locator('[data-pane="world"]').click();
     }
     if (rogueFeatures) {
@@ -343,7 +382,8 @@ async function main() {
     await selectRule('domain-monster-create', 'monster', monsterKey);
     const created = await domainAction('domain-monster-create');
     const monster = created.campaign.domain.space.monsters.find(m => m.name === monsterName).id;
-    const placements = channelDivinity ? [[fighters[0], 1, 1, 0], [monster, 1, 5, 1], [fighters[1], 1, 3, 0]]
+    const placements = sculptSpells ? [[fighters[0], 3, 3, 0], [monster, 4, 3, 1], [fighters[1], 5, 4, 0], [fighters[2], sculptPrivacy ? 2 : 3, 2, 0]]
+      : channelDivinity ? [[fighters[0], 1, 1, 0], [monster, 1, 5, 1], [fighters[1], 1, 3, 0]]
       : sneakAttack ? [[fighters[0], 1, 1, 0], [monster, 2, 1, 1], [fighters[1], 2, 2, 0]]
       : cantrips ? [[fighters[0], 1, 1, 0], [monster, 4, 1, 1], [fighters[1], 1, 3, 0]]
       : observation ? [[fighters[0], 1, 1, 0], [monster, 3, 1, 1], [fighters[1], 1, 3, 0]]
@@ -352,6 +392,13 @@ async function main() {
     const secondWolfName = '营地灰狼';
     let secondWolf;
     let hiddenUndead;
+    let hiddenWolf;
+    if (sculptSpells) {
+      await field('domain-monster-create', 'name').fill(hiddenWolfName);
+      const createdWolf = await domainAction('domain-monster-create');
+      hiddenWolf = createdWolf.campaign.domain.space.monsters.find(m => m.name === hiddenWolfName).id;
+      placements.push([hiddenWolf, 5, 3, 1]);
+    }
     if (channelDivinity) {
       await field('domain-monster-create', 'name').fill(hiddenUndeadName);
       const result = await domainAction('domain-monster-create');
@@ -373,7 +420,7 @@ async function main() {
       secondWolf = wolves[1];
     }
     if (ranged) await field('domain-scene-create', 'width').fill('20');
-    if (channelDivinity) {
+    if (channelDivinity || sculptSpells) {
       await field('domain-scene-create', 'width').fill('8');
       await field('domain-scene-create', 'height').fill('8');
     }
@@ -417,7 +464,7 @@ async function main() {
     await host.getByText('共享给谁看', {exact: true}).click();
     await share('SCENE', scene, 'ALL');
     await share('MONSTER', monster, 'SELECTED', members[0]);
-    if (channelDivinity) await share('CHARACTER', fighters[1], 'SELECTED', members[0]);
+    if (channelDivinity || sculptSpells) await share('CHARACTER', fighters[1], 'SELECTED', members[0]);
     if (secondWolf) await share('MONSTER', secondWolf, 'SELECTED', members[0]);
     await attacker.locator('#player-shared li').filter({hasText: monsterName}).waitFor();
     await observer.locator('#player-shared').getByRole('heading', {name: '林间空地'}).waitFor();
@@ -457,6 +504,228 @@ async function main() {
       if (hideAllowed || blocksSight || cover !== 'NONE') assert.deepEqual(cell, {position: {x, y}, hideAllowed, blocksSight, cover});
       else assert.equal(cell, undefined);
     };
+    if (sculptSpells) {
+      const [wizard, ally, privateCharacter] = fighters;
+      const allyName = '前排战士', spellName = 'Burning Hands';
+      const spellLabel = direction => `${spellName} · ${direction} · 1环`;
+      const spellButton = direction => attacker.locator('#player-actions button').filter({hasText: spellLabel(direction)});
+      const combat = 'domain-combat', castForm = 'domain-cast';
+      const continueLabel = '继续结算当前行动';
+      const protectedRows = [{name: allyName, outcome: 'PROTECTED', damage: 0}, {name: monsterName, outcome: 'PROTECTED', damage: 0}];
+      const domain = () => state.campaign.domain;
+      const slots = () => firstRankSlots(domain(), wizard).current;
+      const batch = () => battle().saveDamageBatches.at(-1);
+      const history = () => domain().combats.find(entry => entry.current.combatId === scene);
+      const checkRedaction = value => {
+        const projection = JSON.stringify(value);
+        for (const secret of [privateCharacter, privateCharacterName, hiddenWolf, hiddenWolfName]) assert.ok(!projection.includes(secret), secret);
+        assert.doesNotMatch(projection, /targetProof|sharedRoll|SPELL_SHARED_DAMAGE|SPELL_DEX|saveCheckIndex/);
+      };
+      const comparableReceipt = ({requestId, ...receipt}) => receipt;
+      async function nextWizardTurn() {
+        await endTurn();
+        await advanceTo(wizard);
+      }
+      async function continueAsPlayer() {
+        const continued = await clickPlayerCommand(attacker, attacker.locator('#player-actions button').filter({hasText: continueLabel}), continueLabel);
+        state = await readHost();
+        return continued.receipt;
+      }
+      function assertSavedTargets(expected, protectedIds) {
+        const proof = batch().targetProof.targets.map(entry => entry.creatureId);
+        assert.deepEqual(proof.slice().sort(), expected.slice().sort());
+        assert.deepEqual(batch().spellSource.sculptedTargets.slice().sort(), protectedIds.slice().sort());
+        assert.equal(batch().sharedRoll.dice.length, 3);
+        for (const packet of batch().packets) {
+          const target = proof[packet.targetOrdinal], save = batch().checks[packet.saveCheckIndex];
+          if (protectedIds.includes(target)) {
+            assert.equal(save.mode, 'AUTO_SUCCESS');
+            assert.equal(save.success, true);
+            assert.equal(save.firstD20, null);
+            assert.equal(packet.damageAmount, 0);
+            assert.equal(packet.beforeHitPoints, packet.afterHitPoints);
+          } else {
+            if (packet.beforeHitPoints === 0) {
+              assert.equal(save.mode, 'AUTO_FAILURE');
+              assert.equal(save.firstD20, null);
+              assert.equal(save.success, false);
+            } else {
+              assert.equal(save.mode, 'ROLL');
+              assert.ok(save.firstD20 >= 1 && save.firstD20 <= 20);
+            }
+            assert.equal(packet.damageAmount, save.success ? Math.floor(batch().sharedRoll.rawTotal / 2) : batch().sharedRoll.rawTotal);
+          }
+        }
+      }
+      await advanceTo(wizard);
+      assert.equal(slots(), 3);
+      const ownCard = attacker.locator('#player-cards .character-card');
+      assert.ok((await readPlayer(attacker)).view.cards[0].features.includes('Sculpt Spells'));
+      if (sculptPrivacy) {
+        async function observedNorthCast(expectedTargets) {
+          await spellButton('北').waitFor();
+          const playerView = (await readPlayer(attacker)).view;
+          const option = playerView.candidates.find(candidate => candidate.label === spellLabel('北'));
+          assert.ok(option);
+          assert.equal(option.sculptSpells, undefined);
+          checkRedaction(playerView);
+          const declaration = await clickPlayerCommand(attacker, spellButton('北'), spellLabel('北'));
+          checkRedaction(declaration.receipt);
+          assert.equal(declaration.receipt.outcome, 'WAITING');
+          state = await readHost();
+          assert.deepEqual(batch().targetProof.targets.map(entry => entry.creatureId), expectedTargets);
+          const pendingView = (await readPlayer(attacker)).view;
+          checkRedaction(pendingView);
+          const continued = await continueAsPlayer();
+          assert.deepEqual(continued.burningHandsResult, {spell: spellName, targets: []});
+          return {declaration: comparableReceipt(declaration.receipt), pending: pendingView.pending,
+            actions: pendingView.candidates.map(candidate => candidate.label), continued: comparableReceipt(continued)};
+        }
+        const empty = await observedNorthCast([]);
+        assert.equal(batch().status, 'NO_TARGETS');
+        assert.equal(batch().sharedRoll, null);
+        await endTurn();
+        await advanceTo(privateCharacter);
+        await field(combat, 'kind').selectOption('MOVE');
+        await field(combat, 'path').fill('3,2');
+        state = await domainAction(combat);
+        assert.deepEqual(actor(privateCharacter).position, {x: 3, y: 2});
+        await advanceTo(wizard);
+        const hidden = await observedNorthCast([privateCharacter]);
+        assert.equal(batch().status, 'COMPLETED');
+        assert.ok(batch().packets[0].damageAmount > 0);
+        assert.deepEqual(empty, hidden);
+        await ownCard.locator('.burning-hands-result').filter({hasText: `${spellName} 已结算`}).waitFor();
+        assert.deepEqual((await readPlayer(attacker)).view.cards[0].lastBurningHands, {spell: spellName, targets: []});
+      } else {
+        await spellButton('东').waitFor();
+        const initialView = await readPlayer(attacker);
+        const option = initialView.view.candidates.find(candidate => candidate.label === spellLabel('东'));
+        assert.equal(initialView.view.candidates.filter(candidate => candidate.label.startsWith(spellName)).length, 8);
+        assert.deepEqual(option.sculptSpells.targets.map(target => target.name).sort(), [allyName, monsterName].sort());
+        assert.equal(option.sculptSpells.limit, 2);
+        checkRedaction(initialView.view);
+        const targets = option.sculptSpells.targets;
+        assert.ok(targets.every(target => Object.keys(target).sort().join(',') === 'key,name' && /^[A-Za-z0-9_-]{43}$/.test(target.key)));
+        const otherDirectionKey = initialView.view.candidates.find(candidate => candidate.label === spellLabel('东南'))
+          .sculptSpells.targets.find(target => target.name === allyName).key;
+        const before = (await readHost()).campaign.domain;
+        const credentials = {candidateId: option.id, precondition: option.precondition, connectionId: attackerConnection};
+        for (const sculptedTargets of [[privateCharacter], [hiddenWolf], [otherDirectionKey], [targets[0].key, targets[0].key], targets.map(target => target.key).concat(targets[0].key)]) {
+          const rejected = await postPlayer(attacker, 'command', {...credentials, requestId: crypto.randomUUID(), sculptedTargets}, attackerConnection, initialView.session.csrf);
+          assert.equal(rejected.code, 'PLAYER_INVALID_REQUEST');
+        }
+        assert.deepEqual((await readHost()).campaign.domain, before);
+        await spellButton('东').click();
+        const playerTargets = attacker.locator('#player-sculpt-targets');
+        const allyBox = playerTargets.getByRole('checkbox', {name: allyName});
+        const wolfBox = playerTargets.getByRole('checkbox', {name: monsterName});
+        await allyBox.check();
+        await wolfBox.check();
+        await attacker.locator('#player-sculpt-count').filter({hasText: '2 / 2'}).waitFor();
+        await allyBox.uncheck();
+        await attacker.locator('#player-sculpt-count').filter({hasText: '1 / 2'}).waitFor();
+        await allyBox.check();
+        const declared = await clickPlayerCommand(attacker, attacker.locator('#player-sculpt-submit'), spellLabel('东'));
+        assert.equal(declared.receipt.outcome, 'WAITING');
+        assert.deepEqual(declared.request.sculptedTargets.slice().sort(), targets.map(target => target.key).sort());
+        checkRedaction(declared.receipt);
+        state = await readHost();
+        assert.equal(history().events.at(-1).command.kind, 'CAST');
+        assert.deepEqual(history().events.at(-1).command.castInput.sculptedTargets.slice().sort(), [ally, monster].sort());
+        assert.deepEqual(battle().flows.at(-1).casts[0].sculptSpells.targets.slice().sort(), [ally, monster].sort());
+        assert.equal(batch().status, 'ROLLED');
+        assertSavedTargets([ally, monster, hiddenWolf], [ally, monster]);
+        assert.equal(slots(), 2);
+        assert.equal(actor(wizard).actionsRemaining, 0);
+        const duplicate = await postPlayer(attacker, 'command', declared.request, attackerConnection, initialView.session.csrf);
+        assert.equal(duplicate.code, 'PLAYER_VIEW_EXPIRED');
+        const {requestId, candidateId, precondition} = declared.request;
+        const verified = await postPlayer(attacker, 'receipt', {requestId, candidateId, precondition}, attackerConnection, initialView.session.csrf);
+        assert.deepEqual(verified.receipt, declared.receipt);
+        assert.deepEqual((await readHost()).campaign.domain, domain());
+
+        const retained = domain();
+        await hostAction('save', () => host.locator('#storage-save').click());
+        const ended = await hostAction('end', () => host.locator('#storage-end').click());
+        await host.locator('#storage-files').selectOption(ended.savedFile);
+        state = await hostAction('open', () => host.locator('#storage-open button[type="submit"]').click());
+        assert.deepEqual(domain(), retained);
+        await approvePlayers(members);
+        for (const [i, page] of seats.entries()) {
+          await page.locator('#player-table').waitFor();
+          assert.equal((await readPlayer(page)).session.playerKey, members[i]);
+        }
+        await takeControl(attacker);
+        await host.locator('[data-pane="combat"]').click();
+        const continued = await continueAsPlayer();
+        assert.deepEqual(continued.burningHandsResult, {spell: spellName, targets: protectedRows});
+        checkRedaction(continued);
+        assert.equal(batch().status, 'COMPLETED');
+        assertSavedTargets([ally, monster, hiddenWolf], [ally, monster]);
+        assert.deepEqual(batch().sharedRoll, retained.combats.find(entry => entry.current.combatId === scene).current.saveDamageBatches.at(-1).sharedRoll);
+        const protectedMonster = battle().monsters.find(entry => entry.monsterId === monster);
+        const initialMonster = retained.combats.find(entry => entry.current.combatId === scene).current.monsters.find(entry => entry.monsterId === monster);
+        assert.equal(protectedMonster.hitPoints, initialMonster.hitPoints);
+        assert.equal(card(domain(), ally).hitPoints, card(retained, ally).hitPoints);
+        assert.equal(slots(), 2);
+        await ownCard.locator('.burning-hands-result').filter({hasText: `${allyName} · 法术塑形 · 自动豁免成功`}).waitFor();
+        checkRedaction((await readPlayer(attacker)).view);
+        checkRedaction((await readPlayer(observer)).view);
+        await assertMonsterHiddenFromObserver();
+
+        await nextWizardTurn();
+        await selectRule(castForm, 'castingRule', 'spellcasting.wizard');
+        await selectRule(castForm, 'spell', 'spell.burning_hands');
+        await field(castForm, 'coneDirection').selectOption('0');
+        const hostTargets = host.locator('#domain-sculpt-targets');
+        const hostWolf = hostTargets.getByRole('checkbox', {name: monsterName, exact: true});
+        await hostWolf.check();
+        await field(castForm, 'coneDirection').selectOption('4');
+        await host.locator('#domain-sculpt-spells').waitFor({state: 'hidden'});
+        await field(castForm, 'coneDirection').selectOption('0');
+        assert.equal(await hostWolf.isChecked(), false);
+        await hostWolf.check();
+        state = await domainAction(castForm);
+        assert.equal(domain().roots.at(-1).actor.kind, 'DM');
+        assert.deepEqual(history().events.at(-1).command.castInput.sculptedTargets, [monster]);
+        const continueHost = host.getByRole('button', {name: '继续结算行动', exact: true});
+        state = await hostAction('domain', () => continueHost.click());
+        assert.equal(batch().status, 'COMPLETED');
+        assert.ok(batch().packets.some(packet => packet.damageAmount > 0));
+        await host.locator('.burning-hands-result').filter({hasText: `${monsterName} · 法术塑形 · 自动豁免成功 · 0 点伤害`}).waitFor();
+        assert.equal(slots(), 1);
+
+        await nextWizardTurn();
+        await spellButton('东南').click();
+        await allyBox.check();
+        await allyBox.uncheck();
+        await attacker.locator('#player-sculpt-count').filter({hasText: '0 / 2'}).waitFor();
+        const ordinary = await clickPlayerCommand(attacker, attacker.locator('#player-sculpt-submit'), spellLabel('东南'));
+        assert.deepEqual(ordinary.request.sculptedTargets, []);
+        assert.equal(ordinary.receipt.outcome, 'WAITING');
+        state = await readHost();
+        assert.deepEqual(history().events.at(-1).command.castInput.sculptedTargets, []);
+        const ordinaryResult = await continueAsPlayer();
+        assert.equal(ordinaryResult.burningHandsResult.spell, spellName);
+        assertSavedTargets([ally], []);
+        assert.equal(slots(), 0);
+        await nextWizardTurn();
+        const fireBolt = await playerCommand(`Fire Bolt · ${monsterName}`);
+        assert.ok(['HIT', 'MISS'].includes(fireBolt.cantripResult.outcome));
+        state = await readHost();
+        assert.equal(slots(), 0);
+        assert.equal(history().events.at(-1).command.castInput.slotLevel, 0);
+        assert.deepEqual(history().events.at(-1).resolution.ammunitionUses, []);
+        assert.equal(battle().flows.at(-1).attacks.length, 1);
+      }
+      await hostAction('end', () => host.locator('#storage-end').click());
+      assert.equal((await readHost()).storage.state, 'IDLE');
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify(sculptPrivacy ? {result: 'PASSED', playerSessions: seats.length, equalEmptyAndPrivateConeProjection: true}
+        : {result: 'PASSED', playerSessions: seats.length, protectedCounts: [2, 1, 0], pendingSaveReopened: true, duplicateChecked: true, fireBoltWithoutSlots: true}));
+      return;
+    }
     if (channelDivinity) {
       const [cleric, ally] = fighters;
       const preserve = '引导神力：维持生命', turn = '引导神力：驱散亡灵';

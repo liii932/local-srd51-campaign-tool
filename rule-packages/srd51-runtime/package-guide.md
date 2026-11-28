@@ -19,13 +19,13 @@ application that supports the saved mechanisms.
 
 | Module | Role | Exact direct dependencies | Content |
 | --- | --- | --- | --- |
-| `srd51_runtime` version `16` | base | none | Language/tool catalogs, bounded race/background sources, proficiencies, skill candidate sets, base walking speed, racial heavy-armor speed policy and rests |
-| `srd51_characters` version `18` | extension | `srd51_runtime=16` | Dwarf Stonecunning, Hill Dwarf Dwarven Toughness, Fighter, Rogue, Cleric and Wizard growth, Cleric Channel Divinity, resources, equipment, shared heavy-armor movement penalty, rolled, passive, group and opposed checks, Rogue Expertise, Sneak Attack and Cunning Action, health, melee and ranged weapon attacks, Fighter Defense, Second Wind, Action Surge and Extra Attack, and Champion Improved Critical |
-| `srd51_magic` version `22` | extension | `srd51_runtime=16`, `srd51_characters=18` | Selected spells, Cleric and Wizard cantrip choices, Life-domain/Wizard profiles, Arcane Recovery and selected monsters, including Goblin and Skeleton |
-| `dm_runtime_house_rules` version `33` | extension | `srd51_runtime=16` | Explicit DM antimagic area and fixed direct vital effects |
+| `srd51_runtime` version `17` | base | none | Language/tool catalogs, bounded race/background sources, proficiencies, skill candidate sets, base walking speed, racial heavy-armor speed policy and rests |
+| `srd51_characters` version `19` | extension | `srd51_runtime=17` | Dwarf Stonecunning, Hill Dwarf Dwarven Toughness, Fighter, Rogue, Cleric and Wizard growth, Cleric Channel Divinity, resources, equipment, shared heavy-armor movement penalty, rolled, passive, group and opposed checks, Rogue Expertise, Sneak Attack and Cunning Action, health, melee and ranged weapon attacks, Fighter Defense, Second Wind, Action Surge and Extra Attack, and Champion Improved Critical |
+| `srd51_magic` version `23` | extension | `srd51_runtime=17`, `srd51_characters=19` | Selected spells, Cleric and Wizard cantrip choices, Life-domain/Wizard profiles, Arcane Recovery, Sculpt Spells and selected monsters, including Goblin and Skeleton |
+| `dm_runtime_house_rules` version `35` | extension | `srd51_runtime=17` | Explicit DM antimagic area and fixed direct vital effects |
 
 The standard combination uses the order above. The check variant keeps the
-first three members and selects `dm_runtime_house_rules` version `34` as its
+first three members and selects `dm_runtime_house_rules` version `36` as its
 fourth member. Each reference retains its complete module and rule identity.
 Resolve references in the campaign's frozen `CampaignRuleContext`.
 
@@ -194,6 +194,13 @@ learning, preparation, ranks 1–3 and actual short-rest Arcane Recovery use the
 real consumers. Other cataloged Wizard spells are **metadata only**, usable for
 book learning/preparation but rejected by casting consumers.
 
+A single-class Wizard gains Sculpt Spells as a feature when choosing the
+School of Evocation at level 2. First-rank Burning Hands can protect up to two
+visible creatures in its cone. Each selected creature automatically succeeds
+and takes no damage. Other creatures in the cone make the usual Dexterity
+saves against the shared 3d6 fire damage, taking half on success. Upcast
+Burning Hands uses the ordinary resolution without protection choices.
+
 The class cantrip sources use `character.class_cantrips` and a dedicated
 `cantrips` entry collection. Clerics choose three of Guidance, Light, Sacred
 Flame and Thaumaturgy at first level. Wizards choose three of Fire Bolt, Light,
@@ -258,9 +265,7 @@ traits, dwarf poison defenses, background
 skill/feature effects, starting equipment packages, general cleric
 preparation, spell transcription, versatile/thrown weapon modes or full class
 feature execution. Defense is the supported Fighter Fighting Style option.
-Evocation Savant and Sculpt Spells
-are also catalog-only `OPTION` metadata and are not acquired, while the
-Evocation subclass identity is retained. Grappler is blocked acquisition
+Evocation Savant remains catalog-only `OPTION` metadata. Grappler is blocked acquisition
 metadata; its unresolved influence remains subject to the consumer rejection
 boundaries. These profiles do not claim complete standard fighter or Wizard
 builds. No consumer's rejection of unknown acquired influences is weakened.

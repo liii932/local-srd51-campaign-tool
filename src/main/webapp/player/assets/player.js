@@ -12,7 +12,7 @@
   let session = null, view = null, connectionId = '', pendingRequest = null, lastReceipt = null;
   storage.remove('connection');
   let readPromise = null, timer = null, failures = 0, submitting = false, synchronized = false, receiptUnresolved = false;
-  let candidates = [], routeDraft = null, healingDraft = null, pendingDetail = '';
+  let candidates = [], routeDraft = null, healingDraft = null, sculptDraft = null, pendingDetail = '';
   const directionSteps = [
     ['西北', -1, -1], ['北', 0, -1], ['东北', 1, -1], ['西', -1, 0],
     ['东', 1, 0], ['西南', -1, 1], ['南', 0, 1], ['东南', 1, 1]
@@ -84,7 +84,7 @@
     } finally { clearTimeout(timeout); }
   }
   function clearProjection() {
-    view = null; candidates = []; routeDraft = null; healingDraft = null; synchronized = false;
+    view = null; candidates = []; routeDraft = null; healingDraft = null; sculptDraft = null; synchronized = false;
     cardsRenderKey = sharedRenderKey = proposalsRenderKey = actionsRenderKey = pendingRenderKey = '';
     for (const id of ['player-cards', 'player-actions', 'player-shared', 'player-proposals', 'player-pending', 'player-proposal-character']) $(id).replaceChildren();
     $('player-table').hidden = true;
@@ -109,15 +109,23 @@
           if (!current || !canWrite()) return;
           if (current.route) {
             healingDraft = null;
+            sculptDraft = null;
             routeDraft = {candidate: current, trigger: button, steps: []};
             renderActions();
             directionButtons.find(option => !option.disabled)?.focus();
           } else if (current.preserveLife) {
             routeDraft = null;
+            sculptDraft = null;
             if (healingDraft?.candidate.id !== current.id)
               healingDraft = {candidate: current, trigger: button, amounts: new Map(), error: ''};
             renderActions();
             $('player-healing-targets').querySelector('input')?.focus();
+          } else if (current.sculptSpells) {
+            routeDraft = null;
+            healingDraft = null;
+            sculptDraft = {candidate: current, trigger: button};
+            renderActions();
+            $('player-sculpt-targets').querySelector('input')?.focus();
           } else sendCommand(current);
         }); container.append(button);
       }
@@ -125,6 +133,7 @@
     for (const button of container.querySelectorAll('button')) button.disabled = !canWrite();
     renderRoute();
     renderHealing();
+    renderSculptSpells();
     $('player-receipt-recovery').hidden = !pendingRequest?.receiptKey || session?.status !== 'APPROVED';
     $('player-close-receipt').disabled = !synchronized || submitting;
     $('player-proposal-form').querySelector('button').disabled = !synchronized || submitting || session?.status !== 'APPROVED' || !view?.cards?.length;
@@ -173,6 +182,35 @@
     return {allocations, total, valid: total >= 1 && total <= healingDraft.candidate.preserveLife.limit
       && inputs.every(input => input.validity.valid)};
   }
+  function renderSculptSpells() {
+    if (sculptDraft && !candidateInView(sculptDraft.candidate)) sculptDraft = null;
+    const candidate = sculptDraft?.candidate, list = $('player-sculpt-targets');
+    $('player-sculpt-spells').hidden = !candidate;
+    if (!candidate) {
+      list.replaceChildren();
+      list.dataset.candidate = '';
+      return;
+    }
+    const {targets, limit} = candidate.sculptSpells;
+    if (list.dataset.candidate !== candidate.id) {
+      list.dataset.candidate = candidate.id;
+      list.replaceChildren();
+      for (const target of targets) {
+        const label = element('label', '', target.name), input = element('input');
+        Object.assign(input, {type: 'checkbox', value: target.key});
+        label.prepend(input);
+        list.append(label);
+      }
+    }
+    const inputs = [...list.querySelectorAll('input')], count = inputs.filter(input => input.checked).length;
+    const available = canWrite();
+    const heading = candidate.label + ' · 法术塑形', summary = `已选 ${count} / ${limit} 名保护对象`;
+    if ($('player-sculpt-heading').textContent !== heading) $('player-sculpt-heading').textContent = heading;
+    if ($('player-sculpt-count').textContent !== summary) $('player-sculpt-count').textContent = summary;
+    $('player-sculpt-submit').disabled = !available || count > limit;
+    $('player-sculpt-cancel').disabled = submitting;
+    inputs.forEach(input => { input.disabled = !available || (!input.checked && count >= limit); });
+  }
   function routeStep(index) {
     const [, dx, dy] = directionSteps[index], route = routeDraft.candidate.route;
     const last = routeDraft.steps.at(-1) || route;
@@ -213,6 +251,11 @@
       COUNTERED: '被反制', INTERRUPTED: '被打断'}[result.outcome];
     return result.spell + ' · ' + outcome + (result.damage == null ? '' : ` · 实际伤害 ${result.damage}`)
       + (result.dropped ? ' · 击倒目标' : '');
+  }
+  function burningHandsResult(result) {
+    const outcomes = {PROTECTED: '法术塑形 · 自动豁免成功', SAVED: '豁免成功', FAILED_SAVE: '豁免失败'};
+    const targets = result.targets.map(target => `${target.name} · ${outcomes[target.outcome]} · ${target.damage} 点伤害`);
+    return [`${result.spell} 已结算`, ...targets].join(' · ');
   }
   function sneakAttackHit(result) {
     return `${result.critical ? '重击' : '命中'} · 攻击总值 ${result.attackTotal}`;
@@ -256,6 +299,7 @@
       listSection(content, '已知戏法', card.knownCantrips, item =>
         `${item.name}（${item.source} · ${item.executable ? '可施放' : '仅记录'}）`);
       if (card.lastCantrip) content.append(element('p', 'cantrip-result', cantripResult(card.lastCantrip)));
+      if (card.lastBurningHands) content.append(element('p', 'burning-hands-result', burningHandsResult(card.lastBurningHands)));
       listSection(content, '法术书', card.spellbook?.learned, item => String(item));
       article.append(top, stats, content); container.append(article);
     }
@@ -325,6 +369,7 @@
       let note = '上次收据：行动已完成。';
       if (lastReceipt.state === 'NOT_EXECUTED') note = '上次收据：确认未执行，旧请求已作废。';
       else if (lastReceipt.cantripResult) note = cantripResult(lastReceipt.cantripResult);
+      else if (lastReceipt.burningHandsResult) note = burningHandsResult(lastReceipt.burningHandsResult);
       else if (lastReceipt.channelDivinityResult) {
         const result = lastReceipt.channelDivinityResult, healing = result.option === 'PRESERVE_LIFE';
         const targets = result.targets.map(target => healing ? `${target.name} 恢复 ${target.amount} 点`
@@ -403,7 +448,7 @@
       return;
     }
     const submittedHealing = healingDraft;
-    synchronized = false; routeDraft = null; healingDraft = null; lastReceipt = null;
+    synchronized = false; routeDraft = null; healingDraft = null; sculptDraft = null; lastReceipt = null;
     pendingRequest = {requestId: crypto.randomUUID(), candidateId: candidate.id, precondition: candidate.precondition, receiptKey: candidate.receiptKey};
     if (!storage.set('pending', JSON.stringify(pendingRequest))) {
       forgetPending(); submitting = false; status('本次行动尚未提交', '浏览器无法保留操作查证凭据。请允许此站点的会话存储后重新同步。', 'warning', true); renderActions(); return;
@@ -456,6 +501,18 @@
     if (!healingDraft || !canWrite()) return;
     const {valid, allocations} = healingSelection();
     if (valid) sendCommand(healingDraft.candidate, {allocations});
+  });
+  $('player-sculpt-targets').addEventListener('change', renderSculptSpells);
+  $('player-sculpt-cancel').addEventListener('click', () => {
+    const trigger = sculptDraft?.trigger;
+    sculptDraft = null;
+    renderSculptSpells();
+    trigger?.focus();
+  });
+  $('player-sculpt-submit').addEventListener('click', () => {
+    if (!sculptDraft || !canWrite()) return;
+    const sculptedTargets = [...$('player-sculpt-targets').querySelectorAll('input:checked')].map(input => input.value);
+    if (sculptedTargets.length <= sculptDraft.candidate.sculptSpells.limit) sendCommand(sculptDraft.candidate, {sculptedTargets});
   });
   $('player-close-receipt').addEventListener('click', async () => {
     if (!synchronized || submitting || !pendingRequest?.receiptKey) return;

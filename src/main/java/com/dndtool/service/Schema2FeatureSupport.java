@@ -5,10 +5,12 @@ import com.dndtool.service.Schema2CharacterRuntime.ClassLevel;
 import com.dndtool.service.Schema2CharacterRuntime.ProficiencyState;
 import com.dndtool.service.Schema2CharacterRuntime.State;
 import com.dndtool.service.Schema2CharacterRuntime.SubclassState;
+import com.dndtool.service.storage.CampaignRuleContext;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import static com.dndtool.module.composition.Schema2CompositionKernel.*;
@@ -67,6 +69,14 @@ public final class Schema2FeatureSupport {
         return validate(material, state, "S2_COMBAT_FEATURE_UNSUPPORTED").cunningAction();
     }
 
+    public static Optional<RuleIdentity> sculptSpellsSource(CampaignRuleContext rules, State state) {
+        return sculptSpellsSource(rules.projection(), state);
+    }
+
+    static Optional<RuleIdentity> sculptSpellsSource(ProductionSchema2Projection material, State state) {
+        return Optional.ofNullable(validate(material, state, "S2_ACTIVE_FEATURE").sculptSpells());
+    }
+
     public static RuleIdentity rogueExpertiseFeature(ProductionSchema2Projection material, RuleIdentity characterClass) {
         return rogueFeature(material, characterClass, ROGUE_EXPERTISE_ALGORITHM, "S2_ROGUE_EXPERTISE_CHOICES");
     }
@@ -97,7 +107,7 @@ public final class Schema2FeatureSupport {
 
     private record SupportedFeatures(boolean extraAttack, boolean improvedCritical, RuleIdentity secondWindResource,
             boolean defense, RuleIdentity actionSurgeResource, boolean sneakAttack, boolean cunningAction,
-            ChannelDivinity channelDivinity) { }
+            ChannelDivinity channelDivinity, RuleIdentity sculptSpells) { }
 
     private static RuleIdentity fighterFeature(ProductionSchema2Projection material, RuleIdentity owner, String algorithm, String code) {
         return owner.ruleKey().equals("class.fighter") ? classFeature(material, owner, algorithm, code) : null;
@@ -139,6 +149,7 @@ public final class Schema2FeatureSupport {
         RuleIdentity defense = null;
         RuleIdentity actionSurgeResource = null;
         RuleIdentity expertise = null, sneakAttack = null, cunningAction = null;
+        RuleIdentity sculptSpells = null;
         Set<String> channelAlgorithms = new HashSet<>();
         for (var acquired : state.features()) {
             if (!seen.add(acquired.feature())) throw new IllegalArgumentException(code);
@@ -221,8 +232,12 @@ public final class Schema2FeatureSupport {
                             || !channelAlgorithms.add(feature.executionAlgorithm()))
                         throw new IllegalArgumentException(code);
                 }
+                case SCULPT_SPELLS_ALGORITHM -> {
+                    if (sculptSpells != null) throw new IllegalArgumentException(code);
+                    sculptSpells = feature.identity();
+                }
                 case Schema2SpellRules.CASTING_ALGORITHM, "SRD_2014_WIZARD_SPELLCASTING_V1",
-                        Schema2ArcaneRecoveryRules.ALGORITHM, "SRD_2014_EVOCATION_SAVANT_V1", "SRD_2014_SCULPT_SPELLS_V1" ->
+                        Schema2ArcaneRecoveryRules.ALGORITHM, "SRD_2014_EVOCATION_SAVANT_V1" ->
                     castingFeatures.add(feature);
                 default -> throw new IllegalArgumentException(code);
             }
@@ -247,9 +262,39 @@ public final class Schema2FeatureSupport {
                 throw new IllegalArgumentException(code);
         }
         if (!castingFeatures.isEmpty()) Schema2SpellRules.requireSupportedCastingFeatures(material, state, castingFeatures, code);
+        if (!Objects.equals(sculptSpells, expectedSculptSpells(material, state, code)))
+            throw new IllegalArgumentException(code);
         return new SupportedFeatures(extraAttack, improvedCritical, secondWindResource, defense != null,
                 actionSurgeResource, sneakAttack != null, cunningAction != null,
-                validateChannelDivinity(material, state, channelAlgorithms, code));
+                validateChannelDivinity(material, state, channelAlgorithms, code), sculptSpells);
+    }
+
+    private static RuleIdentity expectedSculptSpells(ProductionSchema2Projection material, State state, String code) {
+        var rules = material.projection().rules();
+        var definitions = rules.stream().filter(FinalFeature.class::isInstance).map(FinalFeature.class::cast)
+                .filter(row -> row.enabled() && declaresSculptSpells(row.definition())).toList();
+        if (definitions.isEmpty()) return null;
+        if (definitions.size() != 1) throw new IllegalArgumentException(code);
+        var feature = definitions.getFirst().definition();
+        if (!SCULPT_SPELLS_FEATURE_KEY.equals(feature.identity().ruleKey())
+                || !SCULPT_SPELLS_ALGORITHM.equals(feature.executionAlgorithm())
+                || feature.kind() != FeatureKind.FEATURE || feature.executionMode() != FeatureExecution.AUTOMATIC
+                || feature.level() != 2 || feature.sourcePage() != 54
+                || !EVOCATION_SUBCLASS_KEY.equals(feature.owner().ruleKey()))
+            throw new IllegalArgumentException(code);
+        var owners = rules.stream().filter(FinalSubclass.class::isInstance).map(FinalSubclass.class::cast)
+                .filter(row -> row.enabled() && row.identity().equals(feature.owner())).toList();
+        if (owners.size() != 1) throw new IllegalArgumentException(code);
+        var owner = owners.getFirst().definition();
+        if (!owner.ownerClass().ruleKey().equals("class.wizard") || owner.selectionLevel() != 2)
+            throw new IllegalArgumentException(code);
+        if (state.subclasses().stream().noneMatch(row -> row.subclass().equals(owner.identity()))) return null;
+        if (!state.characterClass().equals(owner.ownerClass())
+                || !state.classes().equals(List.of(new ClassLevel(owner.ownerClass(), state.level())))
+                || state.level() < feature.level() || state.level() > 5
+                || !state.subclasses().equals(List.of(new SubclassState(owner.ownerClass(), owner.identity(), feature.level()))))
+            throw new IllegalArgumentException(code);
+        return feature.identity();
     }
 
     private static ChannelDivinity validateChannelDivinity(ProductionSchema2Projection material, State state,

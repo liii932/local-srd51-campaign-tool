@@ -182,6 +182,14 @@ public final class PlayerCampaignProjection {
             JsonObject outcome = cantripOutcome(domain, event, flow);
             if (outcome != null) result.add("cantripResult", outcome);
         }
+        if (event != null && event.command().kind() == Schema2CombatState.Kind.CONTINUE_FLOW) {
+            for (var batch : event.after().saveDamageBatches()) {
+                if (batch.spellSource() == null || !batch.frameKey().equals(event.command().leafKey())
+                        || !batch.sourceId().equals(root.actor().characterId()) || batch.status() == Schema2CombatState.BatchStatus.ROLLED) continue;
+                result.add("burningHandsResult", burningHandsOutcome(domain, member, event.before(), history.current(), batch));
+                break;
+            }
+        }
         return result;
     }
 
@@ -193,8 +201,8 @@ public final class PlayerCampaignProjection {
         result.addProperty("option", command.kind().name());
         JsonArray targets = new JsonArray();
         if (command.kind() == Schema2CombatState.Kind.PRESERVE_LIFE) {
-            var beforeAudience = healingAudience(domain, member, event.before(), actor);
-            var currentAudience = healingAudience(domain, member, current, actor);
+            var beforeAudience = visibleCreatureAudience(domain, member, event.before(), actor);
+            var currentAudience = visibleCreatureAudience(domain, member, current, actor);
             for (var allocation : command.healingAllocations()) {
                 UUID target = allocation.targetId();
                 if (!currentAudience.contains(target) || !beforeAudience.contains(target)) continue;
@@ -293,6 +301,52 @@ public final class PlayerCampaignProjection {
         }
     }
 
+    private static JsonObject burningHandsOutcome(CampaignDomainData.State domain, UUID member,
+            Schema2CombatState.Battle applied, Schema2CombatState.Battle current, Schema2CombatState.SaveDamageBatch batch) {
+        var source = batch.spellSource();
+        UUID caster = batch.sourceId();
+        var thenAudience = visibleCreatureAudience(domain, member, applied, caster);
+        var currentAudience = visibleCreatureAudience(domain, member, current, caster);
+        JsonObject result = new JsonObject();
+        result.addProperty("spell", ruleName(domain, source.spell()));
+        JsonArray targets = new JsonArray();
+        for (var packet : batch.packets()) {
+            UUID target = batch.targetProof().targets().get(packet.targetOrdinal()).creatureId();
+            if (!thenAudience.contains(target) || !currentAudience.contains(target)
+                    || !Schema2ObservationRules.visible(applied, caster, target)
+                    || !Schema2ObservationRules.visible(current, caster, target)) continue;
+            JsonObject row = new JsonObject();
+            row.addProperty("name", combatantName(domain, target));
+            row.addProperty("outcome", source.sculptedTargets().contains(target) ? "PROTECTED"
+                    : batch.checks().get(packet.saveCheckIndex()).success() ? "SAVED" : "FAILED_SAVE");
+            row.addProperty("damage", packet.damageAmount());
+            targets.add(row);
+        }
+        result.add("targets", targets);
+        return result;
+    }
+
+    private static void addLatestBurningHands(JsonObject card, CampaignDomainData.State domain, UUID member, UUID caster) {
+        var history = CampaignSpaceCommands.currentBattle(domain);
+        if (history == null) return;
+        for (var event : history.events().reversed()) {
+            var command = event.command();
+            if (command.kind() != Schema2CombatState.Kind.CAST || !caster.equals(command.actorId())
+                    || command.castInput().coneDirection() == null) continue;
+            boolean submitted = domain.roots().stream().anyMatch(root -> root.operationId().equals(event.operationId())
+                    && root.actor().kind() == ActorKind.PLAYER && member.equals(root.actor().memberId()));
+            if (!submitted) continue;
+            UUID castFrame = event.after().flows().getLast().rootFrameKey();
+            var batch = history.current().saveDamageBatches().stream().filter(b -> b.spellSource() != null
+                    && b.spellSource().castFrameKey().equals(castFrame)).findFirst();
+            if (batch.isEmpty() || batch.get().status() == Schema2CombatState.BatchStatus.ROLLED) return;
+            var applied = history.events().stream().filter(step -> batch.get().frameKey().equals(step.command().leafKey()))
+                    .findFirst().orElseThrow().before();
+            card.add("lastBurningHands", burningHandsOutcome(domain, member, applied, history.current(), batch.get()));
+            return;
+        }
+    }
+
     private static void addMonsterAttackResult(JsonObject receipt, Schema2CombatHistory.Event event) {
         var flow = event.after().flows().getLast();
         UUID frame = event.command().kind() == Schema2CombatState.Kind.ATTACK ? flow.rootFrameKey()
@@ -350,7 +404,7 @@ public final class PlayerCampaignProjection {
     static Set<UUID> visibleMonsters(CampaignDomainData.State state, UUID member, UUID sceneId) {
         return CampaignParticipationCommands.visibleMonsters(state, member, sceneId);
     }
-    static Set<UUID> healingAudience(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle, UUID actor) {
+    static Set<UUID> visibleCreatureAudience(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle, UUID actor) {
         Set<UUID> owned = owned(state, member);
         if (!shared(state, member, ShareKind.SCENE, battle.combatId())) return owned;
         Set<UUID> shared = new HashSet<>(visible(state, member));
@@ -437,6 +491,7 @@ public final class PlayerCampaignProjection {
             JsonObject book = new JsonObject(); JsonArray learned = new JsonArray(), prepared = new JsonArray();
             state.spellbook().learned().forEach(s -> learned.add(ruleName(domain, s.spell()))); state.spellbook().prepared().forEach(s -> prepared.add(ruleName(domain, s)));
             book.add("learned", learned); book.add("prepared", prepared); card.add("spellbook", book);
+            addLatestBurningHands(card, domain, member, c.id());
         }
         JsonArray effects = new JsonArray();
         for (var history : domain.combats()) if (history.current().status() != Schema2CombatState.Status.ENDED) {

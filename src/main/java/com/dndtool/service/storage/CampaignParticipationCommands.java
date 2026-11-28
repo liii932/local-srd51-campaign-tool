@@ -179,6 +179,11 @@ public final class CampaignParticipationCommands {
                             || Schema2ObservationRules.knownPosition(battle, character, target) == null) throw playerPermissionDenied();
                 } else {
                     requireSeenCharacters(state, actor.memberId(), battle, character, cast.targets());
+                    if (!cast.sculptedTargets().isEmpty()) {
+                        var audience = PlayerCampaignProjection.visibleCreatureAudience(state, actor.memberId(), battle, character);
+                        if (cast.sculptedTargets().stream().anyMatch(target -> !audience.contains(target)
+                                || !Schema2ObservationRules.visible(battle, character, target))) throw playerPermissionDenied();
+                    }
                 }
             }
             case GRAPPLE, SHOVE_PRONE, SHOVE_PUSH -> {
@@ -186,7 +191,7 @@ public final class CampaignParticipationCommands {
                 requireSeenCharacters(state, actor.memberId(), battle, character, List.of(command.targetId()));
             }
             case PRESERVE_LIFE -> {
-                var audience = PlayerCampaignProjection.healingAudience(state, actor.memberId(), battle, character);
+                var audience = PlayerCampaignProjection.visibleCreatureAudience(state, actor.memberId(), battle, character);
                 if (command.healingAllocations().stream().anyMatch(target -> !audience.contains(target.targetId())))
                     throw playerPermissionDenied();
             }
