@@ -1,13 +1,16 @@
+import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CharacterCheckRules;
 import com.dndtool.service.Schema2CharacterEquipmentRules;
 import com.dndtool.service.Schema2CharacterHealthRules;
 import com.dndtool.service.Schema2CharacterProgressionRules;
+import com.dndtool.service.Schema2CharacterRestRules;
 import com.dndtool.service.Schema2CharacterRuntime.CheckInput;
 import com.dndtool.service.Schema2CharacterRuntime.Command;
 import com.dndtool.service.Schema2CharacterRuntime.EquipmentInput;
 import com.dndtool.service.Schema2CharacterRuntime.FeatureState;
 import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
 import com.dndtool.service.Schema2CharacterRuntime.ResourceState;
+import com.dndtool.service.Schema2CharacterRuntime.RestInput;
 import com.dndtool.service.Schema2CharacterRuntime.SpellbookInput;
 import com.dndtool.service.Schema2CharacterRuntime.State;
 import com.dndtool.service.Schema2CombatRules;
@@ -35,6 +38,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,10 +53,12 @@ import java.util.stream.IntStream;
 
 import static com.dndtool.module.composition.Schema2CompositionKernel.*;
 import com.dndtool.service.Schema2CombatState.Battle;
+import com.dndtool.service.Schema2CombatState.CastInput;
 import com.dndtool.service.Schema2CombatState.ContestSkill;
 import com.dndtool.service.Schema2CombatState.Cover;
 import com.dndtool.service.Schema2CombatState.Deployment;
 import com.dndtool.service.Schema2CombatState.HandSlot;
+import com.dndtool.service.Schema2CombatState.HealingAllocation;
 import com.dndtool.service.Schema2CombatState.Kind;
 import com.dndtool.service.Schema2CombatState.MeleeInput;
 import com.dndtool.service.Schema2CombatState.MonsterDeployment;
@@ -102,7 +108,9 @@ public final class BundledSrd51Scenarios {
                 scenario("stonecunning", BundledSrd51Scenarios::verifyStonecunning),
                 scenario("stonecunning-variant", BundledSrd51Scenarios::verifyStonecunningVariant),
                 scenario("fighter-extra-attack", BundledSrd51Scenarios::verifyFighterExtraAttack),
-                scenario("cleric-growth-limit", BundledSrd51Scenarios::verifyClericGrowthLimit),
+                scenario("cleric-turn-undead", BundledSrd51Scenarios::verifyClericTurnUndead),
+                scenario("cleric-preserve-life", BundledSrd51Scenarios::verifyClericPreserveLife),
+                scenario("cleric-preserve-life-construct", suite -> suite.verifyPreserveLifeMonsterTargets(true)),
                 scenario("wizard-spellbook", BundledSrd51Scenarios::verifyWizardSpellbook),
                 scenario("equipment-profiles", BundledSrd51Scenarios::verifyEquipmentProfiles),
                 scenario("plate-armor", BundledSrd51Scenarios::verifyPlateArmor),
@@ -1271,13 +1279,307 @@ public final class BundledSrd51Scenarios {
         return after;
     }
 
-    private void verifyClericGrowthLimit() {
+    private void verifyClericTurnUndead() {
+        UUID campaign = UUID.randomUUID(), cleric = UUID.randomUUID();
+        UUID failed = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID saved = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        UUID far = UUID.randomUUID(), goblin = UUID.randomUUID();
+        var material = rules.projection();
         var growth = new Schema2CharacterProgressionRules();
-        var plan = initialPlan("cleric");
-        State cleric = initial(plan, "cleric");
-        expectRejection("advancing the cleric to level two", "S2_GROWTH_LEVEL_UNSUPPORTED",
-                () -> growth.prepareAdvance(rules.projection(), plan, cleric, rules.rule("character.class", "class.cleric"),
-                        2, "FIXED_AVERAGE", GrowthChoices.EMPTY));
+        var plan = rules.initialPlan(campaign, cleric, Schema2PreparationIdentity.random(), "cleric", "acolyte");
+        State levelOne = growth.initial(material, plan, UUID.randomUUID(), rules.initialAbilities("cleric"),
+                rules.initialChoices("cleric"));
+        UUID focus = UUID.randomUUID();
+        levelOne = acquireAndEquip(levelOne, focus, "holy_symbol", "OFF_HAND");
+        State levelTwo = growth.advance(material, growth.prepareAdvance(material, plan, levelOne,
+                levelOne.characterClass(), 2, "FIXED_AVERAGE"), null);
+        var skeleton = rules.rule("adventure.monster", "monster.skeleton");
+        var start = Schema2CombatState.Command.start(List.of(new Deployment(cleric, new Position(0, 0), 0)),
+                List.of(new MonsterDeployment(failed, skeleton, new Position(4, 0), 1),
+                        new MonsterDeployment(saved, skeleton, new Position(0, 6), 1),
+                        new MonsterDeployment(far, skeleton, new Position(7, 1), 1),
+                        new MonsterDeployment(goblin, rules.rule("adventure.monster", "monster.goblin"), new Position(0, 1), 1)),
+                List.of(cleric, failed, saved, far, goblin));
+        var roster = new HashMap<UUID, Schema2CombatRules.Context>();
+        roster.put(cleric, new Schema2CombatRules.Context(material, plan, levelTwo));
+        var combat = new Schema2CombatRules();
+        var opening = resolveOpening(combat, campaign, roster, start, List.of(20, 15, 12, 8, 3)).after();
+        assertEquals(cleric, opening.activeActor());
+        var covered = meleeStep(combat, roster, opening, Schema2CombatState.Command.setObservationCell(
+                new ObservationCellInput(new Position(2, 0), false, false, Cover.TOTAL)), List.of());
+        var turn = Schema2CombatState.Command.action(Kind.TURN_UNDEAD, cleric);
+        var inexperienced = Map.of(cleric, new Schema2CombatRules.Context(material, plan, levelOne));
+        expectRejection("using Turn Undead at Cleric level one", "S2_CHANNEL_DIVINITY_UNAVAILABLE",
+                () -> meleeStep(combat, inexperienced, covered, turn, List.of()));
+
+        var dice = new ArrayDeque<>(List.of(5, 18));
+        var result = combat.resolve(combat.preflight(UUID.randomUUID(), covered.combatId(), campaign, roster, covered, turn),
+                sides -> { expectNumber(20, sides); return dice.removeFirst(); });
+        assertTrue(dice.isEmpty());
+        assertEquals(List.of(new Roll("TURN_UNDEAD_WIS_D20", failed, 20, 5),
+                new Roll("TURN_UNDEAD_WIS_D20", saved, 20, 18)), result.rolls());
+        var saves = result.turnUndeadSaves();
+        assertEquals(List.of(failed, saved), saves.stream().map(Schema2CombatState.TurnUndeadSave::targetId).toList());
+        assertTrue(!saves.getFirst().sawCaster() && saves.getFirst().heardCaster());
+        assertTrue(saves.getLast().sawCaster() && saves.getLast().heardCaster());
+        assertTrue(!saves.getFirst().check().success() && saves.getLast().check().success());
+        for (var save : saves) {
+            assertEquals("ability.wisdom", save.check().abilityKey());
+            expectNumber(12, save.check().difficultyClass());
+        }
+        var effect = result.after().monsters().stream().filter(monster -> monster.monsterId().equals(failed))
+                .findFirst().orElseThrow().turned();
+        assertEquals(cleric, effect.casterId());
+        expectNumber(60, effect.expiresAtSecond() - effect.startedAtSecond());
+        assertTrue(result.after().monsters().stream().filter(monster -> !monster.monsterId().equals(failed))
+                .allMatch(monster -> monster.turned() == null));
+        expectNumber(0, activeCombatant(result.after()).actionsRemaining());
+        var cost = result.healthChanges().getFirst();
+        assertEquals(CLERIC_CHANNEL_DIVINITY_RESOURCE, cost.resource());
+        expectNumber(0, resource(cost.after(), cost.resource()).current());
+        expectNumber(3, resource(cost.after(), rules.rule("character.resource", "resource.cleric.slot1")).current());
+        roster.put(cleric, new Schema2CombatRules.Context(material, plan, cost.after()));
+
+        var monsterTurn = meleeStep(combat, roster, result.after(), Schema2CombatState.Command.action(Kind.END_TURN, cleric), List.of());
+        assertEquals(failed, monsterTurn.activeActor());
+        var bow = new EntryIdentity(skeleton, "actions", skeleton.moduleKey(), "shortbow");
+        expectRejection("attacking while turned", "S2_TURN_UNDEAD_ACTION",
+                () -> meleeStep(combat, roster, monsterTurn, Schema2CombatState.Command.monsterAttack(failed, cleric, bow), List.of()));
+        expectRejection("moving toward the cleric while turned", "S2_TURN_UNDEAD_PATH",
+                () -> meleeStep(combat, roster, monsterTurn, Schema2CombatState.Command.move(failed, List.of(new Position(3, 0))), List.of()));
+        expectRejection("dodging while a retreat is possible", "S2_TURN_UNDEAD_MUST_FLEE",
+                () -> meleeStep(combat, roster, monsterTurn, Schema2CombatState.Command.action(Kind.DODGE, failed), List.of()));
+        var dash = meleeStep(combat, roster, monsterTurn, Schema2CombatState.Command.action(Kind.DASH, failed), List.of());
+        var farther = new Position(5, 0);
+        var moved = meleeStep(combat, roster, dash, Schema2CombatState.Command.move(failed, List.of(farther)), List.of());
+        assertEquals(farther, activeCombatant(moved).position());
+        expectNumber(0, activeCombatant(moved).actionsRemaining());
+        var endTurn = Schema2CombatState.Command.action(Kind.END_TURN, failed);
+        expectRejection("ending while more retreat is possible", "S2_TURN_UNDEAD_MUST_FLEE",
+                () -> meleeStep(combat, roster, moved, endTurn, List.of()));
+        var remaining = IntStream.rangeClosed(6, 16).mapToObj(x -> new Position(x, 0)).toList();
+        var retreated = meleeStep(combat, roster, moved, Schema2CombatState.Command.move(failed, remaining), List.of());
+        assertEquals(new Position(16, 0), activeCombatant(retreated).position());
+        expectNumber(120, activeCombatant(retreated).movementSpentHalfFeet());
+        assertEquals(saved, meleeStep(combat, roster, retreated, endTurn, List.of()).activeActor());
+    }
+
+    private void verifyClericPreserveLife() {
+        UUID campaign = UUID.randomUUID(), cleric = UUID.randomUUID(), fighter = UUID.randomUUID();
+        UUID focus = UUID.randomUUID(), undead = UUID.randomUUID();
+        var material = rules.projection();
+        var plan = rules.initialPlan(campaign, cleric, Schema2PreparationIdentity.random(), "cleric", "acolyte");
+        var fighterPlan = rules.initialPlan(campaign, fighter, Schema2PreparationIdentity.random(), "fighter", "acolyte");
+        var growth = new Schema2CharacterProgressionRules();
+        var health = new Schema2CharacterHealthRules();
+        RuleIdentity slots = rules.rule("character.resource", "resource.cleric.slot1");
+        State spent = growth.spendOrdinary(material, initial(plan, "cleric"), slots, 1);
+        assertEquals(new ResourceState(slots, 1, 2, false), resource(spent, slots));
+        State advanced = growth.advance(material, growth.prepareAdvance(material, plan, spent, spent.characterClass(),
+                2, "FIXED_AVERAGE"), null);
+        assertEquals(new ResourceState(slots, 2, 3, false), resource(advanced, slots));
+        assertEquals(spent.knownCantrips(), advanced.knownCantrips());
+        expectRejection("advancing a Life cleric to level three", "S2_GROWTH_LEVEL_UNSUPPORTED",
+                () -> growth.prepareAdvance(material, plan, advanced, advanced.characterClass(), 3, "FIXED_AVERAGE"));
+        expectRejection("spending Channel Divinity as an ordinary resource", "S2_RESOURCE_FEATURE_OWNER_REQUIRED",
+                () -> growth.spendOrdinary(material, advanced, CLERIC_CHANNEL_DIVINITY_RESOURCE, 1));
+
+        State wounded = health.applyDamage(material, advanced, 14, false).state();
+        State freshFighter = growth.initial(material, fighterPlan, UUID.randomUUID(), rules.initialAbilities("fighter"),
+                rules.initialChoices("fighter"));
+        State woundedFighter = health.applyDamage(material, freshFighter, 11, false).state();
+        expectNumber(1, wounded.hitPoints());
+        expectNumber(1, woundedFighter.hitPoints());
+        var roster = new HashMap<UUID, Schema2CombatRules.Context>();
+        roster.put(cleric, new Schema2CombatRules.Context(material, plan, wounded));
+        roster.put(fighter, new Schema2CombatRules.Context(material, fighterPlan, woundedFighter));
+        var combat = new Schema2CombatRules();
+        var start = Schema2CombatState.Command.start(List.of(new Deployment(cleric, new Position(0, 0), 0),
+                new Deployment(fighter, new Position(1, 0), 0)),
+                List.of(new MonsterDeployment(undead, rules.rule("adventure.monster", "monster.skeleton"), new Position(0, 1), 1)),
+                List.of(cleric, fighter, undead));
+        var battle = resolveOpening(combat, campaign, roster, start, List.of(20, 9, 4)).after();
+        var preserve = Schema2CombatState.Command.preserveLife(cleric,
+                List.of(new HealingAllocation(cleric, 6), new HealingAllocation(fighter, 4)));
+        expectRejection("presenting no holy symbol", "S2_CHANNEL_DIVINITY_UNAVAILABLE",
+                () -> meleeStep(combat, roster, battle, preserve, List.of()));
+        State equipped = acquireAndEquip(wounded, focus, "holy_symbol", "OFF_HAND");
+        roster.put(cleric, new Schema2CombatRules.Context(material, plan, equipped));
+
+        verifyClericLevelTwoCasts(combat, roster, battle, cleric, fighter, undead, focus, slots);
+
+        for (var invalid : List.of(List.of(new HealingAllocation(cleric, 7)),
+                List.of(new HealingAllocation(cleric, 6), new HealingAllocation(fighter, 5)),
+                List.of(new HealingAllocation(undead, 1)))) {
+            expectRejection("allocating more healing than the target can receive", "S2_PRESERVE_LIFE_ALLOCATION",
+                    () -> meleeStep(combat, roster, battle, Schema2CombatState.Command.preserveLife(cleric, invalid), List.of()));
+        }
+        var result = combat.resolve(combat.preflight(UUID.randomUUID(), battle.combatId(), campaign, roster, battle, preserve),
+                sides -> { throw new AssertionError("Preserve Life rolled a die"); });
+        expectNumber(0, activeCombatant(result.after()).actionsRemaining());
+        assertTrue(result.rolls().isEmpty());
+        var changes = result.healthChanges();
+        expectNumber(3, changes.size());
+        var cost = changes.getFirst();
+        assertEquals(CLERIC_CHANNEL_DIVINITY_RESOURCE, cost.resource());
+        assertEquals(new ResourceState(slots, 2, 3, false), resource(cost.after(), slots));
+        var self = changes.stream().filter(change -> change.healing() && change.characterId().equals(cleric)).findFirst().orElseThrow();
+        var ally = changes.stream().filter(change -> change.healing() && change.characterId().equals(fighter)).findFirst().orElseThrow();
+        assertEquals(cost.after(), self.before());
+        expectNumber(7, self.after().hitPoints());
+        expectNumber(5, ally.after().hitPoints());
+        assertEquals(self.after().maximumHitPoints() / 2, self.after().hitPoints());
+        assertTrue(ally.after().hitPoints() <= ally.after().maximumHitPoints() / 2);
+        expectNumber(0, resource(self.after(), cost.resource()).current());
+        verifyChannelDivinityRest(growth, self.after(), slots);
+        verifyPreserveLifeMonsterTargets(false);
+    }
+
+    private void verifyClericLevelTwoCasts(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> initialRoster,
+            Battle opening, UUID cleric, UUID fighter, UUID undead, UUID focus, RuleIdentity slots) {
+        var roster = new HashMap<>(initialRoster);
+        var lifeCasting = rules.rule("character.spellcasting", "spellcasting.life_domain");
+        var bless = new CastInput(lifeCasting, rules.rule("adventure.spell", "spell.bless"), List.of(fighter), focus);
+        var blessed = castClericSpell(combat, roster, opening, cleric, bless, List.of());
+        assertEquals(List.of(fighter), blessed.after().ongoingEffects().getFirst().targets());
+        assertEquals(new ResourceState(slots, 1, 3, false), resource(roster.get(cleric).character(), slots));
+
+        var next = nextClericTurn(combat, roster, blessed.after(), cleric);
+        var cure = new CastInput(lifeCasting, rules.rule("adventure.spell", "spell.cure_wounds"), List.of(fighter), null);
+        var cured = castClericSpell(combat, roster, next, cleric, cure,
+                List.of(new Roll("CURE_WOUNDS_HEALING", cleric, 8, 4)));
+        var exhaustedSlots = new ResourceState(slots, 0, 3, false);
+        assertEquals(exhaustedSlots, resource(roster.get(cleric).character(), slots));
+        expectNumber(8, roster.get(fighter).character().hitPoints());
+
+        var readyForCantrip = nextClericTurn(combat, roster, cured.after(), cleric);
+        expectRejection("casting another ranked spell with exhausted slots", "S2_SPELL_SLOT_UNAVAILABLE",
+                () -> castClericSpell(combat, roster, readyForCantrip, cleric, cure, List.of()));
+        assertEquals(exhaustedSlots, resource(roster.get(cleric).character(), slots));
+        var flame = knownCantrip("cleric", "spell.sacred_flame", undead);
+        var burned = castClericSpell(combat, roster, readyForCantrip, cleric, flame,
+                List.of(new Roll("SACRED_FLAME_DEX_D20", undead, 20, 7), new Roll("SACRED_FLAME_DAMAGE", cleric, 8, 4)));
+        assertTrue(burned.healthChanges().stream().noneMatch(change -> change.resource() != null));
+        assertEquals(exhaustedSlots, resource(roster.get(cleric).character(), slots));
+        expectNumber(9, burned.after().monsters().getFirst().hitPoints());
+    }
+
+    private static Battle nextClericTurn(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> roster,
+            Battle battle, UUID cleric) {
+        do {
+            var prepared = combat.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle,
+                    Schema2CombatState.Command.action(Kind.END_TURN, battle.activeActor()));
+            var ended = combat.resolve(prepared, sides -> { throw new AssertionError("Turn change drew a die"); });
+            applyClericScenarioChanges(roster, ended);
+            battle = ended.after();
+        } while (!cleric.equals(battle.activeActor()));
+        return battle;
+    }
+
+    private static void applyClericScenarioChanges(Map<UUID, Schema2CombatRules.Context> roster, Resolution result) {
+        for (var change : result.healthChanges()) {
+            var prior = roster.get(change.characterId());
+            assertEquals(prior.character(), change.before());
+            roster.put(change.characterId(), new Schema2CombatRules.Context(prior.material(), prior.initial(),
+                    change.after(), prior.sceneSecond() + change.seconds(), prior.sceneGrid()));
+        }
+    }
+
+    private static Resolution castClericSpell(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> roster,
+            Battle battle, UUID caster, CastInput spell, List<Roll> expected) {
+        var dice = new ArrayDeque<>(expected);
+        var result = combat.resolve(combat.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(),
+                roster, battle, Schema2CombatState.Command.cast(caster, spell)), sides -> {
+            var roll = dice.removeFirst();
+            expectNumber(roll.sides(), sides);
+            return roll.value();
+        });
+        assertTrue(dice.isEmpty());
+        assertEquals(expected, result.rolls());
+        var cast = result.after().flows().getLast().casts().getFirst();
+        assertEquals(Schema2CombatState.CastStatus.RESOLVED, cast.status());
+        expectNumber(spell.slotLevel(), cast.slotLevel());
+        assertEquals(spell.spell(), cast.spell());
+        applyClericScenarioChanges(roster, result);
+        return result;
+    }
+
+    private void verifyPreserveLifeMonsterTargets(boolean includeConstruct) {
+        UUID campaign = UUID.randomUUID(), cleric = UUID.randomUUID();
+        UUID near = UUID.randomUUID(), far = UUID.randomUUID(), undead = UUID.randomUUID();
+        var material = rules.projection();
+        var plan = rules.initialPlan(campaign, cleric, Schema2PreparationIdentity.random(), "cleric", "acolyte");
+        var growth = new Schema2CharacterProgressionRules();
+        State firstLevel = initial(plan, "cleric");
+        State advanced = growth.advance(material, growth.prepareAdvance(material, plan, firstLevel,
+                firstLevel.characterClass(), 2, "FIXED_AVERAGE"), null);
+        State equipped = acquireAndEquip(advanced, UUID.randomUUID(), "holy_symbol", "OFF_HAND");
+        var wolf = rules.rule("adventure.monster", "monster.wolf");
+        var skeleton = rules.rule("adventure.monster", "monster.skeleton");
+        var monsters = new ArrayList<>(List.of(new MonsterDeployment(near, wolf, new Position(6, 0), 1),
+                new MonsterDeployment(far, wolf, new Position(7, 0), 1),
+                new MonsterDeployment(undead, skeleton, new Position(0, 2), 1)));
+        var excluded = new ArrayList<>(List.of(far, undead));
+        if (includeConstruct) {
+            UUID construct = UUID.randomUUID();
+            var fixture = (FinalMonster) find("adventure.monster", "monster.preserve_life_construct_fixture");
+            assertEquals(MonsterCreatureType.CONSTRUCT, fixture.definition().statBlock().creatureType());
+            monsters.add(new MonsterDeployment(construct, fixture.identity(), new Position(0, 3), 1));
+            excluded.add(construct);
+        }
+
+        var order = new ArrayList<UUID>();
+        order.add(cleric);
+        monsters.forEach(monster -> order.add(monster.monsterId()));
+        var initiative = IntStream.range(0, order.size()).mapToObj(index -> index == 0 ? 20 : index).toList();
+        var roster = Map.of(cleric, new Schema2CombatRules.Context(material, plan, equipped));
+        var combat = new Schema2CombatRules();
+        var start = Schema2CombatState.Command.start(List.of(new Deployment(cleric, new Position(0, 0), 0)),
+                monsters, order);
+        var opening = resolveOpening(combat, campaign, roster, start, initiative).after();
+        // Every monster starts this probe at 1 HP so a full HP cap cannot explain exclusions.
+        var wounded = new Battle(opening.combatId(), opening.campaignId(), opening.combatRule(), opening.status(),
+                opening.round(), opening.turnNumber(), opening.activeOrdinal(), opening.version(), opening.combatants(),
+                opening.initiative(), opening.flows(), opening.ongoingEffects(), opening.readyPreparations(),
+                opening.triggerFacts(), opening.shields(), opening.concentrationHolders(), opening.environmentZones(),
+                opening.suppressionCauses(), opening.monsters().stream().map(monster -> monster.withHitPoints(1)).toList(),
+                opening.saveDamageBatches(), opening.monsterRests(), opening.meleeControl(), opening.observation());
+        assertEquals(Map.of(near, 4), Schema2ChannelDivinityRules.preserveLifeTargets(roster, wounded, cleric));
+        for (UUID target : excluded) {
+            var rejected = Schema2CombatState.Command.preserveLife(cleric, List.of(new HealingAllocation(target, 1)));
+            expectRejection("healing an ineligible wounded monster", "S2_PRESERVE_LIFE_ALLOCATION",
+                    () -> meleeStep(combat, roster, wounded, rejected, List.of()));
+        }
+        var heal = Schema2CombatState.Command.preserveLife(cleric, List.of(new HealingAllocation(near, 4)));
+        var resolved = meleeStep(combat, roster, wounded, heal, List.of());
+        for (var monster : resolved.monsters())
+            expectNumber(monster.monsterId().equals(near) ? 5 : 1, monster.hitPoints());
+    }
+
+    private void verifyChannelDivinityRest(Schema2CharacterProgressionRules growth, State spent, RuleIdentity slots) {
+        var material = rules.projection();
+        var rest = new Schema2CharacterRestRules();
+        var shortStart = rest.apply(material, spent, restCommand("REST_STARTED", "SHORT_REST", null, 0), null);
+        var elapsed = rest.apply(material, shortStart, restCommand("TIME_ADVANCED", null, "LIGHT", 60), null);
+        var shortRest = rest.apply(material, elapsed, restCommand("REST_COMPLETED", null, null, 0), null);
+        expectNumber(1, resource(shortRest, CLERIC_CHANNEL_DIVINITY_RESOURCE).current());
+        expectNumber(2, resource(shortRest, slots).current());
+        var ready = rest.apply(material, shortRest, restCommand("REST_ENDED", null, null, 0), null);
+        var used = growth.spend(material, ready, CLERIC_CHANNEL_DIVINITY_RESOURCE, 1);
+        var longStart = rest.apply(material, used, restCommand("REST_STARTED", "LONG_REST", null, 0), null);
+        var slept = rest.apply(material, longStart, restCommand("TIME_ADVANCED", null, "SLEEP", 480), null);
+        var longRest = rest.apply(material, slept, restCommand("REST_COMPLETED", null, null, 0), null);
+        expectNumber(1, resource(longRest, CLERIC_CHANNEL_DIVINITY_RESOURCE).current());
+        expectNumber(3, resource(longRest, slots).current());
+    }
+
+    private static Command restCommand(String kind, String rest, String activity, int minutes) {
+        return new Command(kind, null, 0, null, null, null, GrowthChoices.EMPTY,
+                new RestInput(rest, activity, minutes, 0, Map.of()));
+    }
+
+    private static ResourceState resource(State state, RuleIdentity identity) {
+        return state.resources().stream().filter(row -> row.identity().equals(identity)).findFirst().orElseThrow();
     }
 
     private void verifyWizardSpellbook() {

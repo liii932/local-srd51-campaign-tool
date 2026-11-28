@@ -12,7 +12,7 @@
   let session = null, view = null, connectionId = '', pendingRequest = null, lastReceipt = null;
   storage.remove('connection');
   let readPromise = null, timer = null, failures = 0, submitting = false, synchronized = false, receiptUnresolved = false;
-  let candidates = [], routeDraft = null, pendingDetail = '';
+  let candidates = [], routeDraft = null, healingDraft = null, pendingDetail = '';
   const directionSteps = [
     ['西北', -1, -1], ['北', 0, -1], ['东北', 1, -1], ['西', -1, 0],
     ['东', 1, 0], ['西南', -1, 1], ['南', 0, 1], ['东南', 1, 1]
@@ -84,7 +84,7 @@
     } finally { clearTimeout(timeout); }
   }
   function clearProjection() {
-    view = null; candidates = []; routeDraft = null; synchronized = false;
+    view = null; candidates = []; routeDraft = null; healingDraft = null; synchronized = false;
     cardsRenderKey = sharedRenderKey = proposalsRenderKey = actionsRenderKey = pendingRenderKey = '';
     for (const id of ['player-cards', 'player-actions', 'player-shared', 'player-proposals', 'player-pending', 'player-proposal-character']) $(id).replaceChildren();
     $('player-table').hidden = true;
@@ -108,15 +108,23 @@
           const current = candidateInView(candidate);
           if (!current || !canWrite()) return;
           if (current.route) {
+            healingDraft = null;
             routeDraft = {candidate: current, trigger: button, steps: []};
-            renderRoute();
+            renderActions();
             directionButtons.find(option => !option.disabled)?.focus();
+          } else if (current.preserveLife) {
+            routeDraft = null;
+            if (healingDraft?.candidate.id !== current.id)
+              healingDraft = {candidate: current, trigger: button, amounts: new Map(), error: ''};
+            renderActions();
+            $('player-healing-targets').querySelector('input')?.focus();
           } else sendCommand(current);
         }); container.append(button);
       }
     }
     for (const button of container.querySelectorAll('button')) button.disabled = !canWrite();
     renderRoute();
+    renderHealing();
     $('player-receipt-recovery').hidden = !pendingRequest?.receiptKey || session?.status !== 'APPROVED';
     $('player-close-receipt').disabled = !synchronized || submitting;
     $('player-proposal-form').querySelector('button').disabled = !synchronized || submitting || session?.status !== 'APPROVED' || !view?.cards?.length;
@@ -126,6 +134,44 @@
   }
   function candidateInView(candidate) {
     return candidates.find(value => value.id === candidate.id && value.precondition === candidate.precondition);
+  }
+  function renderHealing() {
+    if (healingDraft && !candidateInView(healingDraft.candidate)) healingDraft = null;
+    const list = $('player-healing-targets'), candidate = healingDraft?.candidate;
+    $('player-preserve-life').hidden = !candidate;
+    if (!candidate) {
+      list.replaceChildren();
+      list.dataset.candidate = '';
+      return;
+    }
+    const {limit, targets} = candidate.preserveLife;
+    if (list.dataset.candidate !== candidate.id) {
+      list.dataset.candidate = candidate.id;
+      list.replaceChildren();
+      for (const target of targets) {
+        const label = element('label', '', target.maximum == null ? target.name : `${target.name}（最多 ${target.maximum}）`);
+        const input = element('input');
+        Object.assign(input, {type: 'number', min: '0', max: String(target.maximum ?? limit), step: '1',
+          value: healingDraft.amounts.get(target.key) ?? '0'});
+        input.dataset.key = target.key;
+        label.append(input);
+        list.append(label);
+      }
+    }
+    for (const input of list.querySelectorAll('input')) input.disabled = !canWrite();
+    const {valid, total} = healingSelection();
+    const preview = `已分配 ${total} / ${limit} 点。${healingDraft.error}`;
+    if ($('player-healing-total').textContent !== preview) $('player-healing-total').textContent = preview;
+    $('player-healing-submit').disabled = !canWrite() || !valid;
+    $('player-healing-cancel').disabled = submitting;
+  }
+  function healingSelection() {
+    const inputs = [...$('player-healing-targets').querySelectorAll('input')];
+    const allocations = inputs.filter(input => input.valueAsNumber > 0)
+      .map(input => ({key: input.dataset.key, amount: input.valueAsNumber}));
+    const total = allocations.reduce((sum, target) => sum + target.amount, 0);
+    return {allocations, total, valid: total >= 1 && total <= healingDraft.candidate.preserveLife.limit
+      && inputs.every(input => input.validity.valid)};
   }
   function routeStep(index) {
     const [, dx, dy] = directionSteps[index], route = routeDraft.candidate.route;
@@ -230,7 +276,8 @@
         const list = element('ul', 'mini-list');
         for (const person of perspective.participants || []) {
           const position = person.lastKnown ? '最后已知 ' + person.position + '（当前不可见）' : person.position;
-          list.append(element('li', '', [person.name, position, person.current ? '当前行动者' : ''].filter(Boolean).join(' · ')));
+          const outcome = person.turnUndeadOutcome === 'TURNED' ? '上次驱散豁免失败' : person.turnUndeadOutcome === 'SAVED' ? '上次驱散豁免成功' : '';
+          list.append(element('li', '', [person.name, position, person.current ? '当前行动者' : '', outcome].filter(Boolean).join(' · ')));
         }
         article.append(list);
       }
@@ -278,6 +325,12 @@
       let note = '上次收据：行动已完成。';
       if (lastReceipt.state === 'NOT_EXECUTED') note = '上次收据：确认未执行，旧请求已作废。';
       else if (lastReceipt.cantripResult) note = cantripResult(lastReceipt.cantripResult);
+      else if (lastReceipt.channelDivinityResult) {
+        const result = lastReceipt.channelDivinityResult, healing = result.option === 'PRESERVE_LIFE';
+        const targets = result.targets.map(target => healing ? `${target.name} 恢复 ${target.amount} 点`
+          : `${target.name} ${target.outcome === 'TURNED' ? '被驱散' : '豁免成功'}`);
+        note = [healing ? '维持生命已完成' : '驱散亡灵已完成', ...targets].join(' · ');
+      }
       else if (lastReceipt.sneakAttackResult) {
         const result = lastReceipt.sneakAttackResult;
         note = `${sneakAttackHit(result)} · ${result.used ? '已使用偷袭' : '已放弃偷袭'}`;
@@ -339,7 +392,7 @@
       } finally { readPromise = null; schedule(); }
     })(); return readPromise;
   }
-  async function sendCommand(candidate, route) {
+  async function sendCommand(candidate, selection = {}) {
     if (!canWrite() || !candidateInView(candidate)) return;
     submitting = true;
     renderActions();
@@ -349,20 +402,26 @@
       render();
       return;
     }
-    synchronized = false; routeDraft = null; lastReceipt = null;
+    const submittedHealing = healingDraft;
+    synchronized = false; routeDraft = null; healingDraft = null; lastReceipt = null;
     pendingRequest = {requestId: crypto.randomUUID(), candidateId: candidate.id, precondition: candidate.precondition, receiptKey: candidate.receiptKey};
     if (!storage.set('pending', JSON.stringify(pendingRequest))) {
       forgetPending(); submitting = false; status('本次行动尚未提交', '浏览器无法保留操作查证凭据。请允许此站点的会话存储后重新同步。', 'warning', true); renderActions(); return;
     }
     renderActions(); status('正在提交你的行动', '等待本次结果，请勿重复操作。');
-    const command = {requestId: pendingRequest.requestId, candidateId: candidate.id, precondition: candidate.precondition, connectionId};
-    if (route) command.route = route;
+    const command = {requestId: pendingRequest.requestId, candidateId: candidate.id, precondition: candidate.precondition, connectionId, ...selection};
     try {
       const data = await api('command', command);
       applyReceipt(data.receipt);
     } catch (failure) {
-      receiptUnresolved = true; pendingDetail = errors[failure.message] || '';
-      status('行动结果待查证', pendingDetail || '请求没有取得明确结果。正在读回现场并核对收据。', 'warning', true);
+      if (selection.allocations && failure.status === 400 && failure.message === 'PLAYER_INVALID_REQUEST') {
+        forgetPending();
+        healingDraft = submittedHealing;
+        healingDraft.error = '本次分配超出允许范围。请调整点数后再提交。';
+      } else {
+        receiptUnresolved = true; pendingDetail = errors[failure.message] || '';
+        status('行动结果待查证', pendingDetail || '请求没有取得明确结果。正在读回现场并核对收据。', 'warning', true);
+      }
     } finally { submitting = false; synchronized = false; await synchronize(); }
   }
   $('player-route-undo').addEventListener('click', () => {
@@ -379,7 +438,24 @@
   });
   $('player-route-submit').addEventListener('click', () => {
     if (!routeDraft?.steps.length) return;
-    sendCommand(routeDraft.candidate, routeDraft.steps.map(({x, y}) => ({x, y})));
+    sendCommand(routeDraft.candidate, {route: routeDraft.steps.map(({x, y}) => ({x, y}))});
+  });
+  $('player-healing-targets').addEventListener('input', event => {
+    if (!healingDraft || !canWrite()) return;
+    healingDraft.amounts.set(event.target.dataset.key, event.target.value);
+    healingDraft.error = '';
+    renderHealing();
+  });
+  $('player-healing-cancel').addEventListener('click', () => {
+    const trigger = healingDraft?.trigger;
+    healingDraft = null;
+    renderHealing();
+    trigger?.focus();
+  });
+  $('player-healing-submit').addEventListener('click', () => {
+    if (!healingDraft || !canWrite()) return;
+    const {valid, allocations} = healingSelection();
+    if (valid) sendCommand(healingDraft.candidate, {allocations});
   });
   $('player-close-receipt').addEventListener('click', async () => {
     if (!synchronized || submitting || !pendingRequest?.receiptKey) return;

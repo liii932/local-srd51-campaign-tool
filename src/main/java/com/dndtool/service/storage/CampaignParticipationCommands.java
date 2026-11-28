@@ -185,6 +185,11 @@ public final class CampaignParticipationCommands {
                 if (command.targetId() == null) throw playerPermissionDenied();
                 requireSeenCharacters(state, actor.memberId(), battle, character, List.of(command.targetId()));
             }
+            case PRESERVE_LIFE -> {
+                var audience = PlayerCampaignProjection.healingAudience(state, actor.memberId(), battle, character);
+                if (command.healingAllocations().stream().anyMatch(target -> !audience.contains(target.targetId())))
+                    throw playerPermissionDenied();
+            }
             default -> { }
         }
         if (command.kind() == Schema2CombatState.Kind.ATTACK) {
@@ -223,6 +228,7 @@ public final class CampaignParticipationCommands {
                 Schema2CombatState.Kind.GRAPPLE, Schema2CombatState.Kind.SHOVE_PRONE, Schema2CombatState.Kind.SHOVE_PUSH,
                 Schema2CombatState.Kind.ESCAPE_GRAPPLE, Schema2CombatState.Kind.RELEASE_GRAPPLE,
                 Schema2CombatState.Kind.SECOND_WIND, Schema2CombatState.Kind.ACTION_SURGE,
+                Schema2CombatState.Kind.PRESERVE_LIFE, Schema2CombatState.Kind.TURN_UNDEAD,
                 Schema2CombatState.Kind.CUNNING_DASH, Schema2CombatState.Kind.CUNNING_DISENGAGE, Schema2CombatState.Kind.CUNNING_HIDE,
                 Schema2CombatState.Kind.END_CONCENTRATION).contains(command.kind()))
             throw playerPermissionDenied();

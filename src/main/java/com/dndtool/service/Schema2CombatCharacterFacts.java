@@ -53,6 +53,13 @@ final class Schema2CombatCharacterFacts {
             if (result != null || command.healthInput() != null || command.amount() != 1)
                 throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
             var input = command.combatInput();
+            boolean channel = input.frameKey().equals(Schema2ChannelDivinityRules.reference(input.combatOperationId()));
+            if (channel || Schema2FeatureSupport.isClericChannelDivinityResource(command.resource())) {
+                var feature = Schema2FeatureSupport.channelDivinity(material, before);
+                if (!channel || feature == null || !feature.resource().equals(command.resource())
+                        || !feature.holdsHolySymbol(before) || !before.characterId().equals(input.actorId()) || before.hitPoints() == 0)
+                    throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
+            }
             if (input.frameKey().equals(Schema2CombatRules.actionSurgeReference(input.combatOperationId()))
                     && (!input.actorId().equals(before.characterId()) || before.hitPoints() == 0
                         || !command.resource().equals(Schema2FeatureSupport.actionSurgeResource(material, before))))
@@ -75,6 +82,14 @@ final class Schema2CombatCharacterFacts {
         }
         if (command.kind().equals("COMBAT_HEALING_APPLIED")) {
             var input = command.combatInput();
+            if (input.frameKey().equals(Schema2ChannelDivinityRules.reference(input.combatOperationId()))) {
+                int amount = input.damageAmount();
+                if (amount < 1 || amount > Schema2ChannelDivinityRules.MAX_HEALING_POOL
+                        || amount > before.maximumHitPoints() / 2 - before.hitPoints()) throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
+                var healed = health.applyHealing(before, amount);
+                if (!healed.result().equals(result)) throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
+                return healed.state();
+            }
             // The combat owner also verifies that this child belongs to the retained Second Wind event.
             boolean secondWind = input.frameKey().equals(Schema2CombatRules.secondWindReference(input.combatOperationId()));
             int die = result.dice().size() == 1 ? result.dice().getFirst() : 0;

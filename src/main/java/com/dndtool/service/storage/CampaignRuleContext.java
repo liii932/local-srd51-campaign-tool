@@ -25,7 +25,7 @@ import static com.dndtool.module.composition.Schema2CompositionKernel.*;
 
 /** Read-only rule consumers share this verified campaign binding and frozen projection. */
 public final class CampaignRuleContext {
-    public static final String INTERPRETATION = "DND_CAMPAIGN_SCHEMA_2_V8";
+    public static final String INTERPRETATION = "DND_CAMPAIGN_SCHEMA_2_V9";
     static final List<String> INITIAL_BACKGROUNDS = List.of("acolyte", "custom_artisan");
     private final ProductionSchema2Projection projection;
     private final Schema2RulesBinding binding;
@@ -384,7 +384,8 @@ public final class CampaignRuleContext {
                     && !row.identity().ruleType().startsWith("catalog.");
             var proficiency = definition instanceof ProficiencyDefinition value ? value : null;
             boolean directResourceSpend = executable && definition instanceof ResourceDefinition
-                    && !secondWindResources.contains(row.identity()) && !surgeResource.equals(row.identity());
+                    && !secondWindResources.contains(row.identity()) && !surgeResource.equals(row.identity())
+                    && !Schema2FeatureSupport.isClericChannelDivinityResource(row.identity());
             catalog.add(new CatalogEntry(row.identity().moduleKey(), row.identity().ruleType(),
                     row.identity().ruleKey(), definition.displayName(), row.enabled(), executable, description(definition),
                     proficiency == null ? null : proficiency.abilityKey(), proficiency == null ? null : proficiency.category().name(),
@@ -402,7 +403,7 @@ public final class CampaignRuleContext {
         return new Metadata("SRD 5.1 finite current-application rules", "FINITE_APPLICATION_SCHEMA_2",
                 interpretation(), binding, catalog, rogueCreation, List.of(
                     "Standard-array application characters; racial ability increases and full racial traits are unavailable.",
-                    "Class levels depend on the frozen progression: Fighter up to 6, Rogue up to 2, Life-domain cleric up to 1 and Wizard up to 5.",
+                    "Class levels depend on the frozen progression: Fighter up to 6, Rogue up to 2, Life-domain cleric up to 2 and Wizard up to 5.",
                     "A fighter choosing Defense gains +1 AC while wearing armor. From level 2, Action Surge grants one additional action on the fighter's turn per completed short or long rest.",
                     "An acquired Fighter Extra Attack allows up to two weapon attacks within the Attack action on that fighter's turn.",
                     "An acquired Fighter Second Wind spends its own use as a bonus action on that fighter's active turn and heals 1d10 plus Fighter level.",
@@ -410,6 +411,7 @@ public final class CampaignRuleContext {
                     "Unimplemented fighter features, Evocation Savant and Sculpt Spells remain catalog-only OPTION metadata and are not acquired; Grappler is blocked acquisition metadata.",
                     "Fire Bolt and Sacred Flame are executable class cantrips. Other cantrip options are recorded as known.",
                     "Bless, Cure Wounds, Shield, Counterspell and Burning Hands have bounded leveled casting consumers.",
+                    "At level 2 a single-class Life cleric gains Turn Undead and Preserve Life, sharing one Channel Divinity use per completed short or long rest.",
                     "Multiclass growth acquisition does not authorize combined-caster slot semantics or unsupported multiclass casting.",
                     "Wolf and Hell Hound bites, Hell Hound Fire Breath, Skeleton and Goblin weapons use frozen monster actions. A Goblin with Nimble Escape can hide or disengage as a bonus action.",
                     "The antimagic area and direct vital effects are explicit DM house rules."));

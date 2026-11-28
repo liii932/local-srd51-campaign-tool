@@ -44,7 +44,7 @@ final class Schema2MonsterRestRules {
                 changes.add(new HealthChange(id,before,after,restKey,0,false,new HealthResult(List.of(),null,null,0,(int)Math.max(0,after.hitPoints()-before.hitPoints())),false,true,seconds));
             }
             for(int i=0;i<rests.size();i++)if(rests.get(i).restKey().equals(restKey))rests.set(i,new MonsterRest(restKey,c.actorId(),rest.kind(),rest.startedAtSecond(),rest.completesAtSecond(),MonsterRestStatus.COMPLETED,operation));
-            var monster=Schema2MonsterRules.instance(b,c.actorId());b=Schema2MonsterRules.replace(b,new MonsterInstance(monster.monsterId(),monster.monster(),monster.hitPoints(),monster.dead(),monster.actionUses().stream().map(a->new MonsterActionUse(a.action(),true)).toList()));
+            var monster=Schema2MonsterRules.instance(b,c.actorId());b=Schema2MonsterRules.replace(b,monster.withActionUses(monster.actionUses().stream().map(a->new MonsterActionUse(a.action(),true)).toList()));
             b=Schema2ExplorationRules.expire(b,Math.max(now,rest.completesAtSecond()),facts);
         }
         b=withRests(b,rests);b=Schema2ActionFlowRules.rebuild(b,b.combatants(),b.flows(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.version()+1);

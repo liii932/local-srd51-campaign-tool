@@ -6,9 +6,12 @@ import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.module.composition.Schema2CompositionKernel.Schema2Exception;
 import com.dndtool.service.CampaignDomainEngine;
 import com.dndtool.service.Schema2CharacterCheckRules;
+import com.dndtool.service.Schema2CharacterProgressionRules;
 import com.dndtool.service.Schema2CharacterRuntime.CheckInput;
 import com.dndtool.service.Schema2CharacterRuntime.Command;
 import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
+import com.dndtool.service.Schema2CharacterRuntime.ResourceState;
+import com.dndtool.service.Schema2FeatureSupport;
 import com.dndtool.service.Schema2PreparationIdentity;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -18,6 +21,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,6 +30,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 
+import static com.dndtool.module.composition.Schema2CompositionKernel.CLERIC_CHANNEL_DIVINITY_RESOURCE;
 import static com.dndtool.service.storage.CampaignDomainData.Material;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -164,6 +169,81 @@ class CampaignRuleSupportTest {
         assertFalse(row.executable());
     }
 
+    @Test void clericGrowthPreservesExpendedSlotsAndGrantsOnlyFeatureOwnedChannelDivinity() throws IOException {
+        var context = Material.of(ProductionSchema2Projection.compose(CampaignRuleFixtures.lifeClericArtifacts())).restore();
+        var material = context.projection();
+        var plan = context.initialPlan(UUID.randomUUID(), UUID.randomUUID(), Schema2PreparationIdentity.random(),
+                "cleric", "acolyte");
+        var growth = new Schema2CharacterProgressionRules();
+        var before = new CampaignDomainEngine().initial(material, plan, UUID.randomUUID(), context.initialAbilities("cleric"),
+                context.initialChoices("cleric"), UUID.randomUUID()).current();
+        var slots = context.rule("character.resource", "resource.cleric.slot1");
+        assertEquals(List.of(new ResourceState(slots, 2, 2, false)), before.resources());
+        assertNull(Schema2FeatureSupport.channelDivinity(material, before));
+        var spent = growth.spendOrdinary(material, before, slots, 1);
+        var prepared = growth.prepareAdvance(material, plan, spent, before.characterClass(), 2, "FIXED_AVERAGE");
+        var advanced = growth.advance(material, prepared, null);
+        assertEquals(2, advanced.level());
+        assertEquals(spent.maximumHitPoints() + 7, advanced.maximumHitPoints());
+        assertEquals(List.of("feature.cleric_turn_undead", "feature.life_domain_spellcasting", "feature.life_preserve_life"),
+                advanced.features().stream().map(row -> row.feature().ruleKey()).toList());
+        assertEquals(before.knownCantrips(), advanced.knownCantrips());
+        assertEquals(new ResourceState(slots, 2, 3, false), advanced.resources().stream()
+                .filter(row -> row.identity().equals(slots)).findFirst().orElseThrow());
+        var channel = Schema2FeatureSupport.channelDivinity(material, advanced);
+        assertEquals(CLERIC_CHANNEL_DIVINITY_RESOURCE, channel.resource());
+        assertEquals(context.rule("equipment.item", "item.holy_symbol"), channel.holySymbol());
+        assertEquals(12, channel.saveDc());
+        assertEquals(10, channel.healingPool());
+        assertFalse(channel.holdsHolySymbol(advanced));
+        assertTrue(context.metadata().catalog().stream().anyMatch(row -> row.key().equals(channel.resource().ruleKey())
+                && row.executable() && !row.directResourceSpend()));
+        assertEquals("S2_RESOURCE_FEATURE_OWNER_REQUIRED", assertThrows(IllegalArgumentException.class,
+                () -> growth.spendOrdinary(material, advanced, channel.resource(), 1)).getMessage());
+        assertEquals(new ResourceState(channel.resource(), 1, 1, false), advanced.resources().stream()
+                .filter(row -> row.identity().equals(channel.resource())).findFirst().orElseThrow());
+        assertEquals("S2_GROWTH_LEVEL_UNSUPPORTED", assertThrows(IllegalArgumentException.class,
+                () -> growth.prepareAdvance(material, plan, advanced, before.characterClass(), 3, "FIXED_AVERAGE")).getMessage());
+    }
+
+    @Test void channelDivinityRequiresBothTypedGrantsAndItsExactFrozenResource() throws Exception {
+        var selected = CampaignRuleFixtures.lifeClericArtifacts();
+        var turn = authorRow(selected, CHARACTERS, "rules.json", "rule_key", "feature.cleric_turn_undead");
+        var preserve = authorRow(selected, CHARACTERS, "rules.json", "rule_key", "feature.life_preserve_life");
+        var resource = authorRow(selected, CHARACTERS, "rules.json", "rule_key", CLERIC_CHANNEL_DIVINITY_RESOURCE.ruleKey());
+        for (var feature : List.of(turn, preserve)) {
+            var missing = extension(LOCAL, selected, List.of(), List.of(), List.of(disabled(feature)));
+            assertRejected("STORAGE_RULE_SUPPORT_CHANNEL_DIVINITY", compose(selected, missing));
+        }
+
+        var wrongOwner = declare(preserve, LOCAL, "feature.cleric_preserve_life");
+        wrongOwner.getAsJsonObject("owner").addProperty("rule_type", "character.class");
+        wrongOwner.getAsJsonObject("owner").addProperty("rule_key", "class.cleric");
+        assertEquals("S2_TYPE", assertThrows(Schema2Exception.class,
+                () -> extension(LOCAL, selected, List.of(wrongOwner), List.of(), List.of())).diagnostic().code());
+
+        var noResource = extension(LOCAL, selected, List.of(), List.of(), List.of(disabled(resource)));
+        assertEquals("S2_REFERENCE_MISSING",
+                assertThrows(Schema2Exception.class, () -> compose(selected, noResource)).diagnostic().code());
+        var wrongRecovery = operation("set_field", resource);
+        wrongRecovery.addProperty("field", "recovery_profile");
+        wrongRecovery.addProperty("value", "1-20:LONG_REST");
+        var wrongLimit = operation("set_field", resource);
+        wrongLimit.addProperty("field", "maximum_profile");
+        wrongLimit.addProperty("value", "2-20:2");
+        for (var malformed : List.of(wrongRecovery, wrongLimit)) {
+            var external = extension(LOCAL, selected, List.of(), List.of(), List.of(malformed));
+            assertEquals("S2_TYPE", assertThrows(Schema2Exception.class, () -> compose(selected, external)).diagnostic().code());
+        }
+
+        var slotResource = authorRow(CHARACTERS, "rules.json", "rule_key", "resource.cleric.slot1");
+        var levelOneSlots = operation("set_field", slotResource);
+        levelOneSlots.addProperty("field", "maximum_profile");
+        levelOneSlots.addProperty("value", "1-20:2");
+        var unsupported = extension(LOCAL, selected, List.of(), List.of(), List.of(levelOneSlots));
+        assertRejected("STORAGE_RULE_SUPPORT_LIFE_SLOT_CAPACITY", compose(selected, unsupported));
+    }
+
     @Test void localAdvancementCannotAcquireBlockedFeatOrRollForIt() {
         var context = Material.of(BundledCampaignRules.projection()).restore();
         var plan = context.initialPlan(UUID.randomUUID(), UUID.randomUUID(), Schema2PreparationIdentity.random(), "fighter", "acolyte");
@@ -260,9 +340,20 @@ class CampaignRuleSupportTest {
     }
 
     static JsonObject authorRow(String module, String file, String identityKey, String value) {
-        var artifact = BundledCampaignRules.artifacts(BundledCampaignRules.STANDARD).stream().filter(member -> member.moduleKey().equals(module))
-                .findFirst().orElseThrow();
-        var rows = JsonParser.parseString(new String(artifact.originalMembers().get(file), StandardCharsets.UTF_8)).getAsJsonArray();
+        return authorRow(BundledCampaignRules.artifacts(BundledCampaignRules.STANDARD), module, file, identityKey, value);
+    }
+
+    private static JsonObject authorRow(List<ProductionRuleArtifact> selected, String module, String file,
+            String identityKey, String value) {
+        var artifact = selected.stream().filter(member -> member.moduleKey().equals(module)).findFirst().orElseThrow();
+        return authorRow(authorRows(artifact, file), identityKey, value);
+    }
+
+    static JsonArray authorRows(ProductionRuleArtifact artifact, String file) {
+        return JsonParser.parseString(new String(artifact.originalMembers().get(file), StandardCharsets.UTF_8)).getAsJsonArray();
+    }
+
+    static JsonObject authorRow(JsonArray rows, String identityKey, String value) {
         for (var element : rows) {
             var row = element.getAsJsonObject();
             if (row.getAsJsonObject("identity").get(identityKey).getAsString().equals(value)) return row;
@@ -347,8 +438,23 @@ class CampaignRuleSupportTest {
         stored(zip, path, body.toString());
     }
 
+    static ProductionRuleArtifact replaceAuthorRows(ProductionRuleArtifact artifact, Map<String, JsonArray> replacements)
+            throws IOException {
+        var members = new LinkedHashMap<>(artifact.originalMembers());
+        for (var replacement : replacements.entrySet())
+            members.put(replacement.getKey(), replacement.getValue().toString().getBytes(StandardCharsets.UTF_8));
+        var output = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(output)) {
+            for (var member : members.entrySet()) stored(zip, member.getKey(), member.getValue());
+        }
+        return ProductionRuleArtifact.read(output.toByteArray());
+    }
+
     private static void stored(ZipOutputStream zip, String path, String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        stored(zip, path, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void stored(ZipOutputStream zip, String path, byte[] bytes) throws IOException {
         var crc = new CRC32();
         crc.update(bytes);
         var entry = new ZipEntry(path);

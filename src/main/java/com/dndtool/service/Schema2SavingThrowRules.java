@@ -24,9 +24,10 @@ final class Schema2SavingThrowRules {
             var m=Schema2MonsterRules.instance(battle,subject.creatureId());var block=Schema2MonsterRules.definition(roster,m.monster()).statBlock();
             int mod=Schema2MonsterRules.modifier(block,ability);var bonuses=block.savingThrows().stream().filter(s->s.abilityKey().equals(ability)).toList();
             if(bonuses.size()>1)throw invalid("S2_MONSTER_RULE_UNSUPPORTED");
+            var bless=Schema2SpellRules.blessing(battle,subject.creatureId());
             return new Basis(ability, mod, bonuses.isEmpty() ? 0 : bonuses.getFirst().bonus() - mod,
                     dex && actor.dodging() && m.hitPoints() > 0 && block.walkSpeedFeet() > 0, false,
-                    physical && m.hitPoints() == 0, null);
+                    physical && m.hitPoints() == 0, bless == null ? null : bless.effectKey());
         }
         var c=roster.get(subject.creatureId());if(c==null)throw invalid("ACTION_FLOW_TARGET_MISMATCH");
         Schema2FeatureSupport.requireSupportedFeatures(c.material(), c.character(), "S2_CHECK_EFFECT_UNSUPPORTED");

@@ -1,0 +1,27 @@
+{
+  "author_schema_version": 2,
+  "module_key": "test_preserve_life_construct",
+  "release_version": "1",
+  "package_display_name": "Preserve Life construct test fixture",
+  "role": "extension",
+  "dependencies": [
+    {
+      "module_key": "srd51_magic",
+      "supported_versions": [
+        "22"
+      ]
+    }
+  ],
+  "compatible_combinations": [
+    {
+      "srd51_magic": "22"
+    }
+  ],
+  "load_order_constraints": [],
+  "files": [
+    {
+      "kind": "definitions",
+      "path": "rules.json"
+    }
+  ]
+}

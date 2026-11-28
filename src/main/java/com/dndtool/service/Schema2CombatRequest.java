@@ -94,6 +94,14 @@ public record Schema2CombatRequest(UUID operationId, UUID combatId, UUID campaig
                 out.writeBoolean(observationCell.blocksSight());
                 text(out, observationCell.cover().name());
             }
+            if (command.kind() == Kind.PRESERVE_LIFE) {
+                text(out, "S2_PRESERVE_LIFE_V1");
+                out.writeInt(command.healingAllocations().size());
+                for (HealingAllocation allocation : command.healingAllocations()) {
+                    id(out, allocation.targetId());
+                    out.writeInt(allocation.amount());
+                }
+            }
             OpeningInput opening = command.opening();
             if (opening != null) {
                 text(out, "S2_COMBAT_ENCOUNTER_OPENING_V1");

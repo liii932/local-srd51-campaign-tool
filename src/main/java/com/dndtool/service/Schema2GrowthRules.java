@@ -211,6 +211,9 @@ final class Schema2GrowthRules {
             if (FIGHTER_ACTION_SURGE_ALGORITHM.equals(feature.definition().executionAlgorithm())
                     && (classes.size() != 1 || levels.get(feature.definition().owner()) > 6))
                 fail("S2_GROWTH_ACTION_SURGE_SCOPE");
+            if (channelDivinityAlgorithm(feature.definition().executionAlgorithm())
+                    && (classes.size() != 1 || levels.get(feature.definition().owner()) != 2))
+                fail("S2_GROWTH_CHANNEL_DIVINITY_SCOPE");
             if (feature.definition().executionAlgorithm().equals("BOUNDED_FEATURE_SELECTION_V1"))
                 fail("S2_GROWTH_FEATURE_SELECTION_UNSUPPORTED");
             if (feature.definition().executionAlgorithm().equals("BOUNDED_SUBCLASS_SELECTION_V1")

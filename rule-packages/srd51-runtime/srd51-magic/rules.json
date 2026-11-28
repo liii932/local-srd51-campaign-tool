@@ -321,8 +321,8 @@
       "rule_type": "character.spellcasting",
       "rule_key": "spellcasting.life_domain"
     },
-    "display_name": "Life domain level-one casting",
-    "description": "Bounded always-prepared Bless and Cure Wounds only. No general cleric preparation, cantrips or higher-level cleric casting.",
+    "display_name": "Life domain first-rank casting",
+    "description": "Bounded always-prepared Bless and Cure Wounds at Cleric levels 1 and 2. The class cantrips profile supplies known cantrips.",
     "source_page": 17,
     "owner_class": {
       "kind": "rule",

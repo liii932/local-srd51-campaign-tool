@@ -15,7 +15,7 @@ public final class Schema2CombatState {
         GRAPPLE, SHOVE_PRONE, SHOVE_PUSH, CHOOSE_MELEE_DEFENSE, ESCAPE_GRAPPLE, RELEASE_GRAPPLE,
         HIDE, SEARCH, NIMBLE_HIDE, NIMBLE_DISENGAGE, CUNNING_DASH, CUNNING_DISENGAGE, CUNNING_HIDE, SET_OBSERVATION_CELL,
         MOVE, PASS_REACTION, DECLARE_OPPORTUNITY_ATTACK, DECLARE_SHIELD, DECLARE_COUNTERSPELL, RELEASE_READY,
-        USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK,
+        USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK, PRESERVE_LIFE, TURN_UNDEAD,
         ADVANCE_WINDOW, CONTINUE_MOVEMENT, CONTINUE_FLOW, CAST, READY_ATTACK, READY_MOVE, READY_SPELL,
         CREATE_ENVIRONMENT_ZONE, END_ENVIRONMENT_ZONE, EXPLORATION_HEALTH, EXPLORATION_ADVANCE_TIME, EXPLORATION_MOVE, REENTER_COMBAT, CLOSE_SCENE, END_CONCENTRATION, END_COMBAT }
     public enum FlowStatus { ACTIVE, COMPLETED }
@@ -117,6 +117,13 @@ public final class Schema2CombatState {
             return List.copyOf(groups);
         }
     }
+    public record HealingAllocation(UUID targetId, int amount) {
+        public HealingAllocation {
+            uuid(targetId);
+            if (amount < 1 || amount > Schema2ChannelDivinityRules.MAX_HEALING_POOL)
+                throw invalid("S2_PRESERVE_LIFE_ALLOCATION");
+        }
+    }
     /** An exhaustive intent union; irrelevant fields are rejected by the pure preflight. */
     public record Command(Kind kind, UUID actorId, UUID targetId, UUID itemId, List<Position> path,
             List<Deployment> deployments, List<UUID> tieBreakOrder, UUID flowKey, UUID leafKey,
@@ -124,7 +131,18 @@ public final class Schema2CombatState {
             ZoneInput zoneInput, UUID zoneKey, com.dndtool.service.Schema2CharacterRuntime.HealthInput healthInput, int seconds,
             List<MonsterDeployment> monsterDeployments, BreathInput breathInput, MonsterRestInput monsterRestInput,
             MeleeInput meleeInput, DragInput dragInput, MonsterAttackInput monsterAttackInput, ObservationCellInput observationCell,
-            OpeningInput opening) {
+            OpeningInput opening, List<HealingAllocation> healingAllocations) {
+        public Command(Kind kind, UUID actorId, UUID targetId, UUID itemId, List<Position> path,
+                List<Deployment> deployments, List<UUID> tieBreakOrder, UUID flowKey, UUID leafKey,
+                UUID windowKey, UUID opportunityKey, CastInput castInput, ReadyInput readyInput, UUID readyKey,
+                ZoneInput zoneInput, UUID zoneKey, com.dndtool.service.Schema2CharacterRuntime.HealthInput healthInput,
+                int seconds, List<MonsterDeployment> monsterDeployments, BreathInput breathInput,
+                MonsterRestInput monsterRestInput, MeleeInput meleeInput, DragInput dragInput,
+                MonsterAttackInput monsterAttackInput, ObservationCellInput observationCell, OpeningInput opening) {
+            this(kind,actorId,targetId,itemId,path,deployments,tieBreakOrder,flowKey,leafKey,windowKey,opportunityKey,
+                    castInput,readyInput,readyKey,zoneInput,zoneKey,healthInput,seconds,monsterDeployments,breathInput,
+                    monsterRestInput,meleeInput,dragInput,monsterAttackInput,observationCell,opening,List.of());
+        }
         public Command(Kind kind, UUID actorId, UUID targetId, UUID itemId, List<Position> path, List<Deployment> deployments,
                 List<UUID> tieBreakOrder, UUID flowKey, UUID leafKey, UUID windowKey, UUID opportunityKey, CastInput castInput,
                 ReadyInput readyInput, UUID readyKey, ZoneInput zoneInput, UUID zoneKey,
@@ -177,6 +195,14 @@ public final class Schema2CombatState {
             this(kind,actorId,targetId,itemId,path,deployments,tieBreakOrder,flowKey,leafKey,windowKey,opportunityKey,null);
         }
         public Command {
+            if (healingAllocations == null || healingAllocations.size() > Schema2ChannelDivinityRules.MAX_HEALING_POOL
+                    || (kind == Kind.PRESERVE_LIFE) == healingAllocations.isEmpty()
+                    || healingAllocations.stream().anyMatch(Objects::isNull))
+                throw invalid("S2_PRESERVE_LIFE_ALLOCATION");
+            healingAllocations = healingAllocations.stream()
+                    .sorted(Comparator.comparing(HealingAllocation::targetId, Schema2CombatHistory.UUID_ORDER)).toList();
+            if (healingAllocations.stream().map(HealingAllocation::targetId).distinct().count() != healingAllocations.size())
+                throw invalid("S2_PRESERVE_LIFE_ALLOCATION");
             if (kind==null || path==null || deployments==null || tieBreakOrder==null || path.size()>64 || deployments.size()>64 || tieBreakOrder.size()>64 || monsterDeployments==null || monsterDeployments.size()>64 || monsterDeployments.stream().anyMatch(Objects::isNull))
                 throw invalid("S2_COMBAT_COMMAND");
             path = List.copyOf(path); deployments = List.copyOf(deployments); tieBreakOrder = List.copyOf(tieBreakOrder); monsterDeployments=List.copyOf(monsterDeployments);
@@ -185,7 +211,7 @@ public final class Schema2CombatState {
         public Command withOpening(OpeningInput input) {
             return new Command(kind, actorId, targetId, itemId, path, deployments, tieBreakOrder, flowKey, leafKey, windowKey,
                     opportunityKey, castInput, readyInput, readyKey, zoneInput, zoneKey, healthInput, seconds, monsterDeployments,
-                    breathInput, monsterRestInput, meleeInput, dragInput, monsterAttackInput, observationCell, input);
+                    breathInput, monsterRestInput, meleeInput, dragInput, monsterAttackInput, observationCell, input, healingAllocations);
         }
         public static Command monsterRest(Kind kind, UUID monster, UUID rest, MonsterRestKind restKind) {
             return new Command(kind,monster,null,null,List.of(),List.of(),List.of(),null,null,null,null,null,null,null,null,null,null,0,List.of(),null,new MonsterRestInput(rest,restKind));
@@ -214,6 +240,11 @@ public final class Schema2CombatState {
             return new Command(kind,null,null,null,List.of(),deployments,List.of(),null,null,null,null,null,null,null,null,null,null,0,monsters,null);
         }
         public static Command action(Kind kind, UUID actor) { return new Command(kind,actor,null,null,List.of(),List.of(),List.of(),null,null,null,null); }
+        public static Command preserveLife(UUID actor, List<HealingAllocation> allocations) {
+            return new Command(Kind.PRESERVE_LIFE, actor, null, null, List.of(), List.of(), List.of(),
+                    null, null, null, null, null, null, null, null, null, null, 0, List.of(), null,
+                    null, null, null, null, null, null, allocations);
+        }
         public static Command setObservationCell(ObservationCellInput input) {
             return new Command(Kind.SET_OBSERVATION_CELL,null,null,null,List.of(),List.of(),List.of(),null,null,null,null,
                     null,null,null,null,null,null,0,List.of(),null,null,null,null,null,input);
@@ -640,10 +671,24 @@ public final class Schema2CombatState {
         }
     }
     public record MonsterActionUse(EntryIdentity action, boolean available) { }
+    public record TurnedEffect(UUID operationId, UUID casterId, long startedAtSecond, long expiresAtSecond) { }
     /** The sole mutable health owner for this finite monster domain; monsters die at zero HP. */
     public record MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
-            List<MonsterActionUse> actionUses) {
+            List<MonsterActionUse> actionUses, TurnedEffect turned) {
         public MonsterInstance { actionUses=List.copyOf(actionUses); }
+        public MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
+                List<MonsterActionUse> actionUses) {
+            this(monsterId, monster, hitPoints, dead, actionUses, null);
+        }
+        public MonsterInstance withHitPoints(int hp) {
+            return new MonsterInstance(monsterId, monster, hp, hp == 0, actionUses, hp < hitPoints ? null : turned);
+        }
+        MonsterInstance withActionUses(List<MonsterActionUse> uses) {
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, uses, turned);
+        }
+        MonsterInstance withTurned(TurnedEffect effect) {
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, actionUses, effect);
+        }
     }
     public record AreaCandidate(CreatureRef creature, Position position, boolean included, String reason) { }
     public record TargetSetProof(String policy, long rosterVersion, Position origin, int direction,
@@ -657,6 +702,7 @@ public final class Schema2CombatState {
             Integer firstD20, Integer secondD20, int abilityModifier, int proficiencyBonus,
             boolean advantage, boolean disadvantage, UUID blessingEffectKey, Integer blessingD4,
             int difficultyClass, int total, boolean success) { }
+    public record TurnUndeadSave(UUID targetId, boolean sawCaster, boolean heardCaster, BatchCheck check) { }
     public record DefenseContribution(RuleIdentity source, String kind) { }
     public record DamagePacket(UUID packetKey, int targetOrdinal, UUID sharedRollKey, int saveCheckIndex,
             int beforeHitPoints, int beforeTemporaryHitPoints, int maximumHitPoints,
@@ -753,15 +799,20 @@ public final class Schema2CombatState {
     public record AmmunitionUse(UUID characterId, State before, State after, UUID frameKey, UUID itemId) { }
     public record CombatFact(String kind, UUID subjectId, UUID referenceKey, String reason) { }
     public record Resolution(Battle after, List<HealthChange> healthChanges, List<Roll> rolls, List<CombatFact> facts,
-            List<AmmunitionUse> ammunitionUses) {
+            List<AmmunitionUse> ammunitionUses, List<TurnUndeadSave> turnUndeadSaves) {
         public Resolution(Battle after, List<HealthChange> healthChanges, List<Roll> rolls, List<CombatFact> facts) {
             this(after, healthChanges, rolls, facts, List.of());
+        }
+        public Resolution(Battle after, List<HealthChange> healthChanges, List<Roll> rolls, List<CombatFact> facts,
+                List<AmmunitionUse> ammunitionUses) {
+            this(after, healthChanges, rolls, facts, ammunitionUses, List.of());
         }
         public Resolution {
             healthChanges = List.copyOf(healthChanges);
             rolls = List.copyOf(rolls);
             facts = List.copyOf(facts);
             ammunitionUses = List.copyOf(ammunitionUses);
+            turnUndeadSaves = List.copyOf(turnUndeadSaves);
         }
     }
     private static boolean validMonsterIdentity(RuleIdentity rule) {

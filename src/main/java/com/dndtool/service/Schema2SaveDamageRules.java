@@ -128,7 +128,7 @@ final class Schema2SaveDamageRules {
         SharedDamageRoll shared=empty?null:new SharedDamageRoll(key(batchKey,"shared-roll"),rolls,total,total);
         var batch=new SaveDamageBatch(batchKey,frameKey,c.actorId(),c.breathInput().action(),operation,b.turnNumber(),proof,
                 empty?BatchStatus.NO_TARGETS:BatchStatus.ROLLED,shared,List.of(),List.of(),List.of());
-        var monster=Schema2MonsterRules.instance(b,c.actorId());b=Schema2MonsterRules.replace(b,new MonsterInstance(monster.monsterId(),monster.monster(),monster.hitPoints(),monster.dead(),monster.actionUses().stream().map(u->u.action().equals(batch.action())?new MonsterActionUse(u.action(),false):u).toList()));
+        var monster=Schema2MonsterRules.instance(b,c.actorId());b=Schema2MonsterRules.replace(b,monster.withActionUses(monster.actionUses().stream().map(u->u.action().equals(batch.action())?new MonsterActionUse(u.action(),false):u).toList()));
         List<Combatant> actors = b.combatants().stream()
                 .map(a -> a.characterId().equals(c.actorId()) ? a.spendAction() : a).toList();
         Frame frame=new Frame(frameKey,null,FrameKind.SAVE_DAMAGE,batchKey,Invocation.ROOT,empty?FrameStatus.RUNNABLE:FrameStatus.PENDING,empty?Stage.SAVE_DAMAGE_COMPLETED:Stage.SAVE_DAMAGE_ROLLED,null,null);
@@ -164,7 +164,9 @@ final class Schema2SaveDamageRules {
                 afterHp=Math.toIntExact(after.hitPoints());afterTemp=after.health().temporaryHitPoints();dead=after.health().dead();
             } else {
                 var m=Schema2MonsterRules.instance(b,ref.creatureId());hp=m.hitPoints();temp=0;max=Schema2MonsterRules.definition(roster,m.monster()).statBlock().hitPoints();afterHp=Math.max(0,hp-amount);afterTemp=0;dead=afterHp==0;
-                var next=new MonsterInstance(m.monsterId(),m.monster(),afterHp,dead,m.actionUses());for(int j=0;j<monsters.size();j++)if(monsters.get(j).monsterId().equals(m.monsterId()))monsters.set(j,next);
+                var next=m.withHitPoints(afterHp);
+                Schema2TurnUndeadRules.recordDamage(m,next,facts);
+                for(int j=0;j<monsters.size();j++)if(monsters.get(j).monsterId().equals(m.monsterId()))monsters.set(j,next);
             }
             packets.add(new DamagePacket(packet,i,batch.sharedRoll().rollKey(),i,hp,temp,max,defenses,amount,Math.min(temp,amount),afterHp,afterTemp,dead));
         }

@@ -173,9 +173,11 @@ final class Schema2MonsterRules {
         return new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),monsters,batches,b.monsterRests(),b.meleeControl(),b.observation());
     }
     static Battle replace(Battle b,MonsterInstance monster) {return with(b,b.monsters().stream().map(m->m.monsterId().equals(monster.monsterId())?monster:m).toList(),b.saveDamageBatches());}
-    static Battle damage(Battle b,UUID id,int amount) {
+    static Battle damage(Battle b,UUID id,int amount,List<CombatFact> facts) {
         var old=instance(b,id);int hp=Math.max(0,old.hitPoints()-amount);
-        return replace(b,new MonsterInstance(id,old.monster(),hp,hp==0,old.actionUses()));
+        var after=old.withHitPoints(hp);
+        Schema2TurnUndeadRules.recordDamage(old,after,facts);
+        return replace(b,after);
     }
     static int effectiveDamage(Map<UUID,Context> roster,Battle b,UUID target,DamageType type,boolean attack,int amount) {
         return Schema2SaveDamageRules.damage(amount,false,damageDefenses(roster,b,target,type,attack));

@@ -415,6 +415,9 @@ final class Schema2CombatStateValidator {
 
     private static void validateMonstersAndBatches(Battle b,Set<UUID> actors,Map<UUID,Frame> frames,Set<UUID> keys) {
         Set<UUID> monsters=new HashSet<>();for(MonsterInstance m:b.monsters()) {id(m.monsterId());check(actors.contains(m.monsterId())&&monsters.add(m.monsterId())&&m.monster()!=null&&m.monster().ruleType().equals("adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&m.dead()==(m.hitPoints()==0));Set<Object> actions=new HashSet<>();for(var u:m.actionUses())check(u.action()!=null&&actions.add(u.action())&&u.action().rule().equals(m.monster()));}
+        Set<UUID> characters = new HashSet<>(actors);
+        characters.removeAll(monsters);
+        for (MonsterInstance monster : b.monsters()) check(Schema2TurnUndeadRules.validStatus(monster, characters));
         Comparator<UUID> uuidOrder=(a,z)-> {int h=Long.compareUnsigned(a.getMostSignificantBits(),z.getMostSignificantBits());return h!=0?h:Long.compareUnsigned(a.getLeastSignificantBits(),z.getLeastSignificantBits());};
         check(b.monsters().stream().map(MonsterInstance::monsterId).toList().equals(b.monsters().stream().map(MonsterInstance::monsterId).sorted(uuidOrder).toList()));
         check(b.combatants().stream().map(Combatant::characterId).toList().equals(b.combatants().stream().map(Combatant::characterId).sorted(Comparator.comparing((UUID id)->monsters.contains(id)).thenComparing(uuidOrder)).toList()));

@@ -44,6 +44,21 @@ public final class Schema2FeatureSupport {
                 && material.projection().rules().stream().anyMatch(row -> row.identity().equals(fighter));
     }
 
+    public record ChannelDivinity(RuleIdentity resource, RuleIdentity holySymbol, int saveDc, int healingPool) {
+        public boolean holdsHolySymbol(State state) {
+            return state.equipment().stream().anyMatch(item -> item.item().equals(holySymbol)
+                    && Set.of("MAIN_HAND", "OFF_HAND").contains(item.location()));
+        }
+    }
+
+    public static ChannelDivinity channelDivinity(ProductionSchema2Projection material, State state) {
+        return validate(material, state, "S2_COMBAT_FEATURE_UNSUPPORTED").channelDivinity();
+    }
+
+    public static boolean isClericChannelDivinityResource(RuleIdentity resource) {
+        return CLERIC_CHANNEL_DIVINITY_RESOURCE.equals(resource);
+    }
+
     public static boolean hasSneakAttack(ProductionSchema2Projection material, State state) {
         return validate(material, state, "S2_COMBAT_FEATURE_UNSUPPORTED").sneakAttack();
     }
@@ -81,7 +96,8 @@ public final class Schema2FeatureSupport {
     }
 
     private record SupportedFeatures(boolean extraAttack, boolean improvedCritical, RuleIdentity secondWindResource,
-            boolean defense, RuleIdentity actionSurgeResource, boolean sneakAttack, boolean cunningAction) { }
+            boolean defense, RuleIdentity actionSurgeResource, boolean sneakAttack, boolean cunningAction,
+            ChannelDivinity channelDivinity) { }
 
     private static RuleIdentity fighterFeature(ProductionSchema2Projection material, RuleIdentity owner, String algorithm, String code) {
         return owner.ruleKey().equals("class.fighter") ? classFeature(material, owner, algorithm, code) : null;
@@ -123,6 +139,7 @@ public final class Schema2FeatureSupport {
         RuleIdentity defense = null;
         RuleIdentity actionSurgeResource = null;
         RuleIdentity expertise = null, sneakAttack = null, cunningAction = null;
+        Set<String> channelAlgorithms = new HashSet<>();
         for (var acquired : state.features()) {
             if (!seen.add(acquired.feature())) throw new IllegalArgumentException(code);
             var definitions = material.projection().rules().stream()
@@ -199,6 +216,11 @@ public final class Schema2FeatureSupport {
                         throw new IllegalArgumentException(code);
                     improvedCritical = true;
                 }
+                case CLERIC_TURN_UNDEAD_ALGORITHM, LIFE_PRESERVE_LIFE_ALGORITHM -> {
+                    if (feature.level() != 2 || feature.executionMode() != FeatureExecution.AUTOMATIC
+                            || !channelAlgorithms.add(feature.executionAlgorithm()))
+                        throw new IllegalArgumentException(code);
+                }
                 case Schema2SpellRules.CASTING_ALGORITHM, "SRD_2014_WIZARD_SPELLCASTING_V1",
                         Schema2ArcaneRecoveryRules.ALGORITHM, "SRD_2014_EVOCATION_SAVANT_V1", "SRD_2014_SCULPT_SPELLS_V1" ->
                     castingFeatures.add(feature);
@@ -226,6 +248,30 @@ public final class Schema2FeatureSupport {
         }
         if (!castingFeatures.isEmpty()) Schema2SpellRules.requireSupportedCastingFeatures(material, state, castingFeatures, code);
         return new SupportedFeatures(extraAttack, improvedCritical, secondWindResource, defense != null,
-                actionSurgeResource, sneakAttack != null, cunningAction != null);
+                actionSurgeResource, sneakAttack != null, cunningAction != null,
+                validateChannelDivinity(material, state, channelAlgorithms, code));
+    }
+
+    private static ChannelDivinity validateChannelDivinity(ProductionSchema2Projection material, State state,
+            Set<String> acquired, String code) {
+        boolean due = state.level() == 2 && state.classes().size() == 1
+                && state.characterClass().ruleKey().equals("class.cleric");
+        var uses = state.resources().stream().filter(row -> isClericChannelDivinityResource(row.identity())).toList();
+        if (!due) {
+            if (!acquired.isEmpty() || !uses.isEmpty()) throw new IllegalArgumentException(code);
+            return null;
+        }
+        if (!acquired.equals(Set.of(CLERIC_TURN_UNDEAD_ALGORITHM, LIFE_PRESERVE_LIFE_ALGORITHM))
+                || uses.size() != 1 || uses.getFirst().unlimited() || uses.getFirst().maximum() != 1
+                || uses.getFirst().current() < 0 || uses.getFirst().current() > 1)
+            throw new IllegalArgumentException(code);
+        var profiles = material.projection().rules().stream().filter(FinalSpellcasting.class::isInstance)
+                .map(FinalSpellcasting.class::cast).filter(FinalSpellcasting::enabled).map(FinalSpellcasting::definition)
+                .filter(profile -> Schema2SpellRules.owns(profile, state)).toList();
+        if (profiles.size() != 1) throw new IllegalArgumentException(code);
+        var profile = profiles.getFirst();
+        int wisdomModifier = Math.floorDiv(state.abilities().get(profile.abilityKey()) - 10, 2);
+        return new ChannelDivinity(uses.getFirst().identity(), profile.materialItem(),
+                8 + state.proficiencyBonus() + wisdomModifier, 5 * state.classes().getFirst().level());
     }
 }

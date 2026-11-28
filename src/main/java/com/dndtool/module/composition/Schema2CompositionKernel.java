@@ -36,6 +36,9 @@ public final class Schema2CompositionKernel {
     public static final String ROGUE_SNEAK_ATTACK_ALGORITHM = "SRD_2014_ROGUE_SNEAK_ATTACK_V1";
     public static final String ROGUE_CUNNING_ACTION_ALGORITHM = "SRD_2014_ROGUE_CUNNING_ACTION_V1";
     public static final String ROGUE_THIEVES_TOOLS_KEY = "tool.thieves_tools";
+    public static final String CLERIC_TURN_UNDEAD_ALGORITHM = "SRD_2014_CLERIC_TURN_UNDEAD_V1";
+    public static final String LIFE_PRESERVE_LIFE_ALGORITHM = "SRD_2014_LIFE_PRESERVE_LIFE_V1";
+    public static final String CLERIC_RANK_ONE_SLOT_PROFILE = "1:2,2:3,3-20:4";
     public static final String WALKING_SPEED_ALGORITHM = "SRD_2014_WALKING_SPEED_V1";
     public static final String HEAVY_ARMOR_MOVEMENT_ALGORITHM = "SRD_2014_HEAVY_ARMOR_MOVEMENT_V1";
     public static final String SUBRACE_HIT_POINTS_ALGORITHM = "SRD_2014_SUBRACE_HIT_POINTS_V1";
@@ -46,6 +49,9 @@ public final class Schema2CompositionKernel {
     private static final String CLASS_CANTRIPS_ALGORITHM = "SRD_2014_CLASS_CANTRIPS_V1";
     private static final RuleIdentity WIZARD_CLASS = new RuleIdentity("srd51_characters", "character.class", "class.wizard");
     private static final RuleIdentity CLERIC_CLASS = new RuleIdentity("srd51_characters", "character.class", "class.cleric");
+    private static final RuleIdentity LIFE_SUBCLASS = new RuleIdentity("srd51_characters", "character.subclass", "subclass.life");
+    public static final RuleIdentity CLERIC_CHANNEL_DIVINITY_RESOURCE =
+            new RuleIdentity("srd51_characters", "character.resource", "resource.channel_divinity");
     public static final int STONECUNNING_MIN_MULTIPLIER = 1, STONECUNNING_MAX_MULTIPLIER = 3;
     public static final RuleIdentity STONECUNNING_DWARF = new RuleIdentity("srd51_runtime", "character.race", "race.dwarf");
     public static final RuleIdentity STONECUNNING_HISTORY = new RuleIdentity("srd51_runtime", "character.proficiency",
@@ -229,7 +235,7 @@ public final class Schema2CompositionKernel {
     public record ClassCantripsDefinition(RuleIdentity identity, String displayName, String description, int sourcePage,
             RuleIdentity ownerClass, String abilityKey, String algorithm, String authorNote) implements Definition {
         public int knownCount(int classLevel) {
-            if (classLevel == 1) return 3;
+            if (classLevel == 1 || ownerClass.equals(CLERIC_CLASS) && classLevel == 2) return 3;
             if (ownerClass.equals(WIZARD_CLASS) && classLevel >= 2 && classLevel <= 5) return classLevel >= 4 ? 4 : 3;
             return 0;
         }
@@ -810,6 +816,10 @@ public final class Schema2CompositionKernel {
                             targets.add(fighterSecondWindResource(feature.owner()));
                         if (FIGHTER_ACTION_SURGE_ALGORITHM.equals(feature.executionAlgorithm()))
                             targets.add(fighterActionSurgeResource(feature.owner()));
+                        if (channelDivinityAlgorithm(feature.executionAlgorithm())) {
+                            targets.add(CLERIC_CLASS);
+                            targets.add(CLERIC_CHANNEL_DIVINITY_RESOURCE);
+                        }
                         for(var object:objects.values())if(object.identity instanceof RuleIdentity r && r.ruleType().equals("character.wizard_spellcasting"))targets.add(r);
                         Map<Identity,MutableObject> originalReferences=new HashMap<>();int declarationIndex=declarations.get(declaration.getKey());
                         for(Identity target:targets) {
@@ -821,6 +831,8 @@ public final class Schema2CompositionKernel {
                             validateSecondWindResource(feature, originalReferences, Stage.FINAL, source);
                         if (FIGHTER_ACTION_SURGE_ALGORITHM.equals(feature.executionAlgorithm()))
                             validateActionSurgeResource(feature, originalReferences, Stage.FINAL, source);
+                        if (channelDivinityAlgorithm(feature.executionAlgorithm()))
+                            validateChannelDivinityReferences(feature, originalReferences, Stage.FINAL, source);
                         if (CHAMPION_IMPROVED_CRITICAL_ALGORITHM.equals(feature.executionAlgorithm())) {
                             MutableObject owner = originalReferences.get(feature.owner());
                             if (owner != null) {
@@ -1003,6 +1015,8 @@ public final class Schema2CompositionKernel {
                     validateSecondWindResource(feature, objects, Stage.AUTHOR, row.location);
                 if (FIGHTER_ACTION_SURGE_ALGORITHM.equals(feature.executionAlgorithm()))
                     validateActionSurgeResource(feature, objects, Stage.AUTHOR, row.location);
+                if (channelDivinityAlgorithm(feature.executionAlgorithm()))
+                    validateChannelDivinityReferences(feature, objects, Stage.AUTHOR, row.location);
                 if (CHAMPION_IMPROVED_CRITICAL_ALGORITHM.equals(feature.executionAlgorithm()))
                     validateImprovedCriticalOwners(new FinalFeature(feature, true), objects, Stage.AUTHOR, row.location);
             }
@@ -1701,6 +1715,15 @@ public final class Schema2CompositionKernel {
                 && (kind != FeatureKind.FEATURE || level != 2 || page != 25
                     || !owner.ruleType().equals("character.class") || !owner.ruleKey().equals("class.fighter")))
             throw fail("S2_TYPE", Stage.AUTHOR, "Action Surge requires a second-level Fighter feature from SRD page 25", source);
+        if (channelDivinityAlgorithm(algorithm)) {
+            boolean turning = CLERIC_TURN_UNDEAD_ALGORITHM.equals(algorithm);
+            RuleIdentity expectedOwner = turning ? CLERIC_CLASS : LIFE_SUBCLASS;
+            RuleIdentity expectedFeature = new RuleIdentity(CLERIC_CLASS.moduleKey(), "character.feature",
+                    turning ? "feature.cleric_turn_undead" : "feature.life_preserve_life");
+            if (!identity.equals(expectedFeature) || !owner.equals(expectedOwner) || kind != FeatureKind.FEATURE
+                    || level != 2 || page != (turning ? 16 : 17))
+                throw fail("S2_TYPE", Stage.AUTHOR, "Channel Divinity requires its exact second-level feature source", source);
+        }
         if (ROGUE_EXPERTISE_ALGORITHM.equals(algorithm)
                 && (kind != FeatureKind.FEATURE || level != 1 || page != 39
                     || !owner.ruleType().equals("character.class") || !owner.ruleKey().equals("class.rogue")))
@@ -1742,7 +1765,8 @@ public final class Schema2CompositionKernel {
             case AUTOMATIC -> Set.of("AUTOMATIC_RESOURCE_LIFECYCLE_V1", "LIFE_DOMAIN_LEVEL1_V1",
                     "SRD_2014_WIZARD_SPELLCASTING_V1", "SRD_2014_WIZARD_ARCANE_RECOVERY_V1",
                     FIGHTER_EXTRA_ATTACK_ALGORITHM, CHAMPION_IMPROVED_CRITICAL_ALGORITHM, FIGHTER_SECOND_WIND_ALGORITHM,
-                    FIGHTER_ACTION_SURGE_ALGORITHM, ROGUE_SNEAK_ATTACK_ALGORITHM, ROGUE_CUNNING_ACTION_ALGORITHM);
+                    FIGHTER_ACTION_SURGE_ALGORITHM, ROGUE_SNEAK_ATTACK_ALGORITHM, ROGUE_CUNNING_ACTION_ALGORITHM,
+                    CLERIC_TURN_UNDEAD_ALGORITHM, LIFE_PRESERVE_LIFE_ALGORITHM);
             case CHOICE -> Set.of(FIGHTER_DEFENSE_ALGORITHM, ROGUE_EXPERTISE_ALGORITHM);
             case DM_ADJUDICATION -> Set.of("BOUNDED_SUBCLASS_SELECTION_V1", "BOUNDED_FEATURE_SELECTION_V1", "BOUNDED_DM_ADJUDICATION_V1");
             case BLOCKED -> Set.of("BLOCKED_ISSUE_8_V1", "BLOCKED_SPELL_SYSTEM_V1", "BLOCKED_DOWNSTREAM_SYSTEM_V1", "SRD_2014_WIZARD_ARCANE_RECOVERY_V1", "SRD_2014_EVOCATION_SAVANT_V1", "SRD_2014_SCULPT_SPELLS_V1");
@@ -2543,12 +2567,14 @@ public final class Schema2CompositionKernel {
                 || !"FEATURE".equals(textField(feature,Field.FEATURE_KIND)) || !"AUTOMATIC".equals(textField(feature,Field.EXECUTION_MODE))
                 || !"LIFE_DOMAIN_LEVEL1_V1".equals(textField(feature,Field.EXECUTION_ALGORITHM))
                 || !((IdentityValue)slots.get(Field.OWNER_CLASS).value()).value().equals(d.ownerClass())
-                || !"1-20:2".equals(textField(slots,Field.MAXIMUM_PROFILE)) || !"1-20:LONG_REST".equals(textField(slots,Field.RECOVERY_PROFILE))
+                || !Set.of("1-20:2", CLERIC_RANK_ONE_SLOT_PROFILE).contains(textField(slots,Field.MAXIMUM_PROFILE))
+                || !"1-20:LONG_REST".equals(textField(slots,Field.RECOVERY_PROFILE))
                 || !"AUTOMATIC".equals(textField(slots,Field.EXECUTION_MODE))
                 || !"SRD_2014_BLESS_V1".equals(textField(objects.get(d.bless()).fields,Field.ALGORITHM))
                 || !"SRD_2014_CURE_WOUNDS_V1".equals(textField(objects.get(d.cureWounds()).fields,Field.ALGORITHM))
-                || !"HOLY_SYMBOL".equals(textField(objects.get(d.materialItem()).fields,Field.KIND)))
-            throw fail("S2_TYPE",Stage.FINAL,"Casting sources disagree with the complete Life domain level one profile",source);
+                || !"HOLY_SYMBOL".equals(textField(objects.get(d.materialItem()).fields,Field.KIND))
+                || ((IntegerValue) objects.get(d.materialItem()).fields.get(Field.HANDS).value()).value() != 1)
+            throw fail("S2_TYPE",Stage.FINAL,"Casting sources disagree with the complete Life domain rank-one profile",source);
     }
 
     private static Map<Field,RuleIdentity> wizardReferences(WizardSpellcastingDefinition d) {
@@ -2657,6 +2683,29 @@ public final class Schema2CompositionKernel {
             throw fail("S2_TYPE", stage, "Action Surge requires the Fighter use profile recovered on a short or long rest", source);
     }
 
+    public static boolean channelDivinityAlgorithm(String algorithm) {
+        return CLERIC_TURN_UNDEAD_ALGORITHM.equals(algorithm) || LIFE_PRESERVE_LIFE_ALGORITHM.equals(algorithm);
+    }
+
+    private static void validateChannelDivinityReferences(FeatureDefinition feature, Map<Identity, MutableObject> objects,
+            Stage stage, Location source) {
+        var cleric = objects.get(CLERIC_CLASS);
+        var owner = objects.get(feature.owner());
+        var resource = objects.get(CLERIC_CHANNEL_DIVINITY_RESOURCE);
+        if (cleric == null || !enabled(cleric) || owner == null || !enabled(owner) || resource == null || !enabled(resource))
+            throw fail("S2_REFERENCE_MISSING", stage, "Channel Divinity requires its enabled class, owner and shared resource", source);
+        if (LIFE_PRESERVE_LIFE_ALGORITHM.equals(feature.executionAlgorithm())
+                && (!((IdentityValue) owner.fields.get(Field.OWNER_CLASS).value()).value().equals(CLERIC_CLASS)
+                    || ((IntegerValue) owner.fields.get(Field.SELECTION_LEVEL).value()).value() != 1))
+            throw fail("S2_TYPE", stage, "Preserve Life requires the first-level Life Domain of the Cleric class", source);
+        var definition = ((FinalResource) finalRule(CLERIC_CHANNEL_DIVINITY_RESOURCE, resource.fields)).definition();
+        if (!definition.ownerClass().equals(CLERIC_CLASS) || definition.sourcePage() != 16
+                || definition.executionMode() != ResourceExecution.AUTOMATIC
+                || !definition.maximumProfile().equals("2-5:1,6-17:2,18-20:3")
+                || !definition.recoveryProfile().equals("1-20:SHORT_REST"))
+            throw fail("S2_TYPE", stage, "Channel Divinity requires the Cleric use profile recovered on a short or long rest", source);
+    }
+
     private static void finalValidation(Map<Identity, MutableObject> objects) {
         Map<RuleIdentity, Set<RuleIdentity>> candidates = new HashMap<>();
         Set<RuleIdentity> progressionOwners = new HashSet<>();
@@ -2754,6 +2803,8 @@ public final class Schema2CompositionKernel {
                         if (actionSurgeEnabled) throw fail("S2_FIGHTER_ACTION_SURGE_AMBIGUOUS", Stage.FINAL, "Only one Fighter Action Surge may be enabled", object.source);
                         actionSurgeEnabled = true;
                     }
+                    if (feature.enabled() && channelDivinityAlgorithm(feature.definition().executionAlgorithm()))
+                        validateChannelDivinityReferences(feature.definition(), objects, Stage.FINAL, object.source);
                     if (feature.enabled() && ROGUE_EXPERTISE_ALGORITHM.equals(feature.definition().executionAlgorithm())) {
                         if (!enabled(owner)) throw fail("S2_REFERENCE_MISSING", Stage.FINAL, "Expertise requires its enabled Rogue", object.source);
                         if (expertiseEnabled) throw fail("S2_ROGUE_EXPERTISE_AMBIGUOUS", Stage.FINAL, "Only one Rogue Expertise may be enabled", object.source);

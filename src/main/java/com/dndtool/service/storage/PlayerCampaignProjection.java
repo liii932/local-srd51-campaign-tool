@@ -37,9 +37,9 @@ public final class PlayerCampaignProjection {
             if (scenes.size() == 16) break;
             if (local.mode().equals("CLOSED") || !shared(state, member, ShareKind.SCENE, local.id())) continue;
             var ref = CampaignSpaceData.Ref.scene(local.id());
-            var battle = state.combats().stream().map(h -> h.current()).filter(b -> b.combatId().equals(local.id())).findFirst().orElse(null);
+            var history = state.combats().stream().filter(h -> h.current().combatId().equals(local.id())).findFirst().orElse(null);
             String mode = local.mode().equals("COMBAT") ? "战斗" : "探索";
-            scenes.add(spaceView(state, own, visible, visibleMonsters(state, member, local.id()), ref, local.name(), focus, battle, mode));
+            scenes.add(spaceView(state, own, visible, visibleMonsters(state, member, local.id()), ref, local.name(), focus, history, mode));
         }
         for (var node : state.nodes()) if (scenes.size() < 16 && shared(state, member, ShareKind.SCENE, node.id()))
             scenes.add(spaceView(state, own, visible, Set.of(), CampaignSpaceData.Ref.world(node.id()), node.name(), focus, null, "世界节点"));
@@ -58,8 +58,9 @@ public final class PlayerCampaignProjection {
         return view;
     }
     private static JsonObject spaceView(CampaignDomainData.State state, Set<UUID> own, Set<UUID> visible, Set<UUID> monsters,
-            CampaignSpaceData.Ref ref, String name, CampaignSpaceData.Ref focus, Schema2CombatState.Battle battle, String mode) {
+            CampaignSpaceData.Ref ref, String name, CampaignSpaceData.Ref focus, Schema2CombatHistory.History history, String mode) {
         boolean focused = ref.equals(focus);
+        var battle = history == null ? null : history.current();
         JsonObject row = new JsonObject();
         row.addProperty("name", name);
         row.addProperty("description", mode + (focused ? " · 当前执行空间" : " · 后台冻结"));
@@ -67,13 +68,13 @@ public final class PlayerCampaignProjection {
         var observers = battle == null ? List.<UUID>of() : battle.combatants().stream()
                 .map(Schema2CombatState.Combatant::characterId).filter(own::contains).toList();
         if (observers.size() <= 1) {
-            addSceneParticipants(row, state, visible, monsters, ref, name, focused, battle, observers.isEmpty() ? null : observers.getFirst());
+            addSceneParticipants(row, state, visible, monsters, ref, name, focused, history, observers.isEmpty() ? null : observers.getFirst());
         } else {
             JsonArray perspectives = new JsonArray();
             for (UUID observer : observers) {
                 JsonObject perspective = new JsonObject();
                 perspective.addProperty("observer", characterName(state, observer));
-                addSceneParticipants(perspective, state, visible, monsters, ref, name, focused, battle, observer);
+                addSceneParticipants(perspective, state, visible, monsters, ref, name, focused, history, observer);
                 perspectives.add(perspective);
             }
             row.add("perspectives", perspectives);
@@ -84,7 +85,8 @@ public final class PlayerCampaignProjection {
     private record SceneParticipant(UUID subject, Schema2CombatState.Position position, boolean lastKnown) { }
 
     private static void addSceneParticipants(JsonObject row, CampaignDomainData.State state, Set<UUID> visible,
-            Set<UUID> monsters, CampaignSpaceData.Ref ref, String name, boolean focused, Schema2CombatState.Battle battle, UUID observer) {
+            Set<UUID> monsters, CampaignSpaceData.Ref ref, String name, boolean focused, Schema2CombatHistory.History history, UUID observer) {
+        var battle = history == null ? null : history.current();
         Map<UUID, Integer> initiative = new HashMap<>();
         if (battle != null && battle.status() == Schema2CombatState.Status.ACTIVE)
             battle.initiative().forEach(turn -> initiative.put(turn.characterId(), turn.ordinal()));
@@ -113,16 +115,33 @@ public final class PlayerCampaignProjection {
                 .thenComparingInt(p -> p.lastKnown() ? 0 : initiative.getOrDefault(p.subject(), Integer.MAX_VALUE))
                 .thenComparing(p -> p.subject().toString());
         JsonArray participants = new JsonArray();
+        Map<UUID, String> turnOutcomes = recentTurnOutcomes(history, observer, monsters);
         placements.stream().sorted(order).limit(64).forEach(placement -> {
             JsonObject person = new JsonObject();
             person.addProperty("name", participantName(state, monsters, placement.subject()));
             var grid = placement.position();
+            String turnOutcome = turnOutcomes.get(placement.subject());
             if (placement.lastKnown()) person.addProperty("lastKnown", true);
+            else if (turnOutcome != null) person.addProperty("turnUndeadOutcome", turnOutcome);
             person.addProperty("position", grid == null ? name : grid.x() + ", " + grid.y());
             person.addProperty("current", focused && !placement.lastKnown() && placement.subject().equals(actor));
             participants.add(person);
         });
         row.add("participants", participants);
+    }
+
+    private static Map<UUID, String> recentTurnOutcomes(Schema2CombatHistory.History history, UUID observer, Set<UUID> monsters) {
+        if (history == null || observer == null || monsters.isEmpty()) return Map.of();
+        Map<UUID, String> outcomes = new HashMap<>();
+        for (var event : history.events().reversed()) {
+            if (event.command() == null || event.command().kind() != Schema2CombatState.Kind.TURN_UNDEAD) continue;
+            for (var save : event.resolution().turnUndeadSaves()) {
+                if (monsters.contains(save.targetId()) && Schema2ObservationRules.visible(event.before(), observer, save.targetId()))
+                    outcomes.putIfAbsent(save.targetId(), turnOutcome(save));
+            }
+            if (outcomes.size() == monsters.size()) break;
+        }
+        return outcomes;
     }
 
     public static JsonObject receipt(CampaignStorageService.AccessSnapshot access, UUID member, CampaignDomainData.Root root) {
@@ -147,6 +166,7 @@ public final class PlayerCampaignProjection {
         if (event != null && Objects.equals(event.command().actorId(), root.actor().characterId())) {
             switch (event.command().kind()) {
                 case ATTACK, DECLARE_OPPORTUNITY_ATTACK -> addMonsterAttackResult(result, event);
+                case PRESERVE_LIFE, TURN_UNDEAD -> result.add("channelDivinityResult", divinityResult(domain, member, history.current(), event));
                 case USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK -> {
                     var flow = event.after().flows().stream().filter(f -> f.flowKey().equals(event.command().flowKey()))
                             .findFirst().orElseThrow();
@@ -163,6 +183,44 @@ public final class PlayerCampaignProjection {
             if (outcome != null) result.add("cantripResult", outcome);
         }
         return result;
+    }
+
+    private static JsonObject divinityResult(CampaignDomainData.State domain, UUID member, Schema2CombatState.Battle current,
+            Schema2CombatHistory.Event event) {
+        var command = event.command();
+        UUID actor = command.actorId();
+        JsonObject result = new JsonObject();
+        result.addProperty("option", command.kind().name());
+        JsonArray targets = new JsonArray();
+        if (command.kind() == Schema2CombatState.Kind.PRESERVE_LIFE) {
+            var beforeAudience = healingAudience(domain, member, event.before(), actor);
+            var currentAudience = healingAudience(domain, member, current, actor);
+            for (var allocation : command.healingAllocations()) {
+                UUID target = allocation.targetId();
+                if (!currentAudience.contains(target) || !beforeAudience.contains(target)) continue;
+                JsonObject row = new JsonObject();
+                row.addProperty("name", combatantName(domain, target));
+                row.addProperty("amount", allocation.amount());
+                targets.add(row);
+            }
+        } else {
+            var monsters = visibleMonsters(domain, member, current.combatId());
+            for (var save : event.resolution().turnUndeadSaves()) {
+                UUID target = save.targetId();
+                if (!monsters.contains(target) || !Schema2ObservationRules.visible(event.before(), actor, target)
+                        || !Schema2ObservationRules.visible(current, actor, target)) continue;
+                JsonObject row = new JsonObject();
+                row.addProperty("name", monsterName(domain, target));
+                row.addProperty("outcome", turnOutcome(save));
+                targets.add(row);
+            }
+        }
+        result.add("targets", targets);
+        return result;
+    }
+
+    private static String turnOutcome(Schema2CombatState.TurnUndeadSave save) {
+        return save.check().success() ? "SAVED" : "TURNED";
     }
 
     private static boolean isCantrip(Schema2CombatHistory.Event event) {
@@ -291,6 +349,18 @@ public final class PlayerCampaignProjection {
     }
     static Set<UUID> visibleMonsters(CampaignDomainData.State state, UUID member, UUID sceneId) {
         return CampaignParticipationCommands.visibleMonsters(state, member, sceneId);
+    }
+    static Set<UUID> healingAudience(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle, UUID actor) {
+        Set<UUID> owned = owned(state, member);
+        if (!shared(state, member, ShareKind.SCENE, battle.combatId())) return owned;
+        Set<UUID> shared = new HashSet<>(visible(state, member));
+        shared.addAll(visibleMonsters(state, member, battle.combatId()));
+        shared.removeIf(target -> !owned.contains(target) && !Schema2ObservationRules.visible(battle, actor, target));
+        return shared;
+    }
+    static String combatantName(CampaignDomainData.State state, UUID id) {
+        return state.space().monsters().stream().anyMatch(monster -> monster.id().equals(id))
+                ? monsterName(state, id) : characterName(state, id);
     }
     private static String participantName(CampaignDomainData.State state, Set<UUID> monsters, UUID id) {
         return monsters.contains(id) ? monsterName(state, id) : characterName(state, id);

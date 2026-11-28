@@ -37,6 +37,16 @@
           <button id="player-route-submit" type="button" class="primary">提交整段路线</button>
         </div>
       </section>
+      <section id="player-preserve-life" class="route-composer" aria-labelledby="player-preserve-life-heading" hidden>
+        <h3 id="player-preserve-life-heading">维持生命</h3>
+        <p class="subtle">每个目标最多恢复到生命值上限的一半。</p>
+        <div id="player-healing-targets"></div>
+        <p id="player-healing-total" role="status"></p>
+        <div class="route-controls">
+          <button id="player-healing-cancel" type="button" class="secondary">取消分配</button>
+          <button id="player-healing-submit" type="button" class="primary">确认治疗分配</button>
+        </div>
+      </section>
     </section><section id="player-shared-section" aria-labelledby="player-shared-heading" hidden><div class="section-heading"><h2 id="player-shared-heading">桌上的故事</h2><span class="section-caption">DM 与你共享</span></div><div id="player-shared" class="shared-list"></div></section></div>
     <aside><section class="panel proposal-panel"><p class="eyebrow">有一个想法？</p><h2>向 DM 提出尝试</h2><p class="subtle">描述想做的事及眼前的情境。提案等待裁定，不会掷骰或消耗资源。</p><form id="player-proposal-form"><label for="player-proposal-character">使用角色</label><select id="player-proposal-character" name="characterId" required></select><label for="player-proposal-text">你的尝试</label><textarea id="player-proposal-text" name="text" maxlength="1000" rows="4" placeholder="我想查看石门上的刻痕，寻找机关的线索。" required></textarea><button type="submit" class="secondary full">提交裁定提案</button></form></section><section class="panel proposal-history"><h2>我的提案</h2><div id="player-proposals"><p class="subtle">还没有提案。</p></div></section><p class="privacy-note">这里没有离线操作队列。连接中断后，请先同步当前进度；没有确认的操作会单独查证。</p></aside></div>
   </section>

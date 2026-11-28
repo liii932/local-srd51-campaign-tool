@@ -2,6 +2,7 @@ package com.dndtool.service.storage;
 
 import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
+import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CombatRules;
 import com.dndtool.service.Schema2CombatState.AttackAttempt;
 import com.dndtool.service.Schema2CombatState.Battle;
@@ -32,6 +33,8 @@ final class CampaignCombatView {
     static Map<UUID, Schema2CombatRules.Context> roster(CampaignDomainData.State state, Battle battle,
             ProductionSchema2Projection material) {
         var scene = CampaignSpaceData.Ref.scene(battle.combatId());
+        var local = state.space().scene(scene.id());
+        var grid = new Schema2CombatRules.SceneGrid(local.width(), local.height());
         long second = state.space().clock(scene).second();
         Set<UUID> participants = new HashSet<>();
         battle.combatants().forEach(actor -> participants.add(actor.characterId()));
@@ -40,7 +43,7 @@ final class CampaignCombatView {
             if (!participants.contains(character.id())) continue;
             var position = CampaignSpaceCommands.position(state, character.id());
             if (position != null && scene.equals(position.space()))
-                roster.put(character.id(), new Schema2CombatRules.Context(material, character.initial(), character.history().current(), second));
+                roster.put(character.id(), new Schema2CombatRules.Context(material, character.initial(), character.history().current(), second, grid));
         }
         return roster;
     }
@@ -82,11 +85,28 @@ final class CampaignCombatView {
     }
 
     static boolean actionSurgeAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+        return actionAvailable(roster, battle, Kind.ACTION_SURGE);
+    }
+
+    static boolean turnUndeadAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+        return actionAvailable(roster, battle, Kind.TURN_UNDEAD);
+    }
+
+    static Map<UUID, Integer> preserveLifeTargets(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+        if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return Map.of();
+        try {
+            return Schema2ChannelDivinityRules.preserveLifeTargets(roster, battle, battle.activeActor());
+        } catch (IllegalArgumentException unavailable) {
+            return Map.of();
+        }
+    }
+
+    private static boolean actionAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle, Kind kind) {
         UUID actor = battle.activeActor();
         if (!roster.containsKey(actor) || battle.activeFlow() != null) return false;
         try {
             new Schema2CombatRules().preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster,
-                    battle, Command.action(Kind.ACTION_SURGE, actor));
+                    battle, Command.action(kind, actor));
             return true;
         } catch (IllegalArgumentException unavailable) {
             return false;

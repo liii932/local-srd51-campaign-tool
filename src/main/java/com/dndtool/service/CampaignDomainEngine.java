@@ -197,11 +197,19 @@ public final class CampaignDomainEngine {
             Schema2CombatHistory.History previous, UUID campaignId, UUID sceneId, long sceneSecond, UUID operationId,
             Schema2CombatState.Command command, Map<UUID,MonsterArrival> arrivingMonsters, IntUnaryOperator dice,
             Set<UUID> reservedOperations) {
+        return executeScene(material, supplied, previous, campaignId, sceneId, sceneSecond, operationId,
+                command, arrivingMonsters, dice, reservedOperations, Schema2CombatRules.SceneGrid.STANDALONE);
+    }
+
+    public CombatResult executeScene(ProductionSchema2Projection material, List<CharacterRecord> supplied,
+            Schema2CombatHistory.History previous, UUID campaignId, UUID sceneId, long sceneSecond, UUID operationId,
+            Schema2CombatState.Command command, Map<UUID,MonsterArrival> arrivingMonsters, IntUnaryOperator dice,
+            Set<UUID> reservedOperations, Schema2CombatRules.SceneGrid grid) {
         Schema2ExplorationRules.requireSceneTime(sceneSecond, 0);
         if (previous == null ? command.kind() != Kind.OPEN_SCENE : !Schema2CombatHistory.spatial(previous))
             throw rejected("S2_COMBAT_BINDING");
         return executeCombat(material, supplied, previous, campaignId, sceneId, sceneSecond, operationId,
-                command, arrivingMonsters, dice, reservedOperations);
+                command, arrivingMonsters, dice, reservedOperations, grid);
     }
 
     public MonsterInstance initialMonster(ProductionSchema2Projection material, MonsterDeployment deployment) {
@@ -211,7 +219,7 @@ public final class CampaignDomainEngine {
     private CombatResult executeCombat(ProductionSchema2Projection material, List<CharacterRecord> supplied,
             Schema2CombatHistory.History previous, UUID campaign, UUID combatId, long sceneSecond, UUID operationId,
             Schema2CombatState.Command command, Map<UUID,MonsterArrival> arrivingMonsters, IntUnaryOperator dice,
-            Set<UUID> reservedOperations) {
+            Set<UUID> reservedOperations, Schema2CombatRules.SceneGrid grid) {
         var all = records(material, supplied);
         List<Member> members = supplied.stream().map(record -> new Member(record.history().current().characterId(),
                 record.history().current().identity(), record.history().current().preparationOperationId()))
@@ -231,7 +239,7 @@ public final class CampaignDomainEngine {
         all.forEach((id, record) -> versions.put(id, record.history().current().version()));
         var request = new Schema2CombatRequest(operationId, combatId, campaign, Schema2RulesBinding.from(material),
                 members, previous == null ? -1 : previous.current().version(), versions, command, true);
-        var contexts = contexts(members, histories, versions, materials, sceneSecond);
+        var contexts = contexts(members, histories, versions, materials, sceneSecond, grid);
         Battle beforeBattle = previous == null ? null : previous.current();
         Resolution resolution;
         if (Schema2CombatRules.placementCommand(command)) {
@@ -400,12 +408,12 @@ public final class CampaignDomainEngine {
     Map<UUID,Schema2CombatRules.Context> contexts(List<Member> members,
             Map<UUID,Schema2CharacterRuntime.History> histories,Map<UUID,Long> versions,
             Map<UUID,Schema2CharacterMaterial> materials) {
-        return contexts(members, histories, versions, materials, null);
+        return contexts(members, histories, versions, materials, null, Schema2CombatRules.SceneGrid.STANDALONE);
     }
 
     private Map<UUID,Schema2CombatRules.Context> contexts(List<Member> members,
             Map<UUID,Schema2CharacterRuntime.History> histories,Map<UUID,Long> versions,
-            Map<UUID,Schema2CharacterMaterial> materials, Long sceneSecond) {
+            Map<UUID,Schema2CharacterMaterial> materials, Long sceneSecond, Schema2CombatRules.SceneGrid grid) {
         Map<UUID,Schema2CombatRules.Context> result=new LinkedHashMap<>();
         for (Member member:members) {
             var history=histories.get(member.characterId()); Long version=versions.get(member.characterId());
@@ -413,7 +421,7 @@ public final class CampaignDomainEngine {
             var state=history.events().get(Math.toIntExact(version)).after();
             var material=materials.get(member.characterId());
             result.put(member.characterId(),new Schema2CombatRules.Context(material.projection(),material.initial(),state,
-                    sceneSecond == null ? seconds(state) : sceneSecond));
+                    sceneSecond == null ? seconds(state) : sceneSecond, grid));
         }
         return result;
     }
@@ -476,6 +484,8 @@ public final class CampaignDomainEngine {
             int suffix=prepared.requiredSuffixEvents(); boolean closing=command.kind()==Kind.CLOSE_SCENE;
             int closeEvents=closing?0:1; // explicit terminal scene close
             if (!closing && request.spaceOwned()) closeEvents++; // explicit departure before close
+            if (!closing && request.spaceOwned() && (command.kind() == Kind.TURN_UNDEAD
+                    || before != null && before.monsters().stream().anyMatch(monster -> monster.turned() != null))) closeEvents++;
             if(!closing && command.kind()!=Kind.END_COMBAT && (before==null || before.status()==Schema2CombatState.Status.ACTIVE
                     || command.kind()==Kind.REENTER_COMBAT))closeEvents++;
             if(!closing && before!=null) {

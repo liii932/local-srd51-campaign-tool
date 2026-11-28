@@ -14,7 +14,7 @@ const wolfName = '林地灰狼';
 async function main() {
   const [flag, storageRoot, scenario] = process.argv.slice(2);
   assert.ok(flag === '--fresh-root' && path.isAbsolute(storageRoot), 'Expected --fresh-root /absolute/disposable/player-store');
-  const scenarios = ['--movement', '--ranged', '--observation', '--surprise', '--cantrips', '--fighter', '--rogue', '--sneak-attack'];
+  const scenarios = ['--movement', '--ranged', '--observation', '--surprise', '--cantrips', '--fighter', '--rogue', '--sneak-attack', '--channel-divinity'];
   assert.ok(scenario === undefined || scenarios.includes(scenario), 'Expected a scenario from ' + scenarios.join(', '));
   const ranged = scenario === '--ranged';
   const observation = scenario === '--observation';
@@ -23,7 +23,9 @@ async function main() {
   const fighterFeatures = scenario === '--fighter';
   const rogueFeatures = scenario === '--rogue';
   const sneakAttack = scenario === '--sneak-attack';
-  const monsterName = fighterFeatures || sneakAttack ? '林间地狱犬' : observation ? '林间哥布林' : ranged ? '林间骷髅' : wolfName;
+  const channelDivinity = scenario === '--channel-divinity';
+  const monsterName = channelDivinity ? '近处骷髅' : fighterFeatures || sneakAttack ? '林间地狱犬' : observation ? '林间哥布林' : ranged ? '林间骷髅' : wolfName;
+  const hiddenUndeadName = '墙后骷髅';
   const root = await fs.realpath(storageRoot);
   const repo = await fs.realpath(path.join(__dirname, '../..'));
   assert.ok(root !== repo && !root.startsWith(repo + path.sep));
@@ -49,16 +51,18 @@ async function main() {
     const field = (form, name) => host.locator('#' + form).locator('[name="' + name + '"]');
     const submit = form => host.locator('#' + form + ' button').click();
     const hostAction = async (action, trigger) => {
-      if (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack) return (await observeStorageAction(host, action, trigger, {})).body;
+      if (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack && !channelDivinity)
+        return (await observeStorageAction(host, action, trigger, {})).body;
       // Participation polling can refresh the Host while a form submission is finishing.
       const [response] = await Promise.all([
         host.waitForResponse(response => response.url() === hostOrigin + '/api/host/storage/' + action
           && response.request().method() === 'POST', {timeout: 120000}),
         trigger()
       ]);
-      const body = await response.json();
       const actionKind = action === 'domain' ? new URLSearchParams(response.request().postData()).get('action') : null;
       const scope = actionKind ? `${action} / ${actionKind}` : action;
+      assert.match(response.headers()['content-type'] || '', /^application\/json\b/, `Host ${scope} returned HTTP ${response.status()}`);
+      const body = await response.json();
       const result = `Host ${scope} returned HTTP ${response.status()}${body.code ? ' ' + body.code : ''}`;
       assert.equal(response.status(), 200, result);
       assert.equal(body.status, 'OK', result);
@@ -103,8 +107,25 @@ async function main() {
       await governance('share', () => submit(form));
     }
     async function clickPlayerCommand(page, button, label) {
+      const isCommand = request => request.url() === playerOrigin + '/api/player/command' && request.method() === 'POST';
+      if (channelDivinity) {
+        const [submitted] = await Promise.all([page.waitForRequest(isCommand), button.click()]);
+        const request = submitted.postDataJSON();
+        const response = await submitted.response();
+        const body = await response?.json().catch(() => null);
+        if (body && response.status() === 200) return {request, receipt: body.receipt, recovered: false};
+        if (body && body.code !== 'PLAYER_RESULT_UNVERIFIED')
+          assert.fail(`Player command ${label} returned HTTP ${response.status()} ${body.code || ''}`);
+        // The browser recovers a timed-out command through its original request identity. Never replay the command.
+        await page.locator('#player-receipt').filter({hasText: label.endsWith('维持生命') ? '维持生命已完成' : '驱散亡灵已完成'})
+          .waitFor({timeout: 120000});
+        const {requestId, candidateId, precondition, connectionId} = request;
+        const verified = await postPlayer(page, 'receipt', {requestId, candidateId, precondition}, connectionId);
+        assert.equal(verified.receipt.state, 'ACCEPTED');
+        return {request, receipt: verified.receipt, recovered: true};
+      }
       const [response] = await Promise.all([
-        page.waitForResponse(r => r.url() === playerOrigin + '/api/player/command' && r.request().method() === 'POST'),
+        page.waitForResponse(r => isCommand(r.request())),
         button.click()
       ]);
       const body = await response.json();
@@ -114,15 +135,15 @@ async function main() {
     async function playerCommand(label, page = attacker) {
       return (await clickPlayerCommand(page, page.getByRole('button', {name: label}), label)).receipt;
     }
-    async function postPlayer(page, action, input, connectionId) {
-      const {session} = await readPlayer(page);
+    async function postPlayer(page, action, input, connectionId, csrf = null) {
+      csrf ??= (await readPlayer(page)).session.csrf;
       return page.evaluate(async ({action, input, connectionId, csrf}) => {
         const response = await fetch('/api/player/' + action, {method: 'POST',
           headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Player-Connection': connectionId},
           body: JSON.stringify(input)});
         const result = await response.json();
         return {status: response.status, code: result.code, receipt: result.receipt};
-      }, {action, input, connectionId, csrf: session.csrf});
+      }, {action, input, connectionId, csrf});
     }
     async function takeControl(page) {
       const [response] = await Promise.all([
@@ -136,13 +157,16 @@ async function main() {
     await host.goto(hostOrigin + '/host/storage');
     await waitForStorageReady(host);
     assert.equal((await readHost()).storage.state, 'IDLE');
-    const campaignName = sneakAttack ? '游荡者偷袭验收' : rogueFeatures ? '游荡者专精与灵巧动作验收'
+    const campaignName = channelDivinity ? '生命牧师引导神力验收' : sneakAttack ? '游荡者偷袭验收' : rogueFeatures ? '游荡者专精与灵巧动作验收'
       : fighterFeatures ? '战士防御与动作如潮验收' : cantrips ? '已知戏法验收' : surprise ? '受惊与分组先攻验收'
       : observation ? '玩家观测与掩护验收' : ranged ? '玩家远程验收' : '玩家近战验收';
     await field('storage-create', 'name').fill(campaignName);
     await hostAction('create', () => host.locator('#storage-create button[type="submit"]').click());
     const fighters = [];
-    const characters = cantrips
+    const characters = channelDivinity ? [
+      {name: '生命牧师', owner: 'class.cleric', known: ['spell.sacred_flame', 'spell.guidance', 'spell.light']},
+      {name: '受伤旅伴', owner: 'class.fighter'}
+    ] : cantrips
       ? [
         {name: '巡林法师', owner: 'class.wizard', known: ['spell.fire_bolt', 'spell.mage_hand', 'spell.prestidigitation']},
         {name: '营地牧师', owner: 'class.cleric', known: ['spell.guidance', 'spell.light', 'spell.thaumaturgy']}
@@ -203,7 +227,7 @@ async function main() {
       }
     }
     let weapon;
-    if (!cantrips && !rogueFeatures) {
+    if (!cantrips && !rogueFeatures && !channelDivinity) {
       await host.locator('[data-pane="actions"]').click();
       await field('domain-equipment', 'characterId').selectOption(fighters[0]);
       await field('domain-equipment', 'kind').selectOption('ITEM_ACQUIRED');
@@ -228,6 +252,39 @@ async function main() {
     const card = (domain, id) => domain.characters.find(character => character.id === id);
     const surgeResource = (domain, id) => card(domain, id).state.resources
       .find(resource => resource.identity.ruleKey === 'resource.fighter.action_surge');
+    const divinityResource = (domain, id) => card(domain, id).state.resources
+      .find(resource => resource.identity.ruleKey === 'resource.channel_divinity');
+    const wound = async (id, times) => {
+      await host.locator('[data-pane="magic"]').click();
+      const form = 'domain-health';
+      await field(form, 'characterId').selectOption(id);
+      await field(form, 'kind').selectOption('HEALTH_EFFECT_RESOLVED');
+      await selectRule(form, 'effect', 'vital_effect.dm_damage');
+      for (let i = 0; i < times; i++) await domainAction(form);
+    };
+    if (channelDivinity) {
+      const [cleric, ally] = fighters;
+      await host.locator('[data-pane="growth"]').click();
+      await field('domain-growth', 'characterId').selectOption(cleric);
+      await selectRule('domain-growth', 'class', 'class.cleric');
+      const advanced = (await domainAction('domain-growth')).campaign.domain;
+      assert.equal(card(advanced, cleric).level, 2);
+      assert.equal(divinityResource(advanced, cleric).current, 1);
+      await host.locator('[data-pane="actions"]').click();
+      const equipment = 'domain-equipment';
+      await field(equipment, 'characterId').selectOption(cleric);
+      await field(equipment, 'kind').selectOption('ITEM_ACQUIRED');
+      await selectRule(equipment, 'item', 'item.holy_symbol');
+      const equipped = card((await domainAction(equipment)).campaign.domain, cleric);
+      const symbol = equipped.state.equipment.find(item => item.item.ruleKey === 'item.holy_symbol');
+      await field(equipment, 'kind').selectOption('ITEM_EQUIPPED');
+      await field(equipment, 'itemId').selectOption(symbol.itemId);
+      await field(equipment, 'location').selectOption('MAIN_HAND');
+      await domainAction(equipment);
+      await wound(cleric, 2);
+      await wound(ally, 2);
+      await host.locator('[data-pane="world"]').click();
+    }
     if (rogueFeatures) {
       const [rogue] = fighters;
       const initialExpertise = card((await readHost()).campaign.domain, rogue).expertise;
@@ -281,17 +338,26 @@ async function main() {
 
     if (fighterFeatures) await host.locator('[data-pane="world"]').click();
     await field('domain-monster-create', 'name').fill(monsterName);
-    const monsterKey = fighterFeatures || sneakAttack ? 'monster.hell_hound' : observation ? 'monster.goblin' : ranged ? 'monster.skeleton' : 'monster.wolf';
+    const monsterKey = fighterFeatures || sneakAttack ? 'monster.hell_hound' : observation ? 'monster.goblin'
+      : ranged || channelDivinity ? 'monster.skeleton' : 'monster.wolf';
     await selectRule('domain-monster-create', 'monster', monsterKey);
     const created = await domainAction('domain-monster-create');
     const monster = created.campaign.domain.space.monsters.find(m => m.name === monsterName).id;
-    const placements = sneakAttack ? [[fighters[0], 1, 1, 0], [monster, 2, 1, 1], [fighters[1], 2, 2, 0]]
+    const placements = channelDivinity ? [[fighters[0], 1, 1, 0], [monster, 1, 5, 1], [fighters[1], 1, 3, 0]]
+      : sneakAttack ? [[fighters[0], 1, 1, 0], [monster, 2, 1, 1], [fighters[1], 2, 2, 0]]
       : cantrips ? [[fighters[0], 1, 1, 0], [monster, 4, 1, 1], [fighters[1], 1, 3, 0]]
       : observation ? [[fighters[0], 1, 1, 0], [monster, 3, 1, 1], [fighters[1], 1, 3, 0]]
       : ranged ? [[fighters[0], 1, 1, 0], [monster, 18, 1, 1], [fighters[1], 1, 2, 0]]
         : [[fighters[0], 1, 1, 0], [monster, 2, 1, 1], [fighters[1], 3, 3, 0]];
     const secondWolfName = '营地灰狼';
     let secondWolf;
+    let hiddenUndead;
+    if (channelDivinity) {
+      await field('domain-monster-create', 'name').fill(hiddenUndeadName);
+      const result = await domainAction('domain-monster-create');
+      hiddenUndead = result.campaign.domain.space.monsters.find(m => m.name === hiddenUndeadName).id;
+      placements.push([hiddenUndead, 3, 1, 1]);
+    }
     const wolfNames = [wolfName], wolves = [monster];
     if (scenario === '--movement' || surprise) {
       const additional = surprise ? [secondWolfName, '溪边灰狼', '岩地灰狼'] : [secondWolfName];
@@ -307,6 +373,10 @@ async function main() {
       secondWolf = wolves[1];
     }
     if (ranged) await field('domain-scene-create', 'width').fill('20');
+    if (channelDivinity) {
+      await field('domain-scene-create', 'width').fill('8');
+      await field('domain-scene-create', 'height').fill('8');
+    }
     const scene = await createScene(host, hostAction, '林间空地', 'RULES');
     await enterScene(host, hostAction, scene, placements);
 
@@ -341,12 +411,13 @@ async function main() {
       await governance('control', () => submit('host-player-control-form'));
     }
     assert.notEqual(members[0], members[1]);
-    await takeControl(attacker);
+    const attackerConnection = await takeControl(attacker);
     const observerConnection = sneakAttack ? await takeControl(observer) : null;
     if (surprise || cantrips || fighterFeatures) await observer.locator('#player-takeover').click();
     await host.getByText('共享给谁看', {exact: true}).click();
     await share('SCENE', scene, 'ALL');
     await share('MONSTER', monster, 'SELECTED', members[0]);
+    if (channelDivinity) await share('CHARACTER', fighters[1], 'SELECTED', members[0]);
     if (secondWolf) await share('MONSTER', secondWolf, 'SELECTED', members[0]);
     await attacker.locator('#player-shared li').filter({hasText: monsterName}).waitFor();
     await observer.locator('#player-shared').getByRole('heading', {name: '林间空地'}).waitFor();
@@ -386,6 +457,206 @@ async function main() {
       if (hideAllowed || blocksSight || cover !== 'NONE') assert.deepEqual(cell, {position: {x, y}, hideAllowed, blocksSight, cover});
       else assert.equal(cell, undefined);
     };
+    if (channelDivinity) {
+      const [cleric, ally] = fighters;
+      const preserve = '引导神力：维持生命', turn = '引导神力：驱散亡灵';
+      const domain = () => state.campaign.domain;
+      const history = () => domain().combats.find(combat => combat.current.combatId === scene);
+      const choice = async (page, label) => (await readPlayer(page)).view.candidates.find(option => option.label === label);
+      const playerCard = async (page, id) => (await readPlayer(page)).view.cards.find(entry => entry.id === id);
+      const domOption = label => attacker.locator('#player-actions button').filter({hasText: label});
+      const receiptIdentity = ({requestId, candidateId, precondition}) => ({requestId, candidateId, precondition});
+      const combat = async kind => {
+        await field('domain-combat', 'kind').selectOption(kind);
+        state = await domainAction('domain-combat');
+      };
+      const ownName = card(domain(), cleric).name, allyName = card(domain(), ally).name;
+      assert.equal(await choice(observer, preserve), undefined);
+      await advanceTo(cleric);
+      const old = await choice(attacker, preserve);
+      assert.ok(old);
+      await setCell(2, 1, {blocksSight: true});
+      const response = await readPlayer(attacker);
+      const selection = response.view.candidates.find(option => option.label === preserve);
+      const csrf = response.session.csrf;
+      assert.notEqual(selection.id, old.id);
+      const before = domain();
+      const targetRows = selection.preserveLife.targets;
+      assert.equal(selection.preserveLife.limit, 10);
+      assert.deepEqual(targetRows.map(target => target.name).sort(), [ownName, allyName].sort());
+      const ownTarget = targetRows.find(target => target.name === ownName);
+      const allyTarget = targetRows.find(target => target.name === allyName);
+      const capacity = id => Math.floor(card(before, id).maximumHitPoints / 2) - card(before, id).hitPoints;
+      assert.equal(ownTarget.maximum, capacity(cleric));
+      assert.equal(Object.hasOwn(allyTarget, 'maximum'), false);
+      assert.ok(targetRows.every(target => /^[A-Za-z0-9_-]{43}$/.test(target.key) && !Object.hasOwn(target, 'id')));
+      const commandFor = (option, allocations) => ({connectionId: attackerConnection, candidateId: option.id,
+        precondition: option.precondition, requestId: crypto.randomUUID(), allocations});
+      for (const [option, allocations, code] of [
+        [old, [{key: old.preserveLife.targets[0].key, amount: 1}], 'PLAYER_VIEW_EXPIRED'],
+        [selection, [{key: hiddenUndead, amount: 1}], 'PLAYER_INVALID_REQUEST'],
+        [selection, [{key: ownTarget.key, amount: 1}, {key: ownTarget.key, amount: 1}], 'PLAYER_INVALID_REQUEST'],
+        [selection, [{key: allyTarget.key, amount: capacity(ally) + 1}], 'PLAYER_INVALID_REQUEST']
+      ]) {
+        const rejected = await postPlayer(attacker, 'command', commandFor(option, allocations), attackerConnection, csrf);
+        assert.equal(rejected.code, code);
+      }
+      assert.deepEqual((await readHost()).campaign.domain, before);
+
+      await field('domain-combat', 'kind').selectOption('PRESERVE_LIFE');
+      const hostTargets = host.locator('#domain-healing-targets');
+      assert.deepEqual((await hostTargets.locator('input').evaluateAll(inputs => inputs.map(input => input.dataset.targetId))).sort(), [cleric, ally].sort());
+      for (const id of [cleric, ally]) await hostTargets.locator(`[data-target-id="${id}"]`).fill('1');
+      assert.equal(await host.locator('#domain-combat button').isEnabled(), true);
+      await domOption(preserve).click();
+      const playerTargets = attacker.locator('#player-healing-targets');
+      assert.equal(await playerTargets.locator('input').count(), 2);
+      await playerTargets.getByLabel(ownName, {exact: false}).fill(String(ownTarget.maximum + 1));
+      assert.equal(await attacker.locator('#player-healing-submit').isDisabled(), true);
+      await playerTargets.getByLabel(ownName, {exact: false}).fill('1');
+      await playerTargets.getByLabel(allyName, {exact: true}).fill('1');
+      await attacker.locator('#player-healing-total').filter({hasText: '2 / 10'}).waitFor();
+      const healed = await clickPlayerCommand(attacker, attacker.locator('#player-healing-submit'), preserve);
+      assert.deepEqual(healed.receipt.channelDivinityResult.targets.slice().sort((a, b) => a.name.localeCompare(b.name)),
+        [{name: ownName, amount: 1}, {name: allyName, amount: 1}].sort((a, b) => a.name.localeCompare(b.name)));
+      assert.equal(healed.receipt.channelDivinityResult.option, 'PRESERVE_LIFE');
+      assert.deepEqual(healed.request.allocations.slice().sort((a, b) => a.key.localeCompare(b.key)),
+        [{key: ownTarget.key, amount: 1}, {key: allyTarget.key, amount: 1}].sort((a, b) => a.key.localeCompare(b.key)));
+      await attacker.locator('#player-receipt').filter({hasText: '维持生命已完成'}).waitFor();
+      await domOption(turn).waitFor({state: 'detached'});
+      state = await readHost();
+      assert.equal(history().events.at(-1).command.kind, 'PRESERVE_LIFE');
+      assert.deepEqual(history().events.at(-1).resolution.rolls, []);
+      assert.equal(actor(cleric).actionsRemaining, 0);
+      assert.equal(divinityResource(domain(), cleric).current, 0);
+      const casterCard = await playerCard(attacker, cleric), allyCard = await playerCard(observer, ally);
+      assert.equal(casterCard.currentHp, card(before, cleric).hitPoints + 1);
+      assert.equal(allyCard.currentHp, card(before, ally).hitPoints + 1);
+      assert.deepEqual(casterCard.resources.find(resource => resource.label === 'Cleric Channel Divinity'),
+        {label: 'Cleric Channel Divinity', current: 0, maximum: 1, unlimited: false});
+      for (const [i, projection] of [casterCard, allyCard].entries())
+        await seats[i].locator('#player-cards .character-stats').getByText(`${projection.currentHp} / ${projection.maximumHp}`, {exact: true}).waitFor();
+      const duplicate = await postPlayer(attacker, 'command', healed.request, attackerConnection, csrf);
+      assert.equal(duplicate.code, 'PLAYER_VIEW_EXPIRED');
+      const verified = await postPlayer(attacker, 'receipt', receiptIdentity(healed.request), attackerConnection, csrf);
+      assert.deepEqual(verified.receipt, healed.receipt);
+      assert.deepEqual((await readHost()).campaign.domain, domain());
+
+      const retained = domain();
+      await hostAction('save', () => host.locator('#storage-save').click());
+      const ended = await hostAction('end', () => host.locator('#storage-end').click());
+      await host.locator('#storage-files').selectOption(ended.savedFile);
+      state = await hostAction('open', () => host.locator('#storage-open button[type="submit"]').click());
+      assert.deepEqual(domain(), retained);
+      await approvePlayers(members);
+      for (const [i, page] of seats.entries()) {
+        await page.locator('#player-table').waitFor();
+        assert.equal((await readPlayer(page)).session.playerKey, members[i]);
+      }
+      const renewedConnection = await takeControl(attacker);
+      await host.locator('[data-pane="combat"]').click();
+      await host.locator('.preserve-life-result').filter({hasText: `${allyName} 恢复 1`}).waitFor();
+
+      async function restAndReturn() {
+        await combat('END_COMBAT');
+        if (battle().monsters.some(entry => entry.turned)) {
+          await field('domain-combat', 'kind').selectOption('EXPLORATION_ADVANCE_TIME');
+          await field('domain-combat', 'actorId').selectOption(cleric);
+          await field('domain-combat', 'seconds').fill('60');
+          state = await domainAction('domain-combat');
+          assert.ok(battle().monsters.every(entry => !entry.turned));
+        }
+        await host.locator('[data-pane="world"]').click();
+        await host.locator(`#domain-scene-leave-subjects [data-character="${cleric}"] [name="join"]`).check();
+        state = await domainAction('domain-scene-leave');
+        await host.locator('[data-pane="growth"]').click();
+        await field('domain-rest', 'characterId').selectOption(cleric);
+        await field('domain-rest', 'restKind').selectOption('SHORT_REST');
+        await field('domain-rest', 'minutes').fill('60');
+        for (const operation of ['REST_STARTED', 'TIME_ADVANCED', 'REST_COMPLETED', 'REST_ENDED']) {
+          await field('domain-rest', 'kind').selectOption(operation);
+          state = await domainAction('domain-rest');
+        }
+        assert.equal(divinityResource(domain(), cleric).current, 1);
+        state = await enterScene(host, hostAction, scene, [[cleric, 1, 1, 0]]);
+        await host.locator('[data-pane="combat"]').click();
+        await combat('REENTER_COMBAT');
+        await advanceTo(cleric);
+      }
+      await restAndReturn();
+      await field('domain-combat', 'kind').selectOption('TURN_UNDEAD');
+      assert.equal(await field('domain-combat', 'targetId').isDisabled(), true);
+      const turned = await clickPlayerCommand(attacker, domOption(turn), turn);
+      assert.deepEqual(Object.keys(turned.request).sort(), ['candidateId', 'connectionId', 'precondition', 'requestId']);
+      state = await readHost();
+      const saves = history().events.at(-1).resolution.turnUndeadSaves;
+      assert.equal(history().events.at(-1).command.kind, 'TURN_UNDEAD');
+      assert.deepEqual(saves.map(save => save.targetId).sort(), [monster, hiddenUndead].sort());
+      const heardOnly = saves.find(save => save.targetId === hiddenUndead);
+      assert.equal(heardOnly.sawCaster, false);
+      assert.equal(heardOnly.heardCaster, true);
+      const sharedSave = saves.find(save => save.targetId === monster);
+      const visibleOutcomes = [{name: monsterName, outcome: sharedSave.check.success ? 'SAVED' : 'TURNED'}];
+      assert.deepEqual(turned.receipt.channelDivinityResult, {option: 'TURN_UNDEAD', targets: visibleOutcomes});
+      await attacker.locator('#player-shared li').filter({hasText: monsterName})
+        .filter({hasText: sharedSave.check.success ? '上次驱散豁免成功' : '上次驱散豁免失败'}).waitFor();
+      const confirmed = await postPlayer(attacker, 'receipt', receiptIdentity(turned.request), renewedConnection);
+      assert.deepEqual(confirmed.receipt, turned.receipt);
+      const turnView = JSON.stringify((await readPlayer(attacker)).view);
+      assert.ok(!turnView.includes(hiddenUndead) && !turnView.includes(hiddenUndeadName) && !turnView.includes('turnUndeadSaves'));
+      await assertMonsterHiddenFromObserver();
+      const observerView = JSON.stringify((await readPlayer(observer)).view);
+      assert.ok(!observerView.includes(hiddenUndead) && !observerView.includes(hiddenUndeadName) && !observerView.includes('turnUndeadOutcome'));
+      assert.equal(divinityResource(domain(), cleric).current, 0);
+      assert.equal(actor(cleric).actionsRemaining, 0);
+      await host.locator('.turn-undead-result').filter({hasText: `${hiddenUndeadName} · 听见祈祷 · 感知豁免 d20=`}).waitFor();
+
+      function firstTurnedMonster() {
+        const {initiative, activeOrdinal, monsters} = battle();
+        const turnedIds = new Set(monsters.filter(entry => entry.turned).map(entry => entry.monsterId));
+        const upcoming = initiative.slice(activeOrdinal + 1).concat(initiative.slice(0, activeOrdinal));
+        return upcoming.find(entry => turnedIds.has(entry.characterId))?.characterId;
+      }
+      let fleeing = firstTurnedMonster();
+      // Both independent live saves may succeed. Repeat at a fresh use to reach the movement branch.
+      for (let retries = 0; !fleeing && retries < 5; retries++) {
+        await restAndReturn();
+        await combat('TURN_UNDEAD');
+        fleeing = firstTurnedMonster();
+      }
+      assert.ok(fleeing, 'Fixture needs one failed save to verify turned movement');
+      await advanceTo(fleeing);
+      const fleeingName = fleeing === hiddenUndead ? hiddenUndeadName : monsterName;
+      const summary = host.locator('#domain-combat-summary');
+      const turnedRow = summary.getByRole('row').filter({has: host.getByRole('cell', {name: fleeingName, exact: true})});
+      await turnedRow.getByRole('cell', {name: '受驱散时不可用', exact: true}).waitFor();
+      await summary.locator('p').filter({hasText: fleeingName}).filter({hasText: '生命值'}).filter({hasText: '被驱散'}).waitFor();
+      const {x, y} = actor(fleeing).position;
+      const alongX = fleeing === hiddenUndead;
+      const distanceToEdge = 7 - (alongX ? x : y);
+      const route = Array.from({length: distanceToEdge}, (_, index) => alongX ? `${x + index + 1},${y}` : `${x},${y + index + 1}`);
+      await field('domain-combat', 'kind').selectOption('MOVE');
+      await field('domain-combat', 'path').fill(route.join('\n'));
+      state = await domainAction('domain-combat');
+      assert.deepEqual(actor(fleeing).position, alongX ? {x: 7, y} : {x, y: 7});
+      await endTurn();
+      assert.notEqual(active(), fleeing);
+      assert.equal(history().events.at(-1).command.kind, 'END_TURN');
+
+      await restAndReturn();
+      await field('domain-combat', 'kind').selectOption('PRESERVE_LIFE');
+      await hostTargets.locator('input').first().fill('1');
+      state = await domainAction('domain-combat');
+      assert.equal(history().events.at(-1).command.kind, 'PRESERVE_LIFE');
+      assert.equal(domain().roots.at(-1).actor.kind, 'DM');
+      await hostAction('end', () => host.locator('#storage-end').click());
+      assert.equal((await readHost()).storage.state, 'IDLE');
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({result: 'PASSED', playerSessions: seats.length, healingTargets: 2,
+        independentHostAction: true, shortRestRestoredUse: true, heardOnly: true, receiptsVerified: true,
+        sameVersionReopen: true, hostTurnedMovementAndEndTurn: true, recoveredTimedOutReceipt: healed.recovered || turned.recovered}));
+      return;
+    }
     if (sneakAttack) {
       const [rogue, ally] = fighters;
       const hp = () => battle().monsters.find(row => row.monsterId === monster).hitPoints;

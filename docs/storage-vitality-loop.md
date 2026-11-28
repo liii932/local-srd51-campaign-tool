@@ -99,13 +99,13 @@ runtime 的作者源在 `rule-packages/srd51-runtime/`，资源在
 
 | 包 | 角色与直接依赖 |
 |---|---|
-| `srd51_runtime@15` | base，语言、工具、熟练、角色来源、步行速度与休息等基础 |
-| `srd51_characters@17` | extension，直接依赖 `srd51_runtime@15`，声明短弓、箭、武器熟练与攻击配置，游荡者专精、偷袭、灵巧动作，以及战士 Defense、Second Wind、Action Surge、Extra Attack 和勇士 Improved Critical |
-| `srd51_magic@21` | extension，直接依赖前两包，含骷髅短剑和短弓、地精弯刀和短弓、灵巧逃脱，以及法师和牧师的戏法来源和法术参数 |
-| `dm_runtime_house_rules@31` | 标准组合的第四成员，extension，直接依赖 `srd51_runtime@15` |
-| `dm_runtime_house_rules@32` | 家规组合的第四成员，extension，直接依赖 `srd51_runtime@15` 与 `srd51_characters@17` |
+| `srd51_runtime@16` | base，语言、工具、熟练、角色来源、步行速度与休息等基础 |
+| `srd51_characters@18` | extension，直接依赖 `srd51_runtime@16`，声明牧师二级授予、法术位与共享引导神力，短弓、箭、武器熟练与攻击配置，游荡者专精、偷袭、灵巧动作，以及战士 Defense、Second Wind、Action Surge、Extra Attack 和勇士 Improved Critical |
+| `srd51_magic@22` | extension，直接依赖前两包，含骷髅短剑和短弓、地精弯刀和短弓、灵巧逃脱，以及法师和牧师的戏法来源和法术参数 |
+| `dm_runtime_house_rules@33` | 标准组合的第四成员，extension，直接依赖 `srd51_runtime@16` |
+| `dm_runtime_house_rules@34` | 家规组合的第四成员，extension，直接依赖 `srd51_runtime@16` 与 `srd51_characters@18` |
 
-标准组合选择家规 @31，变体选择 @32。变体允许运动等技能临时搭配其他属性，并把运动的默认属性改为感知。
+标准组合选择家规 @33，变体选择 @34。变体允许运动等技能临时搭配其他属性，并把运动的默认属性改为感知。
 同一变体把石工知识从双倍熟练改为三倍、固定直接伤害从 6 改为 3、工匠背景固定语言从矮人语改为侏儒语。说明见[变体指南](../rule-packages/srd51-runtime/dm-runtime-check-variant/package-guide.md)。
 
 一个专属包缺失或与清单不符时，依赖它的内置组合返回 `BUNDLED_RULES_UNAVAILABLE`。三个共享包中任一损坏会影响两组。
@@ -118,10 +118,10 @@ runtime 的作者源在 `rule-packages/srd51-runtime/`，资源在
 或局部键合并外部内容。新建与文件打开按绑定的原包重组。标准组合使用应用随附字节，自定义组合使用本机接受的原包。打开时逐项比对全部冻结材料。
 最多两份上下文缓存以完整不可变材料为键，损坏规则行或链不能借相同摘要绕过校验。
 改变成员、版本或规则解释必须新建战役，不在历史上热改规则。
-冻结材料使用解释标识 `DND_CAMPAIGN_SCHEMA_2_V8`；读取时拒绝不匹配的解释标识和缺失字段。
+冻结材料使用解释标识 `DND_CAMPAIGN_SCHEMA_2_V9`；读取时拒绝不匹配的解释标识和缺失字段。
 数据来源、许可、确定性构建和完整限制见[包指南](../rule-packages/srd51-runtime/package-guide.md)。
 
-Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 1 级、Wizard 到 5 级。`character-create` 默认用
+Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 2 级、Wizard 到 5 级。`character-create` 默认用
 人类来源。具有有效矮人创建模板的组合可通过 `raceKey: "dwarf"` 选择矮人。模板选取石匠工具，
 侍僧背景另选精灵语和侏儒语；创建时按本战役目录重验这些选择并保存准确种族来源与授予。
 在矮人模板下，可选 `subraceKey: "subrace.hill_dwarf"`。请求同时提供对应的 `raceKey`。省略亚种时使用普通种族模板。服务器核对父种族和启用的亚种来源，完整保存选取的身份。山丘矮人的[强韧贡献](rules/schema-2-character-statistics.md#山丘矮人强韧)由战役冻结材料供建卡、升级和重开共用。
@@ -150,6 +150,8 @@ Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 1 级�
 保留为 `OPTION` 目录，选择的 Champion/Evocation 身份仍保留。Wizard Spellcasting、
 Arcane Recovery 和一级 Life profile 由各自施法和休息消费者解释。
 Grappler 仅保留阻断元数据，不允许在当前 SQLite 运行中获得；缺少执行 owner 的自动影响失败关闭。
+
+二级生命牧师的引导神力命令与同一战役的回合、角色资源和目标生命值一同提交。驱散结果保留每名亡灵的原骰、感知条件及状态期限，重开后按原场景秒数继续。[治疗分配与驱散](rules/schema-2-channel-divinity.md)
 
 战斗中可按职业已知记录施放 Fire Bolt 与 Sacred Flame。两者消耗一个动作，法术位、准备名单和箭支保持原值。[已知戏法](rules/schema-2-cantrips.md)
 

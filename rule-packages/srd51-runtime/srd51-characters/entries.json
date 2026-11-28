@@ -581,6 +581,22 @@
         "rule_type": "character.class_progression",
         "rule_key": "progression.cleric"
       },
+      "collection_key": "levels",
+      "module_key": "srd51_characters",
+      "entry_key": "level_2"
+    },
+    "level": 2,
+    "asi_available": false
+  },
+  {
+    "identity": {
+      "kind": "entry",
+      "rule": {
+        "kind": "rule",
+        "module_key": "srd51_characters",
+        "rule_type": "character.class_progression",
+        "rule_key": "progression.cleric"
+      },
       "collection_key": "starting_proficiencies",
       "module_key": "srd51_characters",
       "entry_key": "skills"

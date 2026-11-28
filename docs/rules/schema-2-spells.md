@@ -7,7 +7,7 @@ SQLite 战斗中支持[法师火焰箭和牧师圣火术](schema-2-cantrips.md)�
 固定 DM 抗魔区域及战外持续效果。规则来自[冻结施法材料](schema-2-spell-authoring.md)，资格取实际成长、
 装备、已知戏法、学习和准备记录。共同事务和场景边界见[战斗合同](schema-2-combat.md)。
 
-生命领域 profile 限一级单职业角色：实际取得指定子职业与自动特性后，Bless／Cure Wounds 始终准备。
+一至二级的单职业生命领域牧师实际取得领域与生命门徒特性后，Bless 和 Cure Wounds 始终准备。升二保留已用术位，新容量为三。两个领域法术继续使用同一份一环位。[引导神力](schema-2-channel-divinity.md)另外消耗本职业的共享次数。
 Wizard profile 限单职业 1—5 级，法术书初始化实际学习六个一级法术，每次升级实际学习两个当前法术位
 允许等级的法术。模组的 `spells` 集合只声明可学习名单，不是角色已学或已准备事实。
 `SPELLBOOK_INITIALIZED`、`SPELLBOOK_ADVANCED`、`SPELLBOOK_PREPARED` 由角色服务接受；漏掉上一等级

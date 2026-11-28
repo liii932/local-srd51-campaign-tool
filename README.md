@@ -42,8 +42,10 @@ DM 入口的 `/` 和 `/host` 均返回 `303`，转到 `/host/storage`。操作�
 经过严格生产 reader、依赖/覆盖组合及当前机制与创建模板的完整支持校验。随附家规让运动默认使用感知，DM 也可为长途游泳选用体质（运动）。该组合的固定直接伤害为 3，工匠初始语言为侏儒语。[标准包指南](./rule-packages/srd51-runtime/package-guide.md) · [家规说明](./rule-packages/srd51-runtime/dm-runtime-check-variant/package-guide.md)
 创建、候选、结算、来源展示和恢复使用同一战役
 冻结上下文；不能在活动战役中切换。它们不是完整 SRD `RELEASED` 发布，
-不借用旧完整规则族的 `DRAFT` 身份。Fighter 支持到职业 6 级、Life-domain cleric 到 1 级、
-Wizard 到 5 级；未接入的职业特性保留目录元数据，不自动授予。
+不借用旧完整规则族的 `DRAFT` 身份。Fighter 支持到职业 6 级、Life-domain cleric 到 2 级、
+Wizard 到 5 级。二级生命领域牧师可在本人回合呈示圣徽，分配治疗或驱散亡灵。[引导神力](docs/rules/schema-2-channel-divinity.md)
+
+未接入的职业特性保留目录元数据，不自动授予。
 准确领域覆盖、现行能力差异及剩余采用门见[领域接合表](./docs/design/v2/domain-integration.md)。
 
 战役默认存放在运行账号的 `${user.home}/.dndtool/campaigns`。通过 `DND_STORAGE_ROOT` 可指定其他私有目录。
@@ -149,13 +151,13 @@ Host 接口与完整战役文件
 ## 构建与测试
 
 从源码生成应用 WAR 可在仓库根目录运行 `mvn -DskipTests package`，产物为
-`target/dnd-tool-se-0.14.0.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
+`target/dnd-tool-se-0.15.0.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
 JUnit 用例，例如启动逻辑用 `mvn '-Dtest=StorageApplicationListenerTest' test`。
 
 可运行规则模组用已有应用 WAR 运行作者场景。以下命令核对该 WAR 随附标准组合的巨剑攻击、伤害及目标剩余 HP。
 
 ```sh
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.14.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.15.0.war \
   --case weapon-damage rule-packages/srd51-runtime/scenarios/standard.json
 ```
 
