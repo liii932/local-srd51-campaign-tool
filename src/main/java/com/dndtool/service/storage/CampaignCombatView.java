@@ -17,6 +17,7 @@ import com.dndtool.service.Schema2CombatState.Stage;
 import com.dndtool.service.Schema2CombatState.Status;
 import com.dndtool.service.Schema2ObservationRules;
 import com.dndtool.service.Schema2FeatureSupport;
+import com.dndtool.service.Schema2SpellRules;
 import com.google.gson.JsonObject;
 import java.util.*;
 
@@ -28,6 +29,33 @@ final class CampaignCombatView {
         Command command(UUID actor) {
             return Command.cast(actor, new CastInput(castingRule, spell, List.of(target), null, 0, null));
         }
+    }
+
+    record SculptSpellChoice(RuleIdentity castingRule, RuleIdentity spell, int direction, List<UUID> targets) { }
+
+    static List<SculptSpellChoice> sculptSpellChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+        if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return List.of();
+        UUID actor = battle.activeActor();
+        var context = roster.get(actor);
+        if (context == null || context.character().spellbook() == null) return List.of();
+        var book = context.character().spellbook();
+        var choices = new ArrayList<SculptSpellChoice>();
+        var rules = new Schema2CombatRules();
+        for (var spell : book.prepared()) {
+            for (int direction = 0; direction < 8; direction++) {
+                var cast = new CastInput(book.castingRule(), spell, List.of(), null, 1, null, direction);
+                try {
+                    var targets = Schema2SpellRules.sculptSpellTargets(roster, battle, actor, cast);
+                    if (targets.isEmpty()) continue;
+                    rules.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle,
+                            Command.cast(actor, cast));
+                    choices.add(new SculptSpellChoice(book.castingRule(), spell, direction, targets));
+                } catch (IllegalArgumentException unavailable) {
+                    // The generic form still submits through the normal cast validation.
+                }
+            }
+        }
+        return List.copyOf(choices);
     }
 
     static Map<UUID, Schema2CombatRules.Context> roster(CampaignDomainData.State state, Battle battle,

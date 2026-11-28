@@ -1200,6 +1200,18 @@
         const healing = recentCast.healingDice.length ? `原骰 d8=${recentCast.healingDice.join('、')}，加值 ${recentCast.healingModifier}，实际恢复 ${recentCast.appliedHealing}；` : '';
         text(box, 'p', `${personName(recentCast.actorId)} · ${ruleName(recentCast.spell)}：${healing}${targets.map(character => `${character.name} 当前 ${character.hitPoints}/${character.maximumHitPoints}`).join('；')}；${recentCast.slotLevel} 环法术位当前 ${slot ? `${slot.current}/${slot.maximum}` : '已记录'}`, 'cast-result');
       }
+      const areaSpell = battle.saveDamageBatches?.findLast(batch => batch.spellSource && batch.status !== 'ROLLED');
+      if (areaSpell) {
+        const source = areaSpell.spellSource;
+        const targets = areaSpell.packets.map(packet => {
+          const target = areaSpell.targetProof.targets[packet.targetOrdinal].creatureId;
+          const save = areaSpell.checks[packet.saveCheckIndex];
+          const outcome = source.sculptedTargets.includes(target) ? '法术塑形 · 自动豁免成功' : save.success ? '豁免成功' : '豁免失败';
+          return `${personName(target)} · ${outcome} · ${packet.damageAmount} 点伤害`;
+        });
+        const shared = areaSpell.sharedRoll ? `共享伤害 d6=${areaSpell.sharedRoll.dice.join('、')}` : '范围内无目标';
+        text(box, 'p', [ruleName(source.spell), shared, ...targets].join(' · '), 'burning-hands-result');
+      }
       const secondWind = history.events?.findLast(event => event.command.kind === 'SECOND_WIND');
       if (secondWind) {
         const changes = secondWind.resolution.healthChanges;
@@ -1292,7 +1304,7 @@
               else if (['SHIELD', 'COUNTERSPELL'].includes(choice.kind)) pendingButton(row, ruleName(choice.spell), battle, {...base,
                 kind: choice.kind === 'SHIELD' ? 'DECLARE_SHIELD' : 'DECLARE_COUNTERSPELL', castInput: {type: 'scene.CastInput', castingRule: typedRule(choice.castingRule), spell: typedRule(choice.spell),
                   targets: [choice.kind === 'SHIELD' ? opportunity.actorId : window.trigger.subjectId], materialItemId: null, slotLevel: String(choice.slotLevel),
-                  targetCastFrameKey: choice.kind === 'COUNTERSPELL' ? window.trigger.sourceFrameKey : null, coneDirection: null}});
+                  targetCastFrameKey: choice.kind === 'COUNTERSPELL' ? window.trigger.sourceFrameKey : null, coneDirection: null, sculptedTargets: []}});
             }
             panel.append(row);
           }
@@ -1323,6 +1335,7 @@
     }
     refreshCombatForm();
     refreshCantripCast();
+    refreshSculptSpells();
   }
   function refreshCantripCast() {
     const battle = focusedBattle(), form = byId('domain-cantrip');
@@ -1334,6 +1347,32 @@
     options(form.elements.spell, spells, value => ruleFromValue(value).name);
     const targets = choices.filter(choice => ruleValue(choice.spell) === form.elements.spell.value);
     options(form.elements.targetId, targets.map(choice => choice.target), personName);
+  }
+  function refreshSculptSpells() {
+    const form = byId('domain-cast'), fields = form.elements, battle = battleFor(fields.combatId.value);
+    const history = battleHistory(battle?.combatId);
+    const active = battle?.initiative[battle.activeOrdinal]?.characterId;
+    fields.targets.disabled = fields.coneDirection.value !== '';
+    const choice = active === fields.actorId.value && fields.slotLevel.value === '1' && !fields.materialItemId.value
+      && history?.sculptSpellChoices?.find(entry => ruleValue(entry.castingRule) === fields.castingRule.value
+        && ruleValue(entry.spell) === fields.spell.value && String(entry.direction) === fields.coneDirection.value);
+    const panel = byId('domain-sculpt-spells'), list = byId('domain-sculpt-targets');
+    const key = choice ? JSON.stringify([battle.combatId, battle.version, choice]) : '';
+    panel.hidden = panel.disabled = !choice;
+    if (list.dataset.selection !== key) {
+      list.dataset.selection = key;
+      list.replaceChildren();
+      for (const id of choice?.targets || []) {
+        const label = text(list, 'label', personName(id));
+        const checkbox = document.createElement('input');
+        Object.assign(checkbox, {name: 'sculptedTargets', type: 'checkbox', value: id});
+        label.prepend(checkbox);
+      }
+    }
+    if (!choice) return;
+    const boxes = [...list.querySelectorAll('input')], selected = boxes.filter(box => box.checked).length;
+    byId('domain-sculpt-count').textContent = `已选 ${selected} / ${history.sculptSpellLimit} 名保护对象`;
+    boxes.forEach(box => { box.disabled = !box.checked && selected >= history.sculptSpellLimit; });
   }
   const combatActions = new Map(Array.from(byId('domain-combat').elements.kind.options, option => [option.value, option.textContent]));
   function shoveDestination(actor, target) {
@@ -2322,15 +2361,19 @@
       ruleValue(option.spell) === form.elements.spell.value && option.target === form.elements.targetId.value);
     if (!choice) { message('请重新选择当前可用的戏法和目标。'); return; }
     const castInput = {type: 'scene.CastInput', castingRule: typedRule(choice.castingRule), spell: typedRule(choice.spell),
-      targets: [choice.target], materialItemId: null, slotLevel: '0', targetCastFrameKey: null, coneDirection: null};
+      targets: [choice.target], materialItemId: null, slotLevel: '0', targetCastFrameKey: null, coneDirection: null, sculptedTargets: []};
     sendCombat(battle, {...baseCombat('CAST', battle.initiative[battle.activeOrdinal].characterId), castInput});
   });
+  byId('domain-cast').addEventListener('change', refreshSculptSpells);
+  byId('domain-cast').elements.slotLevel.addEventListener('input', refreshSculptSpells);
   byId('domain-cast').addEventListener('submit', event => {
-    event.preventDefault(); const form = event.currentTarget, values = Object.fromEntries(new FormData(form)), battle = battleFor(values.combatId);
+    event.preventDefault();
+    const form = event.currentTarget, data = new FormData(form), values = Object.fromEntries(data), battle = battleFor(values.combatId);
     if (!battle) { message('请先开始战斗。'); return; }
     const castInput = {type: 'scene.CastInput', castingRule: typedRule(values.castingRule), spell: typedRule(values.spell),
       targets: values.coneDirection === '' ? Array.from(form.elements.targets.selectedOptions, option => option.value) : [],
-      materialItemId: values.materialItemId || null, slotLevel: values.slotLevel, targetCastFrameKey: null, coneDirection: values.coneDirection || null};
+      materialItemId: values.materialItemId || null, slotLevel: values.slotLevel, targetCastFrameKey: null, coneDirection: values.coneDirection || null,
+      sculptedTargets: data.getAll('sculptedTargets')};
     sendCombat(battle, {...baseCombat('CAST', values.actorId), castInput});
   });
   byId('domain-monster').addEventListener('submit', event => {
@@ -2393,7 +2436,7 @@
       targetId: values.responseKind === 'ATTACK' ? values.targetId || null : null,
       itemId: values.responseKind === 'ATTACK' ? values.itemId || null : null, path: values.responseKind === 'MOVE' ? [position] : [],
       spell: values.responseKind === 'SPELL' ? {type: 'scene.CastInput', castingRule: typedRule(values.castingRule), spell: typedRule(values.spell), targets: [values.targetId],
-        materialItemId: values.itemId || null, slotLevel: values.slotLevel, targetCastFrameKey: null, coneDirection: null} : null};
+        materialItemId: values.itemId || null, slotLevel: values.slotLevel, targetCastFrameKey: null, coneDirection: null, sculptedTargets: []} : null};
     sendCombat(battle, {...baseCombat('READY_' + values.responseKind, values.actorId), readyInput});
   });
   byId('character-browser-previous').addEventListener('click', () => browseCharacter(-1));

@@ -305,9 +305,15 @@ public final class Schema2CombatState {
             return new Command(Kind.RELEASE_READY,actor,null,null,List.of(),List.of(),List.of(),flow,leaf,window,opportunity,null,null,ready,null,null);
         }
     }
-    /** The client chooses a declared spell and complete bounded target set; availability, cost and dice stay server-owned. */
+    public static final int MAX_SCULPT_TARGETS = 2;
+
+    /** The client declares a spell and bounded choices; area membership, cost and dice stay server-owned. */
     public record CastInput(RuleIdentity castingRule, RuleIdentity spell, List<UUID> targets, UUID materialItemId,
-            int slotLevel, UUID targetCastFrameKey, Integer coneDirection) {
+            int slotLevel, UUID targetCastFrameKey, Integer coneDirection, List<UUID> sculptedTargets) {
+        public CastInput(RuleIdentity castingRule, RuleIdentity spell, List<UUID> targets, UUID materialItemId,
+                int slotLevel, UUID targetCastFrameKey, Integer coneDirection) {
+            this(castingRule,spell,targets,materialItemId,slotLevel,targetCastFrameKey,coneDirection,List.of());
+        }
         public CastInput(RuleIdentity castingRule, RuleIdentity spell, List<UUID> targets, UUID materialItemId,
                 int slotLevel, UUID targetCastFrameKey) { this(castingRule,spell,targets,materialItemId,slotLevel,targetCastFrameKey,null); }
         public CastInput(RuleIdentity castingRule, RuleIdentity spell, List<UUID> targets, UUID materialItemId) {
@@ -321,6 +327,11 @@ public final class Schema2CombatState {
             targets = List.copyOf(targets);
             if (new HashSet<>(targets).size() != targets.size()) throw invalid("S2_SPELL_TARGET");
             targets.forEach(Schema2CombatState::uuid); if (materialItemId != null) uuid(materialItemId); if(targetCastFrameKey!=null)uuid(targetCastFrameKey);
+            if (sculptedTargets == null || sculptedTargets.size() > MAX_SCULPT_TARGETS
+                    || new HashSet<>(sculptedTargets).size() != sculptedTargets.size())
+                throw invalid("S2_SPELL_SCULPT_TARGET");
+            sculptedTargets.forEach(Schema2CombatState::uuid);
+            sculptedTargets = sculptedTargets.stream().sorted(Schema2CombatHistory.UUID_ORDER).toList();
         }
     }
     public record OngoingEffect(UUID effectKey, RuleIdentity spell, UUID casterId, List<UUID> targets,
@@ -331,7 +342,16 @@ public final class Schema2CombatState {
             List<UUID> targets, RuleIdentity slotResource, int slotLevel, UUID materialItemId,
             List<Integer> healingDice, int healingModifier, int requestedHealing, int appliedHealing, UUID effectKey,
             CastStatus status, UUID targetCastFrameKey, UUID readyKey, Integer coneDirection,
-            SacredFlameOutcome sacredFlame) {
+            SacredFlameOutcome sacredFlame, SculptSpellSelection sculptSpells) {
+        public CastAttempt(UUID frameKey, UUID actorId, RuleIdentity castingRule, RuleIdentity spell,
+                List<UUID> targets, RuleIdentity slotResource, int slotLevel, UUID materialItemId,
+                List<Integer> healingDice, int healingModifier, int requestedHealing, int appliedHealing, UUID effectKey,
+                CastStatus status, UUID targetCastFrameKey, UUID readyKey, Integer coneDirection,
+                SacredFlameOutcome sacredFlame) {
+            this(frameKey,actorId,castingRule,spell,targets,slotResource,slotLevel,materialItemId,healingDice,
+                    healingModifier,requestedHealing,appliedHealing,effectKey,status,targetCastFrameKey,readyKey,coneDirection,
+                    sacredFlame,null);
+        }
         public CastAttempt(UUID frameKey, UUID actorId, RuleIdentity castingRule, RuleIdentity spell,
                 List<UUID> targets, RuleIdentity slotResource, int slotLevel, UUID materialItemId,
                 List<Integer> healingDice, int healingModifier, int requestedHealing, int appliedHealing, UUID effectKey,
@@ -351,6 +371,9 @@ public final class Schema2CombatState {
             this(frameKey,actorId,castingRule,spell,targets,slotResource,slotLevel,materialItemId,healingDice,healingModifier,requestedHealing,appliedHealing,effectKey,CastStatus.RESOLVED,null,null);
         }
         public CastAttempt { targets = List.copyOf(targets); healingDice = List.copyOf(healingDice); }
+    }
+    public record SculptSpellSelection(RuleIdentity feature, List<UUID> targets) {
+        public SculptSpellSelection { targets = List.copyOf(targets); }
     }
     public record SacredFlameOutcome(BatchCheck savingThrow, AttackDamageComponent damage) { }
     public record ReadyTrigger(TriggerKind kind, UUID subjectId, Position position) {
@@ -653,7 +676,7 @@ public final class Schema2CombatState {
     public record MonsterRest(UUID restKey, UUID monsterId, MonsterRestKind kind, long startedAtSecond, long completesAtSecond, MonsterRestStatus status, UUID finishedOperationId) { }
     public enum CreatureKind { CHARACTER, MONSTER }
     public enum BatchStatus { ROLLED, COMPLETED, NO_TARGETS }
-    public enum CheckMode { ROLL, AUTO_FAILURE }
+    public enum CheckMode { ROLL, AUTO_FAILURE, AUTO_SUCCESS }
     public enum ConcentrationDamageStatus { NOT_REQUIRED, FORCED_ENDED, CHECK_SUCCEEDED, CHECK_FAILED }
     public record CreatureRef(CreatureKind kind, UUID creatureId) {
         public CreatureRef { if(kind==null)throw invalid("S2_COMBAT_IDENTITY");uuid(creatureId); }
@@ -713,7 +736,12 @@ public final class Schema2CombatState {
     public record ConcentrationDamageObligation(int targetOrdinal, UUID holderSourceKey, UUID packetKey,
             int damageAmount, int difficultyClass, ConcentrationDamageStatus status, Integer checkIndex) { }
     /** A real spell producer, distinct from a monster action. Its DC contributions are retained facts. */
-    public record SpellDamageSource(UUID castFrameKey, RuleIdentity spell, int slotLevel, int abilityModifier, int proficiencyBonus) {
+    public record SpellDamageSource(UUID castFrameKey, RuleIdentity spell, int slotLevel, int abilityModifier,
+            int proficiencyBonus, List<UUID> sculptedTargets) {
+        public SpellDamageSource(UUID castFrameKey, RuleIdentity spell, int slotLevel, int abilityModifier, int proficiencyBonus) {
+            this(castFrameKey,spell,slotLevel,abilityModifier,proficiencyBonus,List.of());
+        }
+        public SpellDamageSource { sculptedTargets = List.copyOf(sculptedTargets); }
         public int diceCount() { return slotLevel+2; }
         public int difficultyClass() { return 8+abilityModifier+proficiencyBonus; }
     }
@@ -729,6 +757,9 @@ public final class Schema2CombatState {
         }
         public int diceCount() { return spellSource==null?6:spellSource.diceCount(); }
         public int difficultyClass() { return spellSource==null?12:spellSource.difficultyClass(); }
+        public boolean sculpted(int targetOrdinal) {
+            return spellSource != null && spellSource.sculptedTargets().contains(targetProof.targets().get(targetOrdinal).creatureId());
+        }
         public SaveDamageBatch { checks=List.copyOf(checks);packets=List.copyOf(packets);concentrationObligations=List.copyOf(concentrationObligations); }
     }
     public record Battle(UUID combatId, UUID campaignId, RuleIdentity combatRule, Status status,

@@ -339,7 +339,23 @@
             <label>目标生物<select name="targetId" required></select></label>
             <button>施放戏法</button>
           </form>
-          <form id="domain-cast"><h3>施法</h3><label>战斗<select name="combatId" class="combat-choice" required></select></label><label>施法者<select name="actorId" class="combat-actor-choice" required></select></label><label>施法规则<select name="castingRule" data-rules="character.spellcasting,character.wizard_spellcasting" required></select></label><label>法术<select name="spell" data-rules="adventure.spell" required></select></label><label>目标（最多 3 个）<select name="targets" class="combat-actor-choice" multiple size="4"></select></label><label>法术位等级<input name="slotLevel" type="number" min="1" max="9" value="1" required></label><label>材料 / 法器<select name="materialItemId" class="equipment-choice" data-optional></select></label><label>锥形方向（范围法术）<select name="coneDirection"><option value="">指定目标</option><option value="0">东</option><option value="1">东南</option><option value="2">南</option><option value="3">西南</option><option value="4">西</option><option value="5">西北</option><option value="6">北</option><option value="7">东北</option></select></label><button>宣告施法</button></form>
+          <form id="domain-cast">
+            <h3>施法</h3>
+            <label>战斗<select name="combatId" class="combat-choice" required></select></label>
+            <label>施法者<select name="actorId" class="combat-actor-choice" required></select></label>
+            <label>施法规则<select name="castingRule" data-rules="character.spellcasting,character.wizard_spellcasting" required></select></label>
+            <label>法术<select name="spell" data-rules="adventure.spell" required></select></label>
+            <label>目标（最多 3 个）<select name="targets" class="combat-actor-choice" multiple size="4"></select></label>
+            <label>法术位等级<input name="slotLevel" type="number" min="1" max="9" value="1" required></label>
+            <label>材料 / 法器<select name="materialItemId" class="equipment-choice" data-optional></select></label>
+            <label>锥形方向（范围法术）<select name="coneDirection"><option value="">指定目标</option><option value="0">东</option><option value="1">东南</option><option value="2">南</option><option value="3">西南</option><option value="4">西</option><option value="5">西北</option><option value="6">北</option><option value="7">东北</option></select></label>
+            <fieldset id="domain-sculpt-spells" hidden disabled>
+              <legend>法术塑形</legend>
+              <p id="domain-sculpt-count" role="status"></p>
+              <div id="domain-sculpt-targets"></div>
+            </fieldset>
+            <button>宣告施法</button>
+          </form>
           <form id="domain-monster">
             <h3>怪物动作与恢复</h3>
             <label>战斗<select name="combatId" class="combat-choice" required></select></label>

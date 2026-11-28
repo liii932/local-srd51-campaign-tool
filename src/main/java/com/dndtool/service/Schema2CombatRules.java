@@ -1016,8 +1016,11 @@ public final class Schema2CombatRules {
                 boolean burning=Schema2SpellRules.BURNING_HANDS.equals(algorithm);
                 if(!(Schema2SpellRules.SHIELD.equals(algorithm)&&cast.slotLevel()==1&&cast.slotResource().equals(profile.slotResource())||Schema2SpellRules.COUNTERSPELL.equals(algorithm)&&cast.slotLevel()==3&&cast.slotResource().equals(profile.rank3SlotResource())
                         ||burning&&cast.slotLevel()>=1&&cast.slotLevel()<=3&&cast.slotResource().equals(Schema2SpellRules.slotResource(profile,cast.slotLevel()))))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
-                if(burning)Schema2SpellRules.requireEvocationScope(source);
             }
+            if (cast.sculptSpells() != null && (!Schema2SpellRules.BURNING_HANDS.equals(algorithm)
+                    || !Schema2FeatureSupport.sculptSpellsSource(source.material(),source.character())
+                            .filter(cast.sculptSpells().feature()::equals).isPresent()))
+                throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
             if((cast.coneDirection()!=null)!=Schema2SpellRules.BURNING_HANDS.equals(algorithm))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
         }
         for(var batch:battle.saveDamageBatches())

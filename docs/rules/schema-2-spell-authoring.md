@@ -88,12 +88,9 @@ Shield、Counterspell 分别为一环和三环，出处与机制算法不可自�
 学习和准备，不提供施放消费者，尝试执行仍以稳定业务错误拒绝；不能从名称、自由参数或
 已准备状态推断伤害、豁免、仪式、魔法飞弹或其他未实现机制。
 
-法师的 Arcane Recovery 及 Evocation 的 Savant／Sculpt Spells 不被省略或伪装成已执行：
-三项分别使用封闭的 `SRD_2014_WIZARD_ARCANE_RECOVERY_V1`、
-`SRD_2014_EVOCATION_SAVANT_V1`、`SRD_2014_SCULPT_SPELLS_V1`，当前执行模式为
-`BLOCKED`。前者必须归属法师职业且一级取得，后两者归属二级选择的真实子职业且二级取得。
-运行对 Shield／Counterspell 的无影响判定必须核对实际目录、owner 和角色获得事实；
-不能按任意 BLOCKED、文本键或相似名称放行，也不开放短休恢复、抄书折扣或塑能塑形。
+随附的奥术回想归属一级法师，使用 `SRD_2014_WIZARD_ARCANE_RECOVERY_V1`。它的恢复时机、次数和选位见[奥术回想](schema-2-arcane-recovery.md)。Evocation Savant 保留为目录选项。
+
+随附法术塑形的准确来源是法师二级所选的塑能学派。作者声明使用 `feature_kind=FEATURE`、`execution_mode=AUTOMATIC`、`execution_algorithm=SRD_2014_SCULPT_SPELLS_V1`、`level=2` 和 `source_page=54`。实际授予后，一环燃烧之手允许选择至多两个保护对象。选择范围、自动成功与零伤由服务器核对。[塑能学派原文](../references/srd-5.1/pages/page-054.md) · [施法结算](schema-2-spell-save-damage.md#法术塑形)
 
 规则依据本地 [Wizard 表与法术书 p.52](../references/srd-5.1/pages/page-052.md)、
 [准备与成长 p.53](../references/srd-5.1/pages/page-053.md)、

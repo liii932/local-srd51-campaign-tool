@@ -25,11 +25,18 @@ public final class Schema2SpellRules {
         private final State caster;
         private final int healingModifier;
         private final boolean concentration;
+        private final SculptSpellSelection sculptSpells;
         private Prepared(SpellcastingDefinition casting,SpellDefinition spell,CastInput input,State caster,int healingModifier,boolean concentration) {
             this.casting=casting;this.castingIdentity=casting.identity();this.slotResource=casting.slotResource();this.abilityKey=casting.abilityKey();this.spell=spell;this.input=input;this.caster=caster;this.healingModifier=healingModifier;this.concentration=concentration;
+            this.sculptSpells=null;
         }
         private Prepared(RuleIdentity castingIdentity,RuleIdentity slotResource,String abilityKey,SpellDefinition spell,CastInput input,State caster,int healingModifier,boolean concentration) {
+            this(castingIdentity,slotResource,abilityKey,spell,input,caster,healingModifier,concentration,null);
+        }
+        private Prepared(RuleIdentity castingIdentity, RuleIdentity slotResource, String abilityKey, SpellDefinition spell,
+                CastInput input, State caster, int healingModifier, boolean concentration, SculptSpellSelection sculptSpells) {
             this.casting=null;this.castingIdentity=castingIdentity;this.slotResource=slotResource;this.abilityKey=abilityKey;this.spell=spell;this.input=input;this.caster=caster;this.healingModifier=healingModifier;this.concentration=concentration;
+            this.sculptSpells=sculptSpells;
         }
         public SpellcastingDefinition casting() {return casting;}
         public RuleIdentity castingIdentity() {return castingIdentity;}
@@ -40,6 +47,7 @@ public final class Schema2SpellRules {
         public State caster() {return caster;}
         public int healingModifier() {return healingModifier;}
         public boolean concentration() {return concentration;}
+        SculptSpellSelection sculptSpells() {return sculptSpells;}
     }
 
     /** Applies the finite casting-owner constraints to resolved spell-related features. */
@@ -59,12 +67,10 @@ public final class Schema2SpellRules {
                 if(feature.executionAlgorithm().equals("SRD_2014_WIZARD_ARCANE_RECOVERY_V1")) {
                     if(!feature.owner().equals(profile.ownerClass()) || feature.level()!=1
                             ||!Set.of(FeatureExecution.BLOCKED,FeatureExecution.AUTOMATIC).contains(feature.executionMode()))throw invalid(code);
-                } else if(Set.of("SRD_2014_EVOCATION_SAVANT_V1","SRD_2014_SCULPT_SPELLS_V1").contains(feature.executionAlgorithm())) {
+                } else if("SRD_2014_EVOCATION_SAVANT_V1".equals(feature.executionAlgorithm())) {
                     var subclasses=material.projection().rules().stream().filter(FinalSubclass.class::isInstance).map(FinalSubclass.class::cast).filter(r->r.enabled()&&r.identity().equals(feature.owner())&&r.definition().ownerClass().equals(profile.ownerClass())&&r.definition().selectionLevel()==2).toList();
                     if(feature.executionMode()!=FeatureExecution.BLOCKED || feature.level()!=2 || subclasses.size()!=1 || state.subclasses().stream().noneMatch(r->r.characterClass().equals(profile.ownerClass())&&r.subclass().equals(feature.owner())&&r.acquiredAtClassLevel()==2))throw invalid(code);
                 } else throw invalid(code);
-                // Recovery and copying have their own consumers. Evocation effects additionally reject
-                // acquired Sculpt Spells until its target-choice consumer is adopted.
             }
         }
     }
@@ -95,6 +101,8 @@ public final class Schema2SpellRules {
             Set<UUID> knownPositions) {
         Context context = roster.get(actor);
         if (context==null || input==null) throw invalid("S2_SPELL_COMMAND");
+        if (!input.sculptedTargets().isEmpty() && !isFirstRankBurningHands(context,input))
+            throw invalid("S2_SPELL_SCULPT_UNAVAILABLE");
         State caster=context.character(); Schema2FeatureSupport.requireSupportedFeatures(context.material(),caster,"S2_SPELL_EFFECT_UNSUPPORTED");
         Schema2OngoingEffectRules.requireCastingAllowed(roster,battle,actor);
         if (input.slotLevel() == 0 || CLASS_CANTRIPS.equals(input.castingRule().ruleType())) {
@@ -172,12 +180,19 @@ public final class Schema2SpellRules {
         if(new Schema2CharacterEquipmentRules().derive(context.material(),caster).castingForbidden())throw invalid("S2_SPELL_ARMOR");
         boolean free = anyHandFree(battle, caster);
         if(!free || input.materialItemId()!=null)throw invalid("S2_SPELL_COMPONENT");
+        SculptSpellSelection sculptSpells = null;
         if(burning) {
             if (!Schema2MeleeControlRules.handFree(battle, caster, HandSlot.MAIN_HAND)
                     || !Schema2MeleeControlRules.handFree(battle, caster, HandSlot.OFF_HAND)) throw invalid("S2_SPELL_COMPONENT");
             if(input.coneDirection()==null || !input.targets().isEmpty() || input.targetCastFrameKey()!=null)throw invalid("S2_SPELL_TARGET");
-            requireEvocationScope(context);
-            Schema2SaveDamageRules.prepareSpell(roster,battle,actor,input,knownPositions);
+            var proof = Schema2SaveDamageRules.prepareSpellArea(roster,battle,actor,input.coneDirection(),knownPositions);
+            if (!input.sculptedTargets().isEmpty()) {
+                var feature = Schema2FeatureSupport.sculptSpellsSource(context.material(),caster)
+                        .orElseThrow(() -> invalid("S2_SPELL_SCULPT_UNAVAILABLE"));
+                if (!visibleConeTargets(battle,actor,proof).containsAll(input.sculptedTargets()))
+                    throw invalid("S2_SPELL_SCULPT_TARGET");
+                sculptSpells = new SculptSpellSelection(feature,input.sculptedTargets());
+            }
         } else if(input.coneDirection()!=null)throw invalid("S2_SPELL_TARGET");
         else if(shield) {
             if(!input.targets().equals(List.of(actor)) || input.targetCastFrameKey()!=null)throw invalid("S2_SPELL_TARGET");
@@ -186,7 +201,7 @@ public final class Schema2SpellRules {
             if(target==null || target.status()!=CastStatus.PENDING || target.actorId().equals(actor) || !input.targets().equals(List.of(target.actorId())) || !directTargetAvailable(battle,actor,target.actorId(),60))throw invalid("S2_SPELL_TARGET");
         }
         if(caster.version()>=Schema2CharacterRuntime.MAX_EVENTS-1)throw invalid("ACTION_FLOW_RESERVATION_INSUFFICIENT");
-        return new Prepared(input.castingRule(),resource,profile.abilityKey(),spells.getFirst().definition(),input,caster,0,false);
+        return new Prepared(input.castingRule(),resource,profile.abilityKey(),spells.getFirst().definition(),input,caster,0,false,sculptSpells);
     }
 
     record KnownCantripSource(String abilityKey, SpellDefinition spell) { }
@@ -223,9 +238,25 @@ public final class Schema2SpellRules {
     static RuleIdentity slotResource(WizardSpellcastingDefinition p,int level) {
         return switch(level) {case 1->p.slotResource();case 2->p.rank2SlotResource();case 3->p.rank3SlotResource();default->throw invalid("S2_SPELL_SLOT_UNAVAILABLE");};
     }
-    static void requireEvocationScope(Context context) {
-        for(var acquired:context.character().features())if(context.material().projection().rules().stream().anyMatch(r->r instanceof FinalFeature f&&f.enabled()&&f.identity().equals(acquired.feature())&&"SRD_2014_SCULPT_SPELLS_V1".equals(f.definition().executionAlgorithm())))
-            throw invalid("S2_SPELL_SCULPT_UNSUPPORTED");
+    /** Projectable protection options for a cast candidate, using the acting creature's current sight. */
+    public static List<UUID> sculptSpellTargets(Map<UUID,Context> roster, Battle battle, UUID caster, CastInput input) {
+        Context context = roster.get(caster);
+        if (context == null || battle.status() != Status.ACTIVE || !isFirstRankBurningHands(context,input)
+                || Schema2FeatureSupport.sculptSpellsSource(context.material(),context.character()).isEmpty())
+            return List.of();
+        return visibleConeTargets(battle,caster,Schema2SaveDamageRules.targets(roster,battle,caster,input.coneDirection(),battle.version()));
+    }
+
+    private static boolean isFirstRankBurningHands(Context context, CastInput input) {
+        return input.slotLevel() == 1 && input.coneDirection() != null
+                && "character.wizard_spellcasting".equals(input.castingRule().ruleType())
+                && context.material().projection().rules().stream().anyMatch(rule -> rule instanceof FinalSpell spell
+                    && spell.enabled() && spell.identity().equals(input.spell()) && BURNING_HANDS.equals(spell.definition().algorithm()));
+    }
+
+    private static List<UUID> visibleConeTargets(Battle battle, UUID caster, TargetSetProof proof) {
+        return proof.targets().stream().map(CreatureRef::creatureId)
+                .filter(target -> Schema2ObservationRules.visible(battle,caster,target)).toList();
     }
     public List<ReactionOption> reactionOptions(Map<UUID,Context> roster,Battle battle,UUID actor,ReactionKind kind,UUID targetCast) {
         Context c=roster.get(actor);List<ReactionOption> result=new ArrayList<>();

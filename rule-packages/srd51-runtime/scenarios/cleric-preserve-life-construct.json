@@ -1,10 +1,10 @@
 {
   "members": [
-    "srd51_runtime@16",
-    "srd51_characters@18",
-    "srd51_magic@22",
-    "dm_runtime_house_rules@33",
-    "test_preserve_life_construct@1"
+    "srd51_runtime@17",
+    "srd51_characters@19",
+    "srd51_magic@23",
+    "dm_runtime_house_rules@35",
+    "test_preserve_life_construct@2"
   ],
   "driver": "BundledSrd51Scenarios",
   "cases": [

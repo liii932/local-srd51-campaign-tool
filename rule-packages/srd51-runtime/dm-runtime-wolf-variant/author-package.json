@@ -1,27 +1,27 @@
 {
   "author_schema_version": 2,
   "module_key": "dm_runtime_wolf_variant",
-  "release_version": "8",
+  "release_version": "9",
   "package_display_name": "DM Wolf Bite saving throw example",
   "role": "extension",
   "dependencies": [
     {
       "module_key": "srd51_magic",
       "supported_versions": [
-        "22"
+        "23"
       ]
     },
     {
       "module_key": "dm_runtime_house_rules",
       "supported_versions": [
-        "33"
+        "35"
       ]
     }
   ],
   "compatible_combinations": [
     {
-      "srd51_magic": "22",
-      "dm_runtime_house_rules": "33"
+      "srd51_magic": "23",
+      "dm_runtime_house_rules": "35"
     }
   ],
   "load_order_constraints": [],

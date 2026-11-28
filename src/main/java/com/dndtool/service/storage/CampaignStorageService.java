@@ -731,6 +731,8 @@ public final class CampaignStorageService implements AutoCloseable {
                     Set<UUID> participants = new HashSet<>();
                     battle.combatants().forEach(actor -> participants.add(actor.characterId()));
                     view.add("cantripChoices", json.toJsonTree(CampaignCombatView.cantripChoices(roster, battle, participants)));
+                    view.add("sculptSpellChoices", json.toJsonTree(CampaignCombatView.sculptSpellChoices(roster, battle)));
+                    view.addProperty("sculptSpellLimit", Schema2CombatState.MAX_SCULPT_TARGETS);
                 }
             }
             combats.add(view);

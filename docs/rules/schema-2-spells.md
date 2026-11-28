@@ -18,7 +18,7 @@ Wizard 准备列表须来自已学法术，数量不超过 `max(1, INT 调整值
 法术位复用 `character.resource`，按等级分别取得一至三环位并由长休恢复。不会创建可独立修改的 slot 副本。
 知识名单中的其他法术只提供封闭元数据，执行仍明确拒绝；名单存在不等于法术能力已实现。
 [Arcane Recovery](schema-2-arcane-recovery.md)使用独立的真实短休消费者；只有准确 AUTOMATIC 声明可恢复。
-Evocation Savant、Sculpt Spells 保留真实获得事实，其抄录和塑形能力仍不执行。
+随附规则在二级塑能学派授予 Sculpt Spells，保护选择由一环燃烧之手结算。Evocation Savant 保留为目录选项。[法术塑形](schema-2-spell-save-damage.md#法术塑形)
 
 ## 施法与反应
 
@@ -27,7 +27,7 @@ Evocation Savant、Sculpt Spells 保留真实获得事实，其抄录和塑形�
 | `CAST` Fire Bolt / Sacred Flame | 一个普通动作、V/S、零环。对一个合法生物分别进行远程法术攻击或敏捷豁免，使用真实职业已知记录。详见[戏法](schema-2-cantrips.md)。 |
 | `CAST` Bless | 一次 action、一个一级位；V/S/M，实际持有 profile 指定圣徽；选择 1—3 个三十尺内角色，建立一个专注来源及其全部目标应用。 |
 | `CAST` Cure Wounds | 一次 action、一个一级位；V/S，至少一只空手；五尺内一个角色；服务器掷 1d8，加 WIS 调整值及生命门徒的三点，受目标 HP 上限约束。 |
-| `CAST` Burning Hands | 仅[有限法术共享伤害合同](schema-2-spell-save-damage.md)允许的双手空闲、无对象/抗魔风险及未获得 Sculpt Spells 的活动战斗分支；方向由有限选择提供，实际目标由服务器完整枚举；真实一至三环位分别共享 3d6/4d6/5d6，DEX 半伤与后继进入共同批次。 |
+| `CAST` Burning Hands | 在双手空闲、通过对象与抗魔预检的活动战斗中，服务器按所选方向枚举全部目标。一至三环各共享 3d6、4d6、5d6 火焰伤害。一环允许已取得塑形的施法者保护至多两名可见生物。[共享伤害与法术塑形](schema-2-spell-save-damage.md) |
 | `DECLARE_SHIELD` | 在命中已确定、伤害尚未掷骰的窗口内，由受击且已准备该法术的 Wizard 消费 reaction 和合法法术位；AC 加五，持续至本人下回合开始。保留原命中事实，使用原攻击骰重新判断最终命中；不能重掷攻击。 |
 | `DECLARE_COUNTERSPELL` | 对六十尺内可见施法的真实 `CAST_BEFORE_COMPLETION` 窗口，消费 reaction 和三环位。被反制的声明仍保留已支付成本；反制本身可产生嵌套反制窗口。当前真实法术位范围内按 SRD 自动反制，不宣称已接入四环以上施法。 |
 | `END_CONCENTRATION` | 在没有待继续动作流的边界主动结束本人唯一专注，不消费 action，可在他人回合执行。 |

@@ -39,6 +39,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -130,6 +131,8 @@ public final class BundledSrd51Scenarios {
                 scenario("surprise-initiative", BundledSrd51Scenarios::verifySurpriseInitiative),
                 scenario("rule-origins", BundledSrd51Scenarios::verifyRuleOrigins),
                 scenario("wizard-evocation", BundledSrd51Scenarios::verifyWizardEvocation),
+                scenario("wizard-sculpt-spells", BundledSrd51Scenarios::verifyWizardSculptSpells),
+                scenario("wizard-shield-reaction", BundledSrd51Scenarios::verifyWizardShieldReaction),
                 scenario("burning-hands", BundledSrd51Scenarios::verifyBurningHands),
                 scenario("known-combat-cantrips", BundledSrd51Scenarios::verifyKnownCombatCantrips)));
     }
@@ -1470,13 +1473,13 @@ public final class BundledSrd51Scenarios {
             var prepared = combat.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle,
                     Schema2CombatState.Command.action(Kind.END_TURN, battle.activeActor()));
             var ended = combat.resolve(prepared, sides -> { throw new AssertionError("Turn change drew a die"); });
-            applyClericScenarioChanges(roster, ended);
+            applyCharacterChanges(roster, ended);
             battle = ended.after();
         } while (!cleric.equals(battle.activeActor()));
         return battle;
     }
 
-    private static void applyClericScenarioChanges(Map<UUID, Schema2CombatRules.Context> roster, Resolution result) {
+    private static void applyCharacterChanges(Map<UUID, Schema2CombatRules.Context> roster, Resolution result) {
         for (var change : result.healthChanges()) {
             var prior = roster.get(change.characterId());
             assertEquals(prior.character(), change.before());
@@ -1487,20 +1490,26 @@ public final class BundledSrd51Scenarios {
 
     private static Resolution castClericSpell(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> roster,
             Battle battle, UUID caster, CastInput spell, List<Roll> expected) {
+        var result = resolveCombatDice(combat, roster, battle, Schema2CombatState.Command.cast(caster, spell), expected);
+        var cast = result.after().flows().getLast().casts().getFirst();
+        assertEquals(Schema2CombatState.CastStatus.RESOLVED, cast.status());
+        expectNumber(spell.slotLevel(), cast.slotLevel());
+        assertEquals(spell.spell(), cast.spell());
+        applyCharacterChanges(roster, result);
+        return result;
+    }
+
+    private static Resolution resolveCombatDice(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> roster,
+            Battle battle, Schema2CombatState.Command command, List<Roll> expected) {
         var dice = new ArrayDeque<>(expected);
         var result = combat.resolve(combat.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(),
-                roster, battle, Schema2CombatState.Command.cast(caster, spell)), sides -> {
+                roster, battle, command), sides -> {
             var roll = dice.removeFirst();
             expectNumber(roll.sides(), sides);
             return roll.value();
         });
         assertTrue(dice.isEmpty());
         assertEquals(expected, result.rolls());
-        var cast = result.after().flows().getLast().casts().getFirst();
-        assertEquals(Schema2CombatState.CastStatus.RESOLVED, cast.status());
-        expectNumber(spell.slotLevel(), cast.slotLevel());
-        assertEquals(spell.spell(), cast.spell());
-        applyClericScenarioChanges(roster, result);
         return result;
     }
 
@@ -2235,21 +2244,175 @@ public final class BundledSrd51Scenarios {
     }
 
     private void verifyWizardEvocation() {
+        evocationWizard(initialPlan("wizard"));
+    }
+
+    private State evocationWizard(InitialPlan plan) {
         var material = rules.projection();
         var growth = new Schema2CharacterProgressionRules();
         var books = new Schema2WizardSpellbookRules();
         RuleIdentity casting = rules.rule("character.wizard_spellcasting", "spellcasting.wizard");
-        var plan = initialPlan("wizard");
-        State wizard = initializeSpellbook(books, initial(plan, "wizard"));
+        var evocation = rules.rule("character.subclass", EVOCATION_SUBCLASS_KEY);
+        var sculpt = rules.rule("character.feature", SCULPT_SPELLS_FEATURE_KEY);
+        var savant = rules.rule("character.feature", "feature.evocation_savant");
+        var choices = rules.initialChoices("wizard", List.of("spell.fire_bolt", "spell.light", "spell.mage_hand"));
+        State wizard = initializeSpellbook(books, growth.initial(material, plan, UUID.randomUUID(),
+                rules.initialAbilities("wizard"), choices));
+        assertTrue(Schema2FeatureSupport.sculptSpellsSource(rules, wizard).isEmpty());
         wizard = growth.advance(material, growth.prepareAdvance(material, plan, wizard,
                 rules.rule("character.class", "class.wizard"), 2, "FIXED_AVERAGE",
-                new GrowthChoices(rules.rule("character.subclass", "subclass.evocation"), Map.of(), null, Map.of())), null);
+                new GrowthChoices(evocation, Map.of(), null, Map.of())), null);
+        expectNumber(1, wizard.spellbook().learnedThroughLevel());
+        assertEquals(evocation, wizard.subclasses().getFirst().subclass());
+        assertEquals(List.of(new FeatureState(sculpt, evocation, 2)), wizard.features().stream()
+                .filter(row -> row.feature().equals(sculpt)).toList());
+        assertTrue(wizard.features().stream().noneMatch(row -> row.feature().equals(savant)));
         wizard = books.apply(material, wizard, Command.spellbook("SPELLBOOK_ADVANCED", new SpellbookInput(casting,
                 List.of(rules.rule("adventure.spell", "spell.detect_magic"), rules.rule("adventure.spell", "spell.disguise_self")),
                 rules.initialWizardPrepared())));
-        assertEquals(rules.rule("character.subclass", "subclass.evocation"), wizard.subclasses().getFirst().subclass());
-        assertTrue(wizard.features().stream().noneMatch(row -> row.feature().equals(rules.rule("character.feature", "feature.sculpt_spells"))));
+        expectNumber(2, wizard.spellbook().learnedThroughLevel());
+        expectNumber(8, wizard.spellbook().learned().size());
+        assertEquals(Set.copyOf(rules.initialWizardPrepared()), Set.copyOf(wizard.spellbook().prepared()));
+        var slot = rules.rule("character.resource", "resource.wizard.slot1");
+        assertEquals(new ResourceState(slot, 3, 3, false), resource(wizard, slot));
+        assertEquals(sculpt, Schema2FeatureSupport.sculptSpellsSource(rules, wizard).orElseThrow());
         books.validateState(material, wizard);
+        return wizard;
+    }
+
+    private void verifyWizardSculptSpells() {
+        UUID campaign = UUID.randomUUID(), wizard = UUID.randomUUID(), ally = UUID.randomUUID();
+        UUID firstMonster = UUID.randomUUID(), secondMonster = UUID.randomUUID();
+        var material = rules.projection();
+        var wizardPlan = rules.initialPlan(campaign, wizard, Schema2PreparationIdentity.random(), "wizard", "custom_artisan");
+        var allyPlan = rules.initialPlan(campaign, ally, Schema2PreparationIdentity.random(), "fighter", "custom_artisan");
+        var allyContext = new Schema2CombatRules.Context(material, allyPlan, initial(allyPlan, "fighter"));
+        var arrow = UUID.randomUUID();
+        State caster = new Schema2CharacterEquipmentRules().apply(material, evocationWizard(wizardPlan),
+                equipmentCommand("ITEM_ACQUIRED", arrow, rules.rule("equipment.item", "item.arrow"), "CARRIED"), arrow);
+        var skeleton = rules.rule("adventure.monster", "monster.skeleton");
+        var slots = rules.rule("character.resource", "resource.wizard.slot1");
+        var casting = rules.rule("character.wizard_spellcasting", "spellcasting.wizard");
+        var burning = rules.rule("adventure.spell", "spell.burning_hands");
+        var sculpt = rules.rule("character.feature", SCULPT_SPELLS_FEATURE_KEY);
+        var combat = new Schema2CombatRules();
+        var start = Schema2CombatState.Command.start(List.of(new Deployment(wizard, new Position(0, 0), 0),
+                        new Deployment(ally, new Position(1, 0), 0)),
+                List.of(new MonsterDeployment(firstMonster, skeleton, new Position(2, 0), 1),
+                        new MonsterDeployment(secondMonster, skeleton, new Position(3, 0), 1)),
+                List.of(wizard, ally, firstMonster, secondMonster));
+        var selections = List.of(List.<UUID>of(), List.of(firstMonster), List.of(ally, firstMonster));
+        for (var protectedTargets : selections) {
+            var roster = new HashMap<>(Map.of(wizard, new Schema2CombatRules.Context(material, wizardPlan, caster), ally, allyContext));
+            var battle = resolveOpening(combat, campaign, roster, start, List.of(20, 12, 7, 3)).after();
+            assertEquals(wizard, battle.activeActor());
+            var input = new CastInput(casting, burning, List.of(), null, 1, null, 0, protectedTargets);
+            var released = resolveCombatDice(combat, roster, battle, Schema2CombatState.Command.cast(wizard, input),
+                    List.of(new Roll("SPELL_SHARED_DAMAGE", wizard, 6, 1), new Roll("SPELL_SHARED_DAMAGE", wizard, 6, 2),
+                            new Roll("SPELL_SHARED_DAMAGE", wizard, 6, 3)));
+            var pending = released.after().activeFlow();
+            var batch = released.after().saveDamageBatches().getLast();
+            var targetIds = batch.targetProof().targets().stream().map(Schema2CombatState.CreatureRef::creatureId).toList();
+            assertEquals(Set.of(ally, firstMonster, secondMonster), Set.copyOf(targetIds));
+            assertEquals(Set.copyOf(protectedTargets), Set.copyOf(batch.spellSource().sculptedTargets()));
+            assertEquals(List.of(1, 2, 3), batch.sharedRoll().dice());
+            expectNumber(6, batch.sharedRoll().rawTotal());
+            expectNumber(0, activeCombatant(released.after()).actionsRemaining());
+            var payment = released.healthChanges().getFirst();
+            expectNumber(1, released.healthChanges().size());
+            assertEquals(slots, payment.resource());
+            expectNumber(1, payment.resourceAmount());
+            applyCharacterChanges(roster, released);
+            caster = roster.get(wizard).character();
+            expectNumber(2 - protectedTargets.size(), resource(caster, slots).current());
+
+            boolean ordinarilySaves = protectedTargets.size() == 1;
+            int d20 = ordinarilySaves ? 18 : 3;
+            var expectedSaves = targetIds.stream().filter(id -> !protectedTargets.contains(id))
+                    .map(id -> new Roll("SPELL_DEX_D20", id, 20, d20)).toList();
+            var completed = resolveCombatDice(combat, roster, released.after(),
+                    Schema2CombatState.Command.continueBreath(wizard, pending.flowKey(), pending.leafFrameKey()), expectedSaves);
+            assertEquals(null, completed.after().activeFlow());
+            var cast = completed.after().flows().getLast().casts().getFirst();
+            assertEquals(Schema2CombatState.CastStatus.RESOLVED, cast.status());
+            if (protectedTargets.isEmpty()) assertEquals(null, cast.sculptSpells());
+            else assertEquals(new Schema2CombatState.SculptSpellSelection(sculpt, input.sculptedTargets()), cast.sculptSpells());
+            var done = completed.after().saveDamageBatches().getLast();
+            for (int index = 0; index < targetIds.size(); index++) {
+                UUID targetId = targetIds.get(index);
+                boolean protectedBySculpt = protectedTargets.contains(targetId);
+                var check = done.checks().get(index);
+                var damage = done.packets().get(index);
+                expectNumber(12, check.difficultyClass());
+                assertEquals(protectedBySculpt ? Schema2CombatState.CheckMode.AUTO_SUCCESS : Schema2CombatState.CheckMode.ROLL, check.mode());
+                assertEquals(protectedBySculpt ? null : Integer.valueOf(d20), check.firstD20());
+                assertEquals(protectedBySculpt || ordinarilySaves, check.success());
+                int expectedDamage = protectedBySculpt ? 0 : ordinarilySaves ? 3 : 6;
+                expectNumber(expectedDamage, damage.damageAmount());
+                expectNumber(damage.beforeHitPoints() - expectedDamage, damage.afterHitPoints());
+                assertEquals(done.sharedRoll().rollKey(), damage.sharedRollKey());
+                if (targetId.equals(ally)) {
+                    expectNumber(protectedBySculpt ? 0 : 1, completed.healthChanges().stream()
+                            .filter(change -> change.characterId().equals(ally)).count());
+                } else {
+                    expectNumber(damage.afterHitPoints(), completed.after().monsters().stream()
+                            .filter(monster -> monster.monsterId().equals(targetId)).findFirst().orElseThrow().hitPoints());
+                }
+            }
+        }
+
+        UUID scene = UUID.randomUUID();
+        var roster = Map.of(wizard, new Schema2CombatRules.Context(material, wizardPlan, caster), ally, allyContext);
+        var open = startBattle(combat, scene, campaign, roster, wizard, ally, new Position(4, 0), List.of(20, 5));
+        expectRejection("casting Burning Hands after spending the third slot", "S2_SPELL_SLOT_UNAVAILABLE", () ->
+                combat.preflight(UUID.randomUUID(), scene, campaign, roster, open, Schema2CombatState.Command.cast(wizard,
+                        new CastInput(casting, burning, List.of(), null, 1, null, 0))));
+        var bolt = resolveKnownCantrip(combat, scene, campaign, roster, open, wizard,
+                knownCantrip("wizard", "spell.fire_bolt", ally), List.of(15, 4));
+        assertEquals(List.of(new Roll("ATTACK_D20", wizard, 20, 15), new Roll("FIRE_BOLT_DAMAGE", wizard, 10, 4)), bolt.rolls());
+        assertTrue(bolt.ammunitionUses().isEmpty());
+        expectNumber(0, resource(caster, slots).current());
+        assertEquals(List.of(arrow), caster.equipment().stream().map(item -> item.itemId()).toList());
+    }
+
+    private void verifyWizardShieldReaction() {
+        UUID campaign = UUID.randomUUID(), wizard = UUID.randomUUID(), attacker = UUID.randomUUID(), weapon = UUID.randomUUID();
+        var material = rules.projection();
+        var wizardPlan = rules.initialPlan(campaign, wizard, Schema2PreparationIdentity.random(), "wizard", "custom_artisan");
+        var fighterPlan = rules.initialPlan(campaign, attacker, Schema2PreparationIdentity.random(), "fighter", "custom_artisan");
+        var roster = new HashMap<>(Map.of(wizard, new Schema2CombatRules.Context(material, wizardPlan, evocationWizard(wizardPlan)),
+                attacker, new Schema2CombatRules.Context(material, fighterPlan,
+                        acquireAndEquip(initial(fighterPlan, "fighter"), weapon, "longsword", "MAIN_HAND"))));
+        var combat = new Schema2CombatRules();
+        var opening = startBattle(combat, UUID.randomUUID(), campaign, roster, attacker, wizard);
+        var begun = meleeStep(combat, roster, opening, Schema2CombatState.Command.action(Kind.BEGIN_ATTACK, attacker), List.of());
+        var hit = resolveCombatDice(combat, roster, begun, Schema2CombatState.Command.attack(attacker, wizard, weapon),
+                List.of(new Roll("ATTACK_D20", attacker, 20, 10)));
+        var paused = hit.after().activeFlow();
+        var initialAttack = paused.attacks().getFirst();
+        assertTrue(initialAttack.initialHit());
+        expectNumber(12, initialAttack.armorClass());
+        var window = paused.windows().getLast();
+        var opportunity = window.opportunities().getFirst();
+        assertEquals(wizard, opportunity.actorId());
+        var shield = new CastInput(rules.rule("character.wizard_spellcasting", "spellcasting.wizard"),
+                rules.rule("adventure.spell", "spell.shield"), List.of(wizard), null);
+        var reaction = Schema2CombatState.Command.reactionSpell(Kind.DECLARE_SHIELD, wizard, shield, paused.flowKey(),
+                paused.leafFrameKey(), window.windowKey(), opportunity.opportunityKey());
+        var protectedWizard = resolveCombatDice(combat, roster, hit.after(), reaction, List.of());
+        applyCharacterChanges(roster, protectedWizard);
+        var slots = rules.rule("character.resource", "resource.wizard.slot1");
+        assertEquals(new ResourceState(slots, 2, 3, false), resource(roster.get(wizard).character(), slots));
+        var resume = Schema2CombatState.Command.continuation(attacker, paused.flowKey(),
+                protectedWizard.after().activeFlow().leafFrameKey(), window.windowKey());
+        var resolved = resolveCombatDice(combat, roster, protectedWizard.after(), resume, List.of());
+        var attack = resolved.after().flows().getLast().attacks().getFirst();
+        expectNumber(10, attack.selectedD20());
+        expectNumber(17, attack.finalArmorClass());
+        assertTrue(attack.initialHit());
+        assertEquals(false, attack.hit());
+        assertTrue(attack.damageDice().isEmpty());
+        assertTrue(resolved.healthChanges().isEmpty());
     }
 
     private void verifyBurningHands() {
@@ -2271,6 +2434,56 @@ public final class BundledSrd51Scenarios {
         assertEquals(Schema2SpellRules.BURNING_HANDS, spell.spell().algorithm());
         Objects.requireNonNull(combat.preflight(UUID.randomUUID(), combatId, campaign, roster, battle,
                 Schema2CombatState.Command.cast(wizardId, burning)));
+
+        var mutableRoster = new HashMap<>(roster);
+        var emptyCone = new CastInput(casting, burning.spell(), List.of(), null, 1, null, 4);
+        var declaration = resolveCombatDice(combat, mutableRoster, battle, Schema2CombatState.Command.cast(wizardId, emptyCone), List.of());
+        applyCharacterChanges(mutableRoster, declaration);
+        var flow = declaration.after().activeFlow();
+        assertEquals(Schema2CombatState.BatchStatus.ROLLED, declaration.after().saveDamageBatches().getLast().status());
+        var completion = resolveCombatDice(combat, mutableRoster, declaration.after(),
+                Schema2CombatState.Command.continueBreath(wizardId, flow.flowKey(), flow.leafFrameKey()), List.of());
+        assertEquals(Schema2CombatState.BatchStatus.NO_TARGETS, completion.after().saveDamageBatches().getLast().status());
+        assertEquals(null, completion.after().activeFlow());
+
+        verifyUpcastBurningHands(combat, wizardPlan, fighterPlan, fighter);
+    }
+
+    private void verifyUpcastBurningHands(Schema2CombatRules combat, InitialPlan wizardPlan, InitialPlan fighterPlan, State fighter) {
+        var material = rules.projection();
+        var growth = new Schema2CharacterProgressionRules();
+        var books = new Schema2WizardSpellbookRules();
+        var casting = rules.rule("character.wizard_spellcasting", "spellcasting.wizard");
+        var burning = rules.rule("adventure.spell", "spell.burning_hands");
+        var secondLevel = evocationWizard(wizardPlan);
+        var advanced = growth.advance(material, growth.prepareAdvance(material, wizardPlan, secondLevel,
+                secondLevel.characterClass(), 3, "FIXED_AVERAGE", GrowthChoices.EMPTY), null);
+        var wizard = books.apply(material, advanced, Command.spellbook("SPELLBOOK_ADVANCED", new SpellbookInput(casting,
+                List.of(rules.rule("adventure.spell", "spell.expeditious_retreat"), rules.rule("adventure.spell", "spell.false_life")),
+                advanced.spellbook().prepared())));
+        UUID wizardId = wizardPlan.characterId(), fighterId = fighterPlan.characterId();
+        var roster = new HashMap<>(Map.of(wizardId, new Schema2CombatRules.Context(material, wizardPlan, wizard),
+                fighterId, new Schema2CombatRules.Context(material, fighterPlan, fighter)));
+        var battle = startBattle(combat, UUID.randomUUID(), wizardPlan.campaignId(), roster, wizardId, fighterId);
+        var invalid = new CastInput(casting, burning, List.of(), null, 2, null, 0, List.of(fighterId));
+        expectRejection("protecting a target with second-rank Burning Hands", "S2_SPELL_SCULPT_UNAVAILABLE", () ->
+                combat.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle,
+                        Schema2CombatState.Command.cast(wizardId, invalid)));
+        var ordinary = new CastInput(casting, burning, List.of(), null, 2, null, 0);
+        var released = resolveCombatDice(combat, roster, battle, Schema2CombatState.Command.cast(wizardId, ordinary),
+                Collections.nCopies(4, new Roll("SPELL_SHARED_DAMAGE", wizardId, 6, 1)));
+        applyCharacterChanges(roster, released);
+        var slots = rules.rule("character.resource", "resource.wizard.slot2");
+        assertEquals(new ResourceState(slots, 1, 2, false), resource(roster.get(wizardId).character(), slots));
+        var flow = released.after().activeFlow();
+        var ended = resolveCombatDice(combat, roster, released.after(),
+                Schema2CombatState.Command.continueBreath(wizardId, flow.flowKey(), flow.leafFrameKey()),
+                List.of(new Roll("SPELL_DEX_D20", fighterId, 20, 16)));
+        var batch = ended.after().saveDamageBatches().getLast();
+        assertTrue(batch.spellSource().sculptedTargets().isEmpty());
+        expectNumber(4, batch.sharedRoll().rawTotal());
+        assertTrue(batch.checks().getFirst().success());
+        expectNumber(2, batch.packets().getFirst().damageAmount());
     }
 
     private void verifyKnownCombatCantrips() {

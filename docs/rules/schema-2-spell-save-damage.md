@@ -14,19 +14,24 @@
 法术位。只接纳当前等级已取得的一至三环位：分别为 3d6、4d6、5d6；其他位阶明确拒绝。
 不能从元数据名单、客户端 DC、等级或骰式取得资格。
 
-本消费者限定正常发声、双手空闲、无材料的活动战斗场景。双手限制是依据 p.123 双手动作
-描述选择的有限接纳边界，不修改其他 S 法术的一只自由手规则。已获得 Sculpt Spells 的角色
-拒绝此 evocation 分支，直到真实豁免目标选择消费者接入；不会把 BLOCKED 特性视为零贡献。
-独立内容包可以定义没有该获得事实的有限 profile，仍须通过正常来源、成长、学习和准备链。
+燃烧之手在正常发声、双手空闲、无需材料的活动战斗中施放。其他有姿势成分的法术仍按各自的手位要求施放。
 
 当前不接纳探索施放或 Ready 持有此范围法术；Ready 在准备及付款前返回
 `S2_SPELL_READY_AREA_UNSUPPORTED`。其他角色在法术效果全部完成后响应
 `CAST_COMPLETED` 的 Ready 沿既有唯一动作流执行。
 
+## 法术塑形
+
+选择塑能学派并实际取得 Sculpt Spells 的法师，可在声明一环燃烧之手时选零、一或两名保护对象。每个对象都必须是声明时处于十五尺锥形内、施法者看得见的其他生物，角色和规则怪物均可，阵营不限。主持端按施法者视野提供选择，玩家端还受该会话的共享权限限制。方向和保护选择随宣告固定。服务器在支付动作、法术位或掷骰前拒绝不合格的整次选择。[SRD 第 54 页](../references/srd-5.1/pages/page-054.md)
+
+主持人可在施法表单选一环、法术和方向，并勾选保护对象。玩家在战斗动作中选择方向，有可保护对象时可以勾选、取消勾选，再点“宣告施法”。点“取消施法”会丢弃这次选择，保留动作和术位。玩家结果仅显示结算时和查看时均获准看见的生物。
+
+施法完成时，服务器按场上的实际位置重新确定整批目标。被选择且仍受法术影响的生物自动通过敏捷豁免，伤害为零，其裁定中保留目标身份与零伤记录。其余生物照常豁免，包含玩家无权看到的生物。二、三环施放沿用原有共享伤害，不提供保护选项。
+
 ## 完整目标、对象与反应边界
 
 `CastInput` 使用空的 creature target 列表和唯一 `coneDirection`（0—7）表达方向。
-不能提交自选目标子集。方向依次为东、东北、北、西北、西、西南、南、东南；使用
+保护选择另存于 `sculptedTargets`。方向编号从 0 到 7，依次为东、东南、南、西南、西、西北、北、东北。范围使用
 [有限怪物合同](schema-2-monster-breath.md)相同的正常可见平面方格、Small/Medium 点格与
 `S2_POINT_CONE_CHEBYSHEV_V1` 完整空间政策。十五尺锥形排除原点，完整枚举已登记的角色
 及怪物、位置、纳入原因和确定顺序；敌友、免疫和零 HP 均不允许删去 candidate。
@@ -60,14 +65,14 @@ Counterspell 或上述 Shield 资格时，其完成事件才进入此提前发�
 
 完整请求、所有版本、目标、健康、DEX/CON、已支持防御、强制后继容量及对象边界均先于
 成本或 RNG 检查。声明接受后先处理真实反制；成功完成且目标非空才产生一次共享 d6 序列。
-每个目标保存完整 DEX 豁免；免疫仍执行豁免。成功先向下取半，再用实际火抗性/免疫/易伤。
+每个实际目标保留一项敏捷豁免裁定。塑形自动成功跳过 d20 并直接结算零伤。其余目标即使火焰免疫也照常豁免，成功先向下取半，再应用各自的火焰抗性、免疫或易伤。
 角色防御当前仍为空；怪物使用原 stat block，未接入 Protection from Energy 或其他角色防御。
 
 原始共享骰之后的 `SAVE_DAMAGE_ROLLED` 是准确待继续叶子，属于原 cast 的 child。
 `CONTINUE_FLOW` 只消费未完成后缀：共同 DEX cut → 全部 packet 与健康计划 → 强制专注结束
 及贡献协调 → 共同 CON cut → 失败专注批量结束 → 原 cast 完成及真实 Ready。
 共享伤害、临时 HP、零 HP、死亡/掉物和专注复用同一健康与持续效果 owner。
-空目标仍消费 action/slot，但没有骰、save 或 packet。
+空锥形也在声明时消耗一个动作和对应术位，仍需继续一次，伤害骰、豁免和伤害包均为空。玩家看到相同的继续操作，主持端保留实际目标记录。
 
 ## 类型化保存、恢复与验证
 
@@ -81,7 +86,4 @@ Counterspell 或上述 Shield 资格时，其完成事件才进入此提前发�
 重掷、隐式 PASS、重伤害或退款。根、子事件、版本和接受结果共同提交或回滚；调用方拥有事务。
 
 
-`Schema2SpellSaveDamageCompositionTest` 与 `Schema2SpellSaveDamageRequestDigestTest` 核对
-准确作者声明、组合和请求身份。`CampaignImprovedCriticalIntegrationTest` 中的真实 SQLite 施法分支
-及[领域验收](../design/v2/domain-integration.md#可重复验收索引)覆盖实际 Burning Hands 后果。
-[原实现的独立手算场景](https://github.com/liii932/local-srd51-campaign-tool/blob/4f485b3158c3bb3148463c68f9ada53839edaa1e/docs/rules/schema-2-spell-save-damage.md#类型化保存恢复与验证)供规划额外边界验证时参考。
+`Schema2SpellSaveDamageCompositionTest` 与 `Schema2SpellSaveDamageRequestDigestTest` 核对作者声明和请求身份。`CampaignSculptSpellsIntegrationTest` 用真实成长后的法师在共享伤害已掷出时保存、结束并重开，核对保护选择、实际目标、余下豁免、术位和事务重试。`CampaignImprovedCriticalIntegrationTest` 验证护盾术反应使用原始攻击骰重新判定命中。[领域验收](../design/v2/domain-integration.md#可重复验收索引)

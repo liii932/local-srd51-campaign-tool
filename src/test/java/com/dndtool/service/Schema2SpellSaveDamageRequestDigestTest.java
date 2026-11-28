@@ -73,6 +73,22 @@ class Schema2SpellSaveDamageRequestDigestTest {
         assertNotEquals(dragDigest, request(Command.move(id(4), path, new DragInput(id(12), carried.reversed()))).digest());
     }
 
+    @Test void sculptSpellDigestBindsTheCanonicalProtectionSet() {
+        var empty = burningHands(List.of());
+        var single = burningHands(List.of(id(5)));
+        var pair = burningHands(List.of(id(5), id(12)));
+        var digest = request(Command.cast(id(4), pair)).digest();
+        assertEquals(digest, request(Command.cast(id(4), burningHands(List.of(id(12), id(5))))).digest());
+        assertNotEquals(digest, request(Command.cast(id(4), single)).digest());
+        assertNotEquals(digest, request(Command.cast(id(4), empty)).digest());
+        assertNotEquals(digest, request(Command.cast(id(4), burningHands(List.of(id(6), id(12))))).digest());
+    }
+
+    private static CastInput burningHands(List<UUID> selected) {
+        return new CastInput(rule("character.wizard_spellcasting", "spellcasting.wizard"),
+                rule("adventure.spell", "spell.burning_hands"), List.of(), null, 1, null, 0, selected);
+    }
+
     @Test void fixedV5MonsterVectorsBindTheActionAndOpportunity() {
         var hound = new RuleIdentity("srd51_magic", "adventure.monster", "monster.hell_hound");
         var bite = new EntryIdentity(hound, "actions", "srd51_magic", "bite");

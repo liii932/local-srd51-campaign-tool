@@ -35,6 +35,8 @@ class Schema2KnownCantripCombatTest {
         var burningHands = new CastInput(trial.wizardCasting(),trial.spell("burning_hands"),List.of(),null,1,null,4);
         for (int i=0; i<2; i++) {
             trial.command(Command.cast(caster,burningHands));
+            var pending = trial.battle().activeFlow();
+            trial.command(Command.continueBreath(caster, pending.flowKey(), pending.leafFrameKey()));
             trial.nextTurn(caster);
             trial.nextTurn(target);
         }

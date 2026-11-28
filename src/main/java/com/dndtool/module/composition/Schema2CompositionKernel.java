@@ -45,6 +45,9 @@ public final class Schema2CompositionKernel {
     public static final String STONECUNNING_ALGORITHM = "SRD_2014_DWARF_STONECUNNING_V1";
     public static final String FIRE_BOLT_ALGORITHM = "SRD_2014_FIRE_BOLT_V1";
     public static final String SACRED_FLAME_ALGORITHM = "SRD_2014_SACRED_FLAME_V1";
+    public static final String SCULPT_SPELLS_ALGORITHM = "SRD_2014_SCULPT_SPELLS_V1";
+    public static final String SCULPT_SPELLS_FEATURE_KEY = "feature.sculpt_spells";
+    public static final String EVOCATION_SUBCLASS_KEY = "subclass.evocation";
     public static final String CLASS_CANTRIPS_TYPE = "character.class_cantrips";
     private static final String CLASS_CANTRIPS_ALGORITHM = "SRD_2014_CLASS_CANTRIPS_V1";
     private static final RuleIdentity WIZARD_CLASS = new RuleIdentity("srd51_characters", "character.class", "class.wizard");
@@ -826,7 +829,7 @@ public final class Schema2CompositionKernel {
                             MutableObject prior = originalObjectAt(target, chains, declarationIndex, source);
                             if (prior != null) originalReferences.put(target, prior);
                         }
-                        validateWizardAuxiliaryFeature(new FinalFeature(feature,true),originalReferences,source);
+                        validateWizardAuxiliaryFeature(new FinalFeature(feature,true),originalReferences,Stage.FINAL,source);
                         if (FIGHTER_SECOND_WIND_ALGORITHM.equals(feature.executionAlgorithm()))
                             validateSecondWindResource(feature, originalReferences, Stage.FINAL, source);
                         if (FIGHTER_ACTION_SURGE_ALGORITHM.equals(feature.executionAlgorithm()))
@@ -1010,7 +1013,7 @@ public final class Schema2CompositionKernel {
                 }
             }
             for(Located<Definition> row:pack.definitions)if(row.value instanceof FeatureDefinition feature) {
-                validateWizardAuxiliaryFeature(new FinalFeature(feature,true),objects,row.location);
+                validateWizardAuxiliaryFeature(new FinalFeature(feature,true),objects,Stage.AUTHOR,row.location);
                 if (FIGHTER_SECOND_WIND_ALGORITHM.equals(feature.executionAlgorithm()))
                     validateSecondWindResource(feature, objects, Stage.AUTHOR, row.location);
                 if (FIGHTER_ACTION_SURGE_ALGORITHM.equals(feature.executionAlgorithm()))
@@ -1766,10 +1769,10 @@ public final class Schema2CompositionKernel {
                     "SRD_2014_WIZARD_SPELLCASTING_V1", "SRD_2014_WIZARD_ARCANE_RECOVERY_V1",
                     FIGHTER_EXTRA_ATTACK_ALGORITHM, CHAMPION_IMPROVED_CRITICAL_ALGORITHM, FIGHTER_SECOND_WIND_ALGORITHM,
                     FIGHTER_ACTION_SURGE_ALGORITHM, ROGUE_SNEAK_ATTACK_ALGORITHM, ROGUE_CUNNING_ACTION_ALGORITHM,
-                    CLERIC_TURN_UNDEAD_ALGORITHM, LIFE_PRESERVE_LIFE_ALGORITHM);
+                    CLERIC_TURN_UNDEAD_ALGORITHM, LIFE_PRESERVE_LIFE_ALGORITHM, SCULPT_SPELLS_ALGORITHM);
             case CHOICE -> Set.of(FIGHTER_DEFENSE_ALGORITHM, ROGUE_EXPERTISE_ALGORITHM);
             case DM_ADJUDICATION -> Set.of("BOUNDED_SUBCLASS_SELECTION_V1", "BOUNDED_FEATURE_SELECTION_V1", "BOUNDED_DM_ADJUDICATION_V1");
-            case BLOCKED -> Set.of("BLOCKED_ISSUE_8_V1", "BLOCKED_SPELL_SYSTEM_V1", "BLOCKED_DOWNSTREAM_SYSTEM_V1", "SRD_2014_WIZARD_ARCANE_RECOVERY_V1", "SRD_2014_EVOCATION_SAVANT_V1", "SRD_2014_SCULPT_SPELLS_V1");
+            case BLOCKED -> Set.of("BLOCKED_ISSUE_8_V1", "BLOCKED_SPELL_SYSTEM_V1", "BLOCKED_DOWNSTREAM_SYSTEM_V1", "SRD_2014_WIZARD_ARCANE_RECOVERY_V1", "SRD_2014_EVOCATION_SAVANT_V1");
         };
     }
 
@@ -2606,9 +2609,14 @@ public final class Schema2CompositionKernel {
         }
     }
 
-    private static void validateWizardAuxiliaryFeature(FinalFeature feature,Map<Identity,MutableObject> objects,Location source) {
+    private static void validateWizardAuxiliaryFeature(FinalFeature feature,Map<Identity,MutableObject> objects,
+            Stage stage, Location source) {
         var d=feature.definition();String algorithm=d.executionAlgorithm();
-        if(!Set.of("SRD_2014_WIZARD_ARCANE_RECOVERY_V1","SRD_2014_EVOCATION_SAVANT_V1","SRD_2014_SCULPT_SPELLS_V1").contains(algorithm))return;
+        if (declaresSculptSpells(d)) {
+            validateSculptSpells(feature, objects, stage, source);
+            return;
+        }
+        if(!Set.of("SRD_2014_WIZARD_ARCANE_RECOVERY_V1","SRD_2014_EVOCATION_SAVANT_V1").contains(algorithm))return;
         boolean recovery=algorithm.equals("SRD_2014_WIZARD_ARCANE_RECOVERY_V1");
         var owner=objects.get(d.owner());RuleIdentity ownerClass=d.owner();
         if(owner==null || d.kind()!=FeatureKind.FEATURE || !(d.executionMode()==FeatureExecution.BLOCKED||recovery&&d.executionMode()==FeatureExecution.AUTOMATIC) || d.level()!=(recovery?1:2)
@@ -2623,6 +2631,37 @@ public final class Schema2CompositionKernel {
         if(objects.values().stream().noneMatch(o -> o.identity instanceof RuleIdentity r && r.ruleType().equals("character.wizard_spellcasting")
                 && ((IdentityValue)o.fields.get(Field.OWNER_CLASS).value()).value().equals(expected)))
             throw fail("S2_REFERENCE_MISSING",Stage.FINAL,"Wizard auxiliary feature requires its real casting class",source);
+    }
+
+    public static boolean declaresSculptSpells(FeatureDefinition definition) {
+        return SCULPT_SPELLS_ALGORITHM.equals(definition.executionAlgorithm())
+                || SCULPT_SPELLS_FEATURE_KEY.equals(definition.identity().ruleKey())
+                && !(definition.kind() == FeatureKind.OPTION && definition.executionMode() == FeatureExecution.BLOCKED
+                    && "BLOCKED_DOWNSTREAM_SYSTEM_V1".equals(definition.executionAlgorithm()));
+    }
+
+    private static void validateSculptSpells(FinalFeature feature, Map<Identity,MutableObject> objects,
+            Stage stage, Location source) {
+        var definition = feature.definition();
+        RuleIdentity owner = definition.owner();
+        if (!SCULPT_SPELLS_FEATURE_KEY.equals(feature.identity().ruleKey())
+                || !SCULPT_SPELLS_ALGORITHM.equals(definition.executionAlgorithm())
+                || definition.kind() != FeatureKind.FEATURE || definition.level() != 2
+                || definition.executionMode() != FeatureExecution.AUTOMATIC || definition.sourcePage() != 54
+                || !owner.ruleType().equals("character.subclass") || !EVOCATION_SUBCLASS_KEY.equals(owner.ruleKey()))
+            throw fail("S2_TYPE", stage, "Sculpt Spells requires its second-level Evocation feature contract", source);
+        var subclass = objects.get(owner);
+        if (subclass == null || feature.enabled() && !enabled(subclass))
+            throw fail("S2_REFERENCE_MISSING", stage, "Sculpt Spells requires its Evocation tradition", source);
+        RuleIdentity wizard = ((IdentityValue) subclass.fields.get(Field.OWNER_CLASS).value()).value();
+        if (!wizard.ruleType().equals("character.class") || !wizard.ruleKey().equals(WIZARD_CLASS.ruleKey())
+                || ((IntegerValue) subclass.fields.get(Field.SELECTION_LEVEL).value()).value() != 2)
+            throw fail("S2_TYPE", stage, "Sculpt Spells requires the second-level Wizard tradition", source);
+        if (objects.values().stream().noneMatch(object -> object.identity instanceof RuleIdentity rule
+                && rule.ruleType().equals("character.wizard_spellcasting")
+                && ((IdentityValue) object.fields.get(Field.OWNER_CLASS).value()).value().equals(wizard)
+                && (!feature.enabled() || enabled(object))))
+            throw fail("S2_REFERENCE_MISSING", stage, "Sculpt Spells requires its Wizard casting profile", source);
     }
 
     private static MutableObject originalObjectAt(Identity target, List<FieldChain> chains, int declarationIndex, Location source) {
@@ -2714,7 +2753,7 @@ public final class Schema2CompositionKernel {
         int enabledRests = 0, enabledChecks = 0, enabledHealth = 0, enabledCombat = 0, enabledCasting=0;
         boolean extraAttackEnabled = false, improvedCriticalEnabled = false, secondWindEnabled = false;
         boolean defenseEnabled = false, actionSurgeEnabled = false;
-        boolean expertiseEnabled = false, sneakAttackEnabled = false, cunningActionEnabled = false;
+        boolean expertiseEnabled = false, sneakAttackEnabled = false, cunningActionEnabled = false, sculptSpellsEnabled = false;
         Set<RuleIdentity> weaponItems=new HashSet<>(), movementOwners=new HashSet<>(), wizardOwners=new HashSet<>();
         boolean armorMovementEnabled = false, stonecunningEnabled = false;
         Set<RuleIdentity> subraceHitPointOwners = new HashSet<>();
@@ -2730,7 +2769,14 @@ public final class Schema2CompositionKernel {
                                     object.source.child("stat_block").child("traits"));
                     }
                 }
-                if(checked instanceof FinalFeature feature) validateWizardAuxiliaryFeature(feature,objects,object.source);
+                if (checked instanceof FinalFeature feature) {
+                    validateWizardAuxiliaryFeature(feature, objects, Stage.FINAL, object.source);
+                    if (feature.enabled() && SCULPT_SPELLS_ALGORITHM.equals(feature.definition().executionAlgorithm())) {
+                        if (sculptSpellsEnabled)
+                            throw fail("S2_SCULPT_SPELLS_AMBIGUOUS", Stage.FINAL, "Only one Sculpt Spells feature may be enabled", object.source);
+                        sculptSpellsEnabled = true;
+                    }
+                }
                 if (checked instanceof FinalSpellcasting casting) {
                     validateSpellcastingReferences(casting,objects,object.source);
                     if (casting.enabled()&&++enabledCasting>1) throw fail("S2_SPELLCASTING_AMBIGUOUS",Stage.FINAL,"The finite casting profile must be unique",object.source);

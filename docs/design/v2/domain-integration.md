@@ -61,7 +61,7 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 地图、场景与焦点 | `node-create`、`node-link`、`position`、`focus-set`、`scene-*`、`space-move`、`travel`；`CampaignSpaceCommands` | `scenes_world` 的世界节点、唯一安置、场景、焦点和各空间钟 | 自建节点与路线取代固定酒馆地图。首次安置、沿路线旅行、逐格移动及进出场使用各自命令。DM 裁定场景允许直接定位已入场的规则角色或自由卡 | 错锚点、占位、版本与焦点代次、后台冻结、源空间计时和跨文件恢复。三维区域及跨空间被动因果待采用 |
 | 战斗与动作 | `combat-command`、`CampaignDomainEngine`、`Schema2CombatRules` | `combat_scene` 保存场景当前事实和历史，`actions_frame` 为核验投影，角色 HP 和资源归角色 | 完整保存开场分组和原骰、逐人受惊、先攻、回合、攻击、移动、OA、Ready、窗口、父子帧与继续点 | 受惊者在首个本人回合结束后恢复反应，保存重开保留这一边界。窗口可在支付前后恢复，原骰和支付各一次，跨角色后果共同提交。[遭遇开场](../../rules/schema-2-combat.md#encounter-opening) |
 | 倒地姿态与爬行 | `combat-command/DROP_PRONE/MOVE/EXPLORATION_MOVE/STAND_UP/READY_MOVE`；战斗、探索与动作继续 owner | 场景以 `Combatant.prone` 计算起身和爬行，按半尺记录战斗花费，并保留逐格路径和探索速度预检。怪物姿态与战役空间聚合在同一事务内同步 | 完整文件保留姿态、已走前缀、反应支付及未决继续点。主动卧倒、起身与爬行为 B 类应用能力 | [有限倒地合同](../../rules/schema-2-prone.md)；ACTIVE/Ready 爬行及失能停止保持；探索卧倒零耗时，爬行按当前速度限额，移动/起身各六秒并保留旧战斗预算，逐格区域与末尾到期同事务；战斗交接/END 重开不清姿态，活着的倒地规则角色起身前不能离场。怪物姿态随实例转移，可在规则场景起身。战斗推倒由[近战控制](../../rules/schema-2-melee-control.md)产生 |
-| 施法与法术书 | 角色 `character-command` 法术书/准备/恢复；场景 `combat-command` 施法/反应 | 法术书归角色、`spellcasting_book` 投影；施法尝试、成本、目标和原骰归场景动作历史 | 两项零环与五项有环法术共用动作流，并按各自规则支付成本 | [已知戏法](../../rules/schema-2-cantrips.md)支持法师 Fire Bolt 与牧师 Sacred Flame。有环法术支持生命领域 Bless/Cure Wounds、单职业法师 Shield/Counterspell/Burning Hands。其余法师有环目录法术限学习/准备元数据，施放请求拒绝 |
+| 施法与法术书 | 角色 `character-command` 法术书/准备/恢复；场景 `combat-command` 施法/反应 | 法术书归角色、`spellcasting_book` 投影；施法尝试、成本、目标和原骰归场景动作历史 | 两项零环与五项有环法术共用动作流，并按各自规则支付成本 | [已知戏法](../../rules/schema-2-cantrips.md)支持法师 Fire Bolt 与牧师 Sacred Flame。有环法术支持生命领域 Bless/Cure Wounds、单职业法师 Shield/Counterspell/Burning Hands。二级塑能学派在一环燃烧之手上可以保护至多两名其他可见生物。其余法师有环目录法术限学习/准备元数据，施放请求拒绝 |
 | 持续效果与环境 | 场景专注、环境、探索/战斗交接 | 场景效果、专注持有、压制、期限及历史；`effects_instance` 核验投影 | 保存 SHADOWED、已结束但仍被引用的实例及继续义务 | 专注、到期、独立压制原因、恢复后无重复贡献或结束回调。抗魔区域是 DM 家规，Antimagic Field 法术待采用 |
 | 怪物与共享伤害 | `monster-create`、空间转移、场景吐息/充能/休息 | 战役怪物身份、HP、姿态与动作额度由空间聚合保管，场景保存结算前后事实与共享伤害批次 | 共享原骰、目标证明、逐目标豁免和伤害包、已消费动作及休息保留 | 已掷未 APPLY 保存恢复；多目标 HP/专注同根提交。地狱犬的[啮咬](../../rules/schema-2-monster-attacks.md)共用普通/反应攻击流程，分别保留穿刺和火焰原骰，吐息保留共享火焰骰。狼啮咬保留真实力量豁免、命中后裁定及怪物转场姿态 |
 | 历史、消息与重试 | 所有命令及 `note`；`CampaignDomainValidation` 和各领域历史验证 | `history_runtime_root` 连续根、角色和场景完整子事件；`core_command` 保存运行本地接受收据 | 按原请求与保留骰序列纯核对各历史前缀；文件保存全部根和子事实，直接装载现状 | `note` 承接 v1 记录说明用途，同键同意图返回原事实。错版本、异意图、坏邻接、孤儿和重排拒绝 |
@@ -74,8 +74,8 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 `RULE_BOUND_CAMPAIGN` format 3。
 
 应用交付五个规则 ZIP 作为导入候选，标准与家规组合各含四个准确成员。两者按序共用
-`srd51_runtime@16`、`srd51_characters@18`、`srd51_magic@22`，第四个成员分别为
-`dm_runtime_house_rules@33` 与 `dm_runtime_house_rules@34`。绑定保留成员顺序、准确版本与
+`srd51_runtime@17`、`srd51_characters@19`、`srd51_magic@23`，第四个成员分别为
+`dm_runtime_house_rules@35` 与 `dm_runtime_house_rules@36`。绑定保留成员顺序、准确版本与
 原始 ZIP 和逻辑摘要，以及组合、最终规则和字段链摘要。DM 可选择经本机接受并满足当前支持
 范围的外部组合。角色创建、候选、展示、实际结算和
 历史校验共同使用所选战役的冻结规则上下文。标准被动基数为 10，优劣势调整幅度为 5。检定变体分别使用 12 和 3，运动默认以感知结算，允许 DM 为本次技能检定选择其他属性。变体的石工知识采用三倍熟练，自定义工匠获得侏儒语，DM 定额钝击伤害为 3 HP。作者和消费者的对应关系见[规则包指南](../../../rule-packages/srd51-runtime/package-guide.md)。
@@ -99,7 +99,7 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 直接定位与分支定位 | `CampaignScenePlacementIntegrationTest`、`CampaignCheckEffectsTest`、`CampaignManualIntegrationTest`、`StorageHttpIntegrationTest`、`tools/storage/browser-smoke.cjs` | 焦点裁定场景的非相邻空格、双分支都预检、分支内逐步校验位置版本和占位、拒绝零取骰、晚写回滚、原请求查证、保存和重开。审计核对原格和目标格、版本、原骰、其他后果及历史。 |
 | 空间闭环 | `CampaignSpacesIntegrationTest`、`CampaignSpaceTimeBoundaryTest`；`tools/storage/browser-spaces.cjs` | DM 旅行、混合占位、两个待继续场景、旧焦点零 RNG、FINAL 重开及只继续原后缀 |
 | 战斗与姿态 | `CampaignDomainsCombatIntegrationTest`、`CampaignExtraAttackIntegrationTest`、`CampaignSecondWindIntegrationTest`、`CampaignImprovedCriticalIntegrationTest`、`CampaignProneIntegrationTest` | 真实成长授予、成本及原骰、未决 OA/Shield/爬行续作及跨角色回滚。保存后每段已付成本只出现一次 |
-| 施法、效果与怪物 | `CampaignDomainsCombatIntegrationTest`、`CampaignMonsterSpaceIntegrationTest`、`CampaignImprovedCriticalIntegrationTest`；Cure Wounds 见 `tools/storage/browser-combat-smoke.cjs`。反应/Ready 法术和压制的共享规则另见 `Schema2ReactionSpellRulesTest`、`Schema2ReadySpellRulesTest`、`Schema2OngoingEffectRulesTest` | SQLite 路径核对 Bless 位数与专注、吐息共享原骰及未结算跨文件恢复、HP 与动作额度跨场景、Shield 防御及 Burning Hands 实际后果。共享规则夹具只证明各自规则行为 |
+| 施法、效果与怪物 | `CampaignDomainsCombatIntegrationTest`、`CampaignMonsterSpaceIntegrationTest`、`CampaignImprovedCriticalIntegrationTest`；Cure Wounds 见 `tools/storage/browser-combat-smoke.cjs`。反应/Ready 法术和压制的共享规则另见 `Schema2ReactionSpellRulesTest`、`Schema2ReadySpellRulesTest`、`Schema2OngoingEffectRulesTest` | SQLite 路径核对 Bless 位数与专注、吐息共享原骰及未结算跨文件恢复、HP 与动作额度跨场景、Shield 防御及 Burning Hands 实际后果。`CampaignSculptSpellsIntegrationTest` 从共享伤害待继续节点重开，核对选择、实际目标、原骰和术位。共享规则夹具只证明各自规则行为 |
 | 怪物近战与借机攻击 | `CampaignMonsterAttackIntegrationTest`、`Schema2MonsterAttackRulesTest` 和 `tools/storage/browser-monster-attack.cjs` | 普通攻击消耗动作，宣告借机攻击消耗反应，放弃则保留反应。重开保留双位置、移动游标、攻击原骰及两类伤害，抓者失能时解除擒抱并停止剩余拖带。 |
 | 完整文件和恢复 | `CampaignCodecTest`、`CampaignFileVectorTest`、`CampaignDomainRecoveryTest` | 严格字节/字段向量、初始化中断、已提交响应丢失、导入初始事实不可改写 |
 | 文件系统生命周期 | `CampaignStorageServiceTest`、`CampaignStorageLifecycleTest`、`CampaignPreparationTest`、`CampaignStorageCrashTest`、`CampaignWindowsFilesystemTest` | P0—P3、准备前缀、原意图续作、未知材料保护、根/运行独占、NTFS ACL/reparse、导入/下载/删除/精确放弃；Windows 进程中断与断电保证分开 |

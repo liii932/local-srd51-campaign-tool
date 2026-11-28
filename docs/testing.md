@@ -87,7 +87,7 @@ python3 rule-packages/srd51-runtime/build-bundles.py --check
 ```bash
 candidates="$(mktemp -d)"
 python3 rule-packages/srd51-runtime/build-bundles.py --output-dir "$candidates" dm-runtime-check-variant
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.15.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.16.0.war \
   --module @srd51-runtime --module @srd51-characters --module @srd51-magic \
   --module "$candidates/dm-runtime-check-variant.zip" --case fixed-damage --case skill-check \
   rule-packages/srd51-runtime/scenarios/check-variant.json
@@ -250,7 +250,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    源的一致性及 DRAFT 作者向量。以下为 Bash 示例，Windows 使用对应候选路径及本机 Python。
 
    ```bash
-   war=target/dnd-tool-se-0.15.0.war
+   war=target/dnd-tool-se-0.16.0.war
    scenarios=rule-packages/srd51-runtime/scenarios
    python3 rule-packages/srd51-runtime/build-bundles.py --check
    python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" "$scenarios/standard.json"
@@ -262,7 +262,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    条目，将 `author-package.json` 的 `release_version` 改为 `"35"`，将 `rules.json` 中
    `vital_effect.dm_damage` 的 `modifier` 改为 `2`，更新包内 `README.md` 后将这些文件打包在 ZIP
    根目录。包内条目名与清单声明的路径保持一致。保管重新打包后的 `dm_runtime_house_rules@35`
-   原字节及摘要。随附 `check-variant` 按 `@34`、固定伤害 `3` 的独立场景验证。自定义组合前三包
+   原字节及摘要。随附 `check-variant` 按 `@36`、固定伤害 `3` 的独立场景验证。自定义组合前三包
    使用标准包，第四包使用这份外部候选。
 
    通过工作台的本机规则库执行外部原包上传（`POST /api/host/storage/rule-import`），从随附列表导入
@@ -411,7 +411,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 生产代码或打包资源变化后，从候选对应源码的根目录运行。使用 Python 3.11+ 和环境中的 JDK 21+（`java`、`javac`、`jdeps`）。
 
 ```bash
-python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.15.0.war
+python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.16.0.war
 ```
 
 保存命令、退出码及 JSON 输出，记录字节数、SHA-256、全部 ZIP 条目数、应用类和嵌套 JAR 数。
@@ -827,6 +827,19 @@ node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable
 
 独立作者工具使用标准组合及候选 WAR，选择 `rogue-sneak-attack` 和 `rogue-sneak-attack-off-turn`。对照细剑和短弓、护盾术改判、重击、同回合第二次命中及回合外借机。浏览器用主持端和两个隔离玩家会话，在偷袭待决时保存、结束、重开和重新批准，核对决定者、可见结果与原收据。[规则与存档](rules/schema-2-rogue.md#命中后选择偷袭)
 
+### 法术塑形、火焰箭与护盾术
+
+```bash
+mvn '-Dtest=CampaignSculptSpellsIntegrationTest,CampaignImprovedCriticalIntegrationTest,Schema2KnownCantripCombatTest,Schema2ReactionSpellRulesTest' test
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.16.0.war \
+  --case wizard-evocation --case wizard-sculpt-spells --case wizard-shield-reaction \
+  --case burning-hands --case known-combat-cantrips rule-packages/srd51-runtime/scenarios/standard.json
+node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/wizard-store --sculpt-spells
+node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/visibility-store --sculpt-spells-privacy
+```
+
+使用包含角色与规则怪物的同一个十五尺锥形，对照零、一、两名保护对象。记录施法者的实际特性与术位、完整目标、共享 3d6、逐人豁免及伤害。中途保存点选在共享骰已经产生、各目标豁免尚待继续的位置。恢复后只掷余下的骰。另以无术位的法师施放已知火焰箭，用实际护盾术反应核对原攻击骰和一次术位扣费。玩家端同时核对可选对象和结算收据的可见范围。[结算合同](rules/schema-2-spell-save-damage.md#法术塑形)
+
 <a id="fighter-actions-verification"></a>
 ### 战士防御风格与动作如潮
 
@@ -874,7 +887,7 @@ WAR 须额外包含玩家与主持参与界面、局部 QR 编码器、玩家边
 
 ```bash
 mvn '-Dtest=CampaignChannelDivinityIntegrationTest,Schema2TurnUndeadRulesTest,Schema2SpellSaveDamageRequestDigestTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.15.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.16.0.war \
   --case cleric-preserve-life --case cleric-turn-undead rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/cleric-store --channel-divinity
 ```

@@ -82,6 +82,7 @@ public final class Schema2CombatHistory {
                 require(!change.timeAdvance()||change.seconds()<=60||e.command().kind()==Kind.COMPLETE_MONSTER_REST);
             }
             validateCastResults(e);validateExtendedTransition(e);validateMeleeTransition(e);validateMonsterAttackTransition(e);
+            validateSpellBatchTransition(e);
             validateCantripResults(e);
             validateSneakAttackTransition(e);
             validateRangedAttackTransition(e);validateOpeningTransition(e);validateObservationTransition(e);validateAttackObservationTransition(e);
@@ -113,7 +114,8 @@ public final class Schema2CombatHistory {
             else {
                 require(old.actorId().equals(cast.actorId())&&old.castingRule().equals(cast.castingRule())&&old.spell().equals(cast.spell())&&old.targets().equals(cast.targets())
                         &&Objects.equals(old.slotResource(),cast.slotResource())&&old.slotLevel()==cast.slotLevel()&&Objects.equals(old.materialItemId(),cast.materialItemId())
-                        &&old.healingModifier()==cast.healingModifier()&&Objects.equals(old.targetCastFrameKey(),cast.targetCastFrameKey())&&Objects.equals(old.readyKey(),cast.readyKey())&&Objects.equals(old.coneDirection(),cast.coneDirection()));
+                        &&old.healingModifier()==cast.healingModifier()&&Objects.equals(old.targetCastFrameKey(),cast.targetCastFrameKey())&&Objects.equals(old.readyKey(),cast.readyKey())&&Objects.equals(old.coneDirection(),cast.coneDirection())
+                        &&Objects.equals(old.sculptSpells(),cast.sculptSpells()));
                 if(old.status()==CastStatus.RESOLVED||old.status()==CastStatus.COUNTERED||old.status()==CastStatus.INTERRUPTED)require(old.equals(cast));
                 else require(cast.status()==old.status()||cast.status()==CastStatus.RESOLVED||cast.status()==CastStatus.COUNTERED||old.status()==CastStatus.PENDING&&(cast.status()==CastStatus.HELD||(cast.coneDirection()!=null||cast.slotLevel()==0)&&cast.status()==CastStatus.INTERRUPTED));
             }
@@ -123,9 +125,13 @@ public final class Schema2CombatHistory {
         List<HealthChange> changes = secondWind || actionSurge || channel ? List.of() : event.resolution().healthChanges();
         List<HealthChange> costs=changes.stream().filter(c->c.resource()!=null).toList();
         require(created.size()==costs.size());Set<UUID> costFrames=new HashSet<>();
+        CastInput input=event.command().castInput();
+        if(input!=null&&!input.sculptedTargets().isEmpty())
+            require(event.command().kind()==Kind.CAST&&created.size()==1&&created.getFirst().sculptSpells()!=null);
         for(CastAttempt cast:created) {
             var matches=costs.stream().filter(c->c.frameKey().equals(cast.frameKey())).toList();require(matches.size()==1&&costFrames.add(cast.frameKey()));
             var cost=matches.getFirst();require(cost.characterId().equals(cast.actorId())&&cost.resource().equals(cast.slotResource())&&cost.resourceAmount()==1);
+            if(cast.sculptSpells()!=null)validateSculptDeclaration(event,cast,cost);
         }
         List<HealthChange> healing=changes.stream().filter(HealthChange::healing).toList();
         if(event.command().kind()!=Kind.EXPLORATION_HEALTH)require(healing.size()==completedHealing.size());
@@ -139,6 +145,22 @@ public final class Schema2CombatHistory {
             var matches=healing.stream().filter(c->frames.contains(c.frameKey())).toList();require(matches.size()==1&&cast.targets().size()==1);
             var result=matches.getFirst();require(result.characterId().equals(cast.targets().getFirst())&&result.damageAmount()==cast.requestedHealing()
                     &&result.healthResult().dice().equals(cast.healingDice())&&result.healthResult().rolledAmount()==cast.requestedHealing()&&result.healthResult().appliedAmount()==cast.appliedHealing());
+        }
+    }
+
+    private static void validateSculptDeclaration(Event event, CastAttempt cast, HealthChange cost) {
+        var input = event.command().castInput();
+        var before = event.before();
+        var selection = cast.sculptSpells();
+        require(before!=null&&before.status()==Status.ACTIVE&&before.activeFlow()==null&&event.command().kind()==Kind.CAST
+                &&cast.actorId().equals(event.command().actorId())&&cast.actorId().equals(before.activeActor())
+                &&input!=null&&input.slotLevel()==1&&input.castingRule().equals(cast.castingRule())&&input.spell().equals(cast.spell())
+                &&Objects.equals(input.coneDirection(),cast.coneDirection())&&input.sculptedTargets().equals(selection.targets())
+                &&cost.before().features().stream().anyMatch(acquired -> acquired.feature().equals(selection.feature())));
+        var origin = member(before,cast.actorId()).position();
+        for (UUID target : selection.targets()) {
+            require(Schema2ObservationRules.visible(before,cast.actorId(),target)
+                    &&Schema2SaveDamageRules.inside(origin,member(before,target).position(),cast.coneDirection()));
         }
     }
 
@@ -379,6 +401,7 @@ public final class Schema2CombatHistory {
                         && Schema2CombatStateValidator.validCastSource(cast,frames.get(cast.frameKey())) && ruleType(cast.spell(),"adventure.spell")
                         && (cast.coneDirection()==null?!cast.targets().isEmpty():cast.targets().isEmpty()&&cast.coneDirection()>=0&&cast.coneDirection()<8&&cast.readyKey()==null) && cast.targets().size()<=MAX_COMBATANTS
                         && new HashSet<>(cast.targets()).size()==cast.targets().size() && members.containsAll(cast.targets())
+                        && (cast.sculptSpells()==null || members.containsAll(cast.sculptSpells().targets()))
                         && cast.healingDice().size()<=20 && cast.healingDice().stream().allMatch(d->d!=null&&d>=1&&d<=12)
                         && cast.status()!=null && cast.healingModifier()>=-5 && cast.healingModifier()<=10 && cast.requestedHealing()>=0 && cast.requestedHealing()<=65535
                         && cast.appliedHealing()>=0 && cast.appliedHealing()<=cast.requestedHealing()
@@ -899,6 +922,51 @@ public final class Schema2CombatHistory {
         }
     }
 
+    private static void validateSpellBatchTransition(Event event) {
+        Map<UUID,SaveDamageBatch> previous = new HashMap<>();
+        if (event.before()!=null) for (var batch : event.before().saveDamageBatches())
+            if (batch.spellSource()!=null) previous.put(batch.batchKey(),batch);
+        List<Roll> expected = new ArrayList<>();
+        boolean settledSpell = false;
+        for (var batch : event.after().saveDamageBatches()) {
+            if (batch.spellSource()==null) continue;
+            var old = previous.remove(batch.batchKey());
+            if (old==null) {
+                require(batch.status()==BatchStatus.ROLLED&&batch.releaseOperationId().equals(event.operationId()));
+                if (batch.sharedRoll()!=null) for (int roll : batch.sharedRoll().dice())
+                    expected.add(new Roll("SPELL_SHARED_DAMAGE",batch.sourceId(),6,roll));
+            } else if (!old.equals(batch)) {
+                settledSpell = true;
+                require(old.status()==BatchStatus.ROLLED&&batch.status()!=BatchStatus.ROLLED
+                        &&event.command().kind()==Kind.CONTINUE_FLOW&&Objects.equals(event.command().leafKey(),batch.frameKey())
+                        &&batch.frameKey().equals(old.frameKey())&&batch.sourceId().equals(old.sourceId())
+                        &&batch.releaseOperationId().equals(old.releaseOperationId())&&batch.releasedTurnNumber()==old.releasedTurnNumber()
+                        &&batch.targetProof().equals(old.targetProof())&&batch.spellSource().equals(old.spellSource())
+                        &&Objects.equals(batch.sharedRoll(),old.sharedRoll()));
+                for (var check : batch.checks()) {
+                    if (check.mode()!=CheckMode.ROLL) continue;
+                    UUID target = batch.targetProof().targets().get(check.targetOrdinal()).creatureId();
+                    expected.add(new Roll(check.purpose()+"_D20",target,20,check.firstD20()));
+                    if (check.secondD20()!=null) expected.add(new Roll(check.purpose()+"_SECOND_D20",target,20,check.secondD20()));
+                    if (check.blessingD4()!=null) expected.add(new Roll(check.purpose()+"_BLESS_D4",target,4,check.blessingD4()));
+                }
+                for (var packet : batch.packets()) {
+                    if (batch.sculpted(packet.targetOrdinal())) {
+                        UUID target = batch.targetProof().targets().get(packet.targetOrdinal()).creatureId();
+                        require(event.resolution().healthChanges().stream().noneMatch(change ->
+                                change.frameKey().equals(batch.frameKey())&&change.characterId().equals(target)));
+                    }
+                }
+            }
+        }
+        require(previous.isEmpty());
+        boolean includeConcentration = settledSpell;
+        var actual = event.resolution().rolls().stream().filter(roll -> "SPELL_SHARED_DAMAGE".equals(roll.purpose())
+                || roll.purpose().startsWith("SPELL_DEX_")
+                || includeConcentration&&roll.purpose().startsWith("CONCENTRATION_CON_")).toList();
+        require(expected.equals(actual));
+    }
+
     private static void validateMeleeTransition(Event event) {
         MeleeControl before = event.before() == null ? MeleeControl.EMPTY : event.before().meleeControl();
         MeleeControl after = event.after().meleeControl();
@@ -1126,6 +1194,8 @@ public final class Schema2CombatHistory {
         if(c.zoneInput()!=null)require(ruleType(c.zoneInput().rule(),"adventure.environment")&&c.zoneInput().center()!=null);
     }
     private static void validateCastInput(CastInput input) {
+        require(input.sculptedTargets().isEmpty() || input.slotLevel()==1 && input.coneDirection()!=null
+                && ruleType(input.castingRule(),"character.wizard_spellcasting"));
         if (input.slotLevel()==0) {
             require(ruleType(input.castingRule(),Schema2SpellRules.CLASS_CANTRIPS) && ruleType(input.spell(),"adventure.spell")
                     && input.targets().size()==1 && input.materialItemId()==null && input.targetCastFrameKey()==null && input.coneDirection()==null);
@@ -1187,7 +1257,8 @@ public final class Schema2CombatHistory {
                 var source=batch.spellSource();require(batch.action()==null&&validRule(source.spell(),"adventure.spell")&&source.slotLevel()>=1&&source.slotLevel()<=3&&source.abilityModifier()>=-5&&source.abilityModifier()<=10&&source.proficiencyBonus()>=2&&source.proficiencyBonus()<=3);
                 var casts=state.flows().stream().flatMap(f->f.casts().stream()).filter(c->c.frameKey().equals(source.castFrameKey())).toList();require(casts.size()==1);
                 var cast=casts.getFirst();require(cast.actorId().equals(batch.sourceId())&&knownCharacters.contains(batch.sourceId())&&cast.spell().equals(source.spell())&&cast.slotLevel()==source.slotLevel()
-                        &&Objects.equals(cast.coneDirection(),batch.targetProof().direction()));
+                        &&Objects.equals(cast.coneDirection(),batch.targetProof().direction())
+                        &&source.sculptedTargets().equals(Schema2SaveDamageRules.sculptedInArea(cast,batch.targetProof())));
             }
             List<Frame> frames=state.flows().stream().flatMap(f->f.frames().stream()).filter(f->f.frameKey().equals(batch.frameKey())).toList();
             require(frames.size()==1&&frames.getFirst().kind()==FrameKind.SAVE_DAMAGE&&frames.getFirst().ownerKey().equals(batch.batchKey()));
@@ -1202,9 +1273,11 @@ public final class Schema2CombatHistory {
             }
             included.sort(Comparator.comparing((CreatureRef c)->c.kind().name()).thenComparing(c->c.creatureId().toString()));
             require(included.equals(proof.targets()));
-            if(batch.status()==BatchStatus.NO_TARGETS) require(proof.targets().isEmpty()&&batch.sharedRoll()==null&&batch.checks().isEmpty()&&batch.packets().isEmpty()&&batch.concentrationObligations().isEmpty());
+            if(proof.targets().isEmpty()) require((batch.status()==BatchStatus.NO_TARGETS
+                    ||batch.spellSource()!=null&&batch.status()==BatchStatus.ROLLED)
+                    &&batch.sharedRoll()==null&&batch.checks().isEmpty()&&batch.packets().isEmpty()&&batch.concentrationObligations().isEmpty());
             else {
-                var roll=batch.sharedRoll();require(!proof.targets().isEmpty()&&roll!=null&&roll.rollKey()!=null&&rollKeys.add(roll.rollKey())&&roll.dice().size()==batch.diceCount()
+                var roll=batch.sharedRoll();require(batch.status()!=BatchStatus.NO_TARGETS&&roll!=null&&roll.rollKey()!=null&&rollKeys.add(roll.rollKey())&&roll.dice().size()==batch.diceCount()
                         &&roll.dice().stream().allMatch(v->v!=null&&v>=1&&v<=6)&&roll.rawTotal()==roll.dice().stream().mapToInt(Integer::intValue).sum()&&roll.effectiveTotal()==roll.rawTotal());
                 if(batch.status()==BatchStatus.ROLLED)require(batch.checks().isEmpty()&&batch.packets().isEmpty()&&batch.concentrationObligations().isEmpty());
                 else validateCompleted(batch,packetKeys);
@@ -1215,19 +1288,22 @@ public final class Schema2CombatHistory {
 
     private static void validateCompleted(SaveDamageBatch batch,Set<UUID> packetKeys) {
         var targets=batch.targetProof().targets();require(batch.packets().size()==targets.size()&&batch.checks().size()>=targets.size()&&batch.checks().size()<=2*targets.size());
-        for(var c:batch.checks()) {
-            require(c.targetOrdinal()>=0&&c.targetOrdinal()<targets.size()&&Set.of(batch.spellSource()==null?"BREATH_DEX":"SPELL_DEX","CONCENTRATION_CON").contains(c.purpose())
-                    &&c.abilityKey().equals(c.purpose().equals("CONCENTRATION_CON")?"ability.constitution":"ability.dexterity")
-                    &&Schema2SavingThrowRules.validResult(c));
+        for(int i=0;i<batch.checks().size();i++) {
+            var c=batch.checks().get(i);
+            boolean area = i<targets.size();
+            require(c.targetOrdinal()>=0&&c.targetOrdinal()<targets.size()
+                    &&(area ? (batch.spellSource()==null?"BREATH_DEX":"SPELL_DEX").equals(c.purpose())
+                            &&"ability.dexterity".equals(c.abilityKey()) : "CONCENTRATION_CON".equals(c.purpose())
+                            &&"ability.constitution".equals(c.abilityKey()))
+                    &&Schema2SaveDamageRules.validCheck(batch,c,area));
         }
         for(int i=0;i<targets.size();i++) {
             var p=batch.packets().get(i);require(p.targetOrdinal()==i&&p.packetKey()!=null&&packetKeys.add(p.packetKey())&&p.sharedRollKey().equals(batch.sharedRoll().rollKey())
-                    &&p.saveCheckIndex()>=0&&p.saveCheckIndex()<batch.checks().size());
+                    &&p.saveCheckIndex()==i);
             var save=batch.checks().get(p.saveCheckIndex());require(save.purpose().equals(batch.spellSource()==null?"BREATH_DEX":"SPELL_DEX")&&save.targetOrdinal()==i&&save.difficultyClass()==batch.difficultyClass());
             require(p.maximumHitPoints()>=1&&p.maximumHitPoints()<=65535&&p.beforeHitPoints()>=0&&p.beforeHitPoints()<=p.maximumHitPoints()&&p.beforeTemporaryHitPoints()>=0&&p.beforeTemporaryHitPoints()<=65535&&p.defenses().size()<=32);
-            Set<String> kinds=new HashSet<>();for(var d:p.defenses()) {require(d.source()!=null&&Set.of("IMMUNITY","RESISTANCE","VULNERABILITY").contains(d.kind()));kinds.add(d.kind());}
-            int damage=save.success()?batch.sharedRoll().effectiveTotal()/2:batch.sharedRoll().effectiveTotal();
-            if(kinds.contains("IMMUNITY"))damage=0;else {if(kinds.contains("RESISTANCE"))damage/=2;if(kinds.contains("VULNERABILITY"))damage*=2;}
+            for(var d:p.defenses()) require(d.source()!=null&&Set.of("IMMUNITY","RESISTANCE","VULNERABILITY").contains(d.kind()));
+            int damage=Schema2SaveDamageRules.packetDamage(batch,save,p.defenses());
             require(p.damageAmount()==damage&&p.absorbedTemporaryHitPoints()==Math.min(p.beforeTemporaryHitPoints(),damage)
                     &&p.afterTemporaryHitPoints()==p.beforeTemporaryHitPoints()-p.absorbedTemporaryHitPoints()
                     &&p.afterHitPoints()==Math.max(0,p.beforeHitPoints()-(damage-p.absorbedTemporaryHitPoints()))&&(!p.dead()||p.afterHitPoints()==0));
@@ -1258,7 +1334,7 @@ public final class Schema2CombatHistory {
                 + event.resolution().rolls().size() + event.resolution().facts().size()
                 + 2L * event.resolution().turnUndeadSaves().size();
         count += command.healingAllocations().size();
-        if (command.castInput() != null) count += 1L + command.castInput().targets().size();
+        if (command.castInput() != null) count += 1L + command.castInput().targets().size() + command.castInput().sculptedTargets().size();
         if (command.readyInput() != null) count += readyInputFactCount(command.readyInput());
         if (command.zoneInput() != null) count++;
         if (command.healthInput() != null) count++;
@@ -1314,6 +1390,7 @@ public final class Schema2CombatHistory {
             for (CastAttempt cast : flow.casts()) {
                 count += 1L + cast.targets().size() + cast.healingDice().size();
                 if (cast.sacredFlame()!=null) count += 2L + damageFactCount(cast.sacredFlame().damage());
+                if (cast.sculptSpells()!=null) count += 1L + cast.sculptSpells().targets().size();
             }
         }
         for (MonsterInstance monster : state.monsters())
@@ -1322,14 +1399,14 @@ public final class Schema2CombatHistory {
             count += 1L + batch.targetProof().candidates().size() + batch.targetProof().targets().size()
                     + batch.checks().size() + batch.concentrationObligations().size();
             if (batch.sharedRoll() != null) count += batch.sharedRoll().dice().size();
-            if (batch.spellSource() != null) count++;
+            if (batch.spellSource() != null) count += 1L + batch.spellSource().sculptedTargets().size();
             for (DamagePacket packet : batch.packets()) count += 1L + packet.defenses().size();
         }
         return count;
     }
 
     private static long readyInputFactCount(ReadyInput input) {
-        return 1L + input.path().size() + (input.spell() == null ? 0 : input.spell().targets().size());
+        return 1L + input.path().size() + (input.spell() == null ? 0 : input.spell().targets().size() + input.spell().sculptedTargets().size());
     }
 
     private static long damageFactCount(AttackDamageComponent damage) {
