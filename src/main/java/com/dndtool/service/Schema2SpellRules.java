@@ -74,9 +74,9 @@ public final class Schema2SpellRules {
                 && state.classes().getFirst().characterClass().equals(p.ownerClass())
                 && state.features().stream().anyMatch(f->f.feature().equals(p.requiredFeature())&&f.owner().equals(p.ownerClass())&&f.acquiredAtClassLevel()==1);
     }
-    private static boolean owns(SpellcastingDefinition p, State state) {
+    static boolean owns(SpellcastingDefinition p, State state) {
         return CASTING_ALGORITHM.equals(p.algorithm()) && "ability.wisdom".equals(p.abilityKey())
-                && state.level()==1 && state.classes().size()==1 && state.classes().getFirst().level()==1
+                && state.level()>=1 && state.level()<=2 && state.classes().size()==1 && state.classes().getFirst().level()==state.level()
                 && state.classes().getFirst().characterClass().equals(p.ownerClass())
                 && state.subclasses().size()==1 && state.subclasses().getFirst().characterClass().equals(p.ownerClass())
                 && state.subclasses().getFirst().subclass().equals(p.requiredSubclass())
@@ -122,7 +122,8 @@ public final class Schema2SpellRules {
         boolean cure=profile.cureWounds().equals(input.spell()) && CURE_WOUNDS.equals(spell.algorithm());
         if (!bless && !cure) throw invalid("S2_SPELL_UNAVAILABLE");
         var resources=caster.resources().stream().filter(r -> r.identity().equals(profile.slotResource())).toList();
-        if (resources.size()!=1 || resources.getFirst().unlimited() || resources.getFirst().maximum()!=2 || resources.getFirst().current()<1)
+        if (resources.size()!=1 || resources.getFirst().unlimited() || resources.getFirst().maximum()!=caster.level()+1
+                || resources.getFirst().current()<1 || resources.getFirst().current()>resources.getFirst().maximum())
             throw invalid("S2_SPELL_SLOT_UNAVAILABLE");
         if (caster.hitPoints()==0 || caster.health().dead()) throw invalid("S2_COMBAT_ACTOR_INACTIVE");
         if (new Schema2CharacterEquipmentRules().derive(context.material(),caster).castingForbidden()) throw invalid("S2_SPELL_ARMOR");

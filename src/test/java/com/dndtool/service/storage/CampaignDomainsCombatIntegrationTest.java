@@ -290,7 +290,7 @@ class CampaignDomainsCombatIntegrationTest {
             combat(service, Command.action(Kind.END_TURN, battle(service).activeActor()));
         assertEquals(actor, battle(service).activeActor());
     }
-    private static void startScene(CampaignStorageService service, List<Deployment> characters, List<MonsterDeployment> monsters) {
+    static void startScene(CampaignStorageService service, List<Deployment> characters, List<MonsterDeployment> monsters) {
         startScene(service, characters, monsters, () -> { });
     }
     private static void startScene(CampaignStorageService service, List<Deployment> characters,

@@ -4,6 +4,7 @@ import com.dndtool.persistence.storage.*;
 import com.dndtool.persistence.storage.CampaignRepository.*;
 import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.module.composition.ProductionSchema2Projection.StoredMember;
+import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CharacterEquipmentRules;
 import com.dndtool.service.Schema2CombatState;
 import com.google.gson.*;
@@ -723,6 +724,9 @@ public final class CampaignStorageService implements AutoCloseable {
                 view.add("weaponTargets", json.toJsonTree(CampaignCombatView.weaponTargets(battle)));
                 if (CampaignSpaceData.Ref.scene(battle.combatId()).equals(state.space().focus().space())) {
                     view.addProperty("actionSurgeAvailable", CampaignCombatView.actionSurgeAvailable(roster, battle));
+                    view.addProperty("turnUndeadAvailable", CampaignCombatView.turnUndeadAvailable(roster, battle));
+                    view.add("preserveLifeTargets", json.toJsonTree(CampaignCombatView.preserveLifeTargets(roster, battle)));
+                    view.addProperty("preserveLifeLimit", Schema2ChannelDivinityRules.MAX_HEALING_POOL);
                     view.add("cunningActions", json.toJsonTree(CampaignCombatView.cunningActions(roster, battle)));
                     Set<UUID> participants = new HashSet<>();
                     battle.combatants().forEach(actor -> participants.add(actor.characterId()));

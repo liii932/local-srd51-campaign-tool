@@ -24,12 +24,28 @@ public final class Schema2CombatRules {
         if (distanceFeet <= normalRangeFeet) return RangedDistance.NORMAL;
         return distanceFeet <= longRangeFeet ? RangedDistance.LONG : RangedDistance.OUT_OF_RANGE;
     }
-    public record Context(ProductionSchema2Projection material, InitialPlan initial, State character, long sceneSecond) {
+    public record SceneGrid(int width, int height) {
+        static final SceneGrid STANDALONE = new SceneGrid(0, 0);
+        public SceneGrid {
+            if (width < 0 || height < 0 || (width == 0) != (height == 0) || width > 10001 || height > 10001)
+                throw invalid("S2_COMBAT_GRID");
+        }
+        boolean contains(Position position) { return contains(position.x(), position.y()); }
+        boolean contains(int x, int y) {
+            return width == 0 ? x >= -10000 && x <= 10000 && y >= -10000 && y <= 10000
+                    : x >= 0 && x < width && y >= 0 && y < height;
+        }
+    }
+    public record Context(ProductionSchema2Projection material, InitialPlan initial, State character, long sceneSecond,
+            SceneGrid sceneGrid) {
         public Context(ProductionSchema2Projection material, InitialPlan initial, State character) {
             this(material, initial, character, Schema2SpellRules.second(character));
         }
+        public Context(ProductionSchema2Projection material, InitialPlan initial, State character, long sceneSecond) {
+            this(material, initial, character, sceneSecond, SceneGrid.STANDALONE);
+        }
         Context after(State state, int seconds) {
-            return new Context(material, initial, state, Math.addExact(sceneSecond, seconds));
+            return new Context(material, initial, state, Math.addExact(sceneSecond, seconds), sceneGrid);
         }
     }
     public static final class Prepared {
@@ -39,15 +55,22 @@ public final class Schema2CombatRules {
         private final Command command;
         private final Schema2MeleeControlRules.ContestPlan meleePlan;
         private final Schema2EncounterOpeningRules.Plan openingPlan;
+        private final Schema2ChannelDivinityRules.Plan channelPlan;
         private Prepared(UUID operationId, UUID combatId, UUID campaignId, Map<UUID,Context> roster, Battle before, Command command) {
             this(operationId, combatId, campaignId, roster, before, command, null, null);
         }
         private Prepared(UUID operationId, UUID combatId, UUID campaignId, Map<UUID,Context> roster, Battle before,
                 Command command, Schema2MeleeControlRules.ContestPlan meleePlan, Schema2EncounterOpeningRules.Plan openingPlan) {
+            this(operationId, combatId, campaignId, roster, before, command, meleePlan, openingPlan, null);
+        }
+        private Prepared(UUID operationId, UUID combatId, UUID campaignId, Map<UUID,Context> roster, Battle before,
+                Command command, Schema2MeleeControlRules.ContestPlan meleePlan, Schema2EncounterOpeningRules.Plan openingPlan,
+                Schema2ChannelDivinityRules.Plan channelPlan) {
             this.operationId = operationId; this.combatId = combatId; this.campaignId = campaignId;
             this.roster = Map.copyOf(roster); this.before = before; this.command = command;
             this.meleePlan = meleePlan;
             this.openingPlan = openingPlan;
+            this.channelPlan = channelPlan;
         }
         public Battle before() { return before; }
         public Command command() { return command; }
@@ -66,6 +89,8 @@ public final class Schema2CombatRules {
             return Schema2ActionFlowRules.handles(command.kind())?actions.mandatorySuffix(roster,before,command):0;
         }
         public Set<UUID> possibleHealthTargets() {
+            if (channelPlan != null) return channelPlan.changes().stream().map(HealthChange::characterId)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
             if (command.kind() == Kind.SECOND_WIND || command.kind() == Kind.ACTION_SURGE) return Set.of(command.actorId());
             if(Schema2SaveDamageRules.handles(before,command)||Schema2ActionFlowRules.handles(command.kind())||Schema2MonsterRestRules.handles(command.kind())||worldCommand(command.kind())||command.kind()==Kind.STAND_UP&&explorationPosture(before,command.kind())||command.kind()==Kind.END_COMBAT)return Set.copyOf(roster.keySet());
             if(command.kind()==Kind.START)return roster.entrySet().stream().filter(e->e.getValue().character().hitPoints()==0&&!e.getValue().character().health().dead()&&!e.getValue().character().health().stable()).map(Map.Entry::getKey).collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -191,6 +216,7 @@ public final class Schema2CombatRules {
                 || remaining.isEmpty() && battle.environmentZones().stream().anyMatch(z -> z.endedOperationId() == null)
                 || battle.monsterRests().stream().anyMatch(r -> r.status() == MonsterRestStatus.ACTIVE && !remaining.contains(r.monsterId())))
             throw invalid("S2_SCENE_OBLIGATIONS_PENDING");
+        if (!Schema2TurnUndeadRules.departuresSafe(battle, remaining)) throw invalid("S2_SCENE_OBLIGATIONS_PENDING");
     }
 
     public Prepared preflight(UUID operationId, UUID combatId, UUID campaignId, Map<UUID,Context> roster, Battle before, Command command) {
@@ -227,6 +253,7 @@ public final class Schema2CombatRules {
                 validateAttackAllowances(roster,before);
                 validateOngoing(roster,before);
                 Schema2MeleeControlRules.validateActive(before, roster);
+                Schema2TurnUndeadRules.validateFrozen(roster, before);
             }
             if (before.status() == Status.ENDED) throw invalid("S2_COMBAT_ENDED");
             if(before.status()==Status.EXPLORATION && command.kind()!=Kind.SET_OBSERVATION_CELL && !worldCommand(command.kind()) && !explorationPosture(before,command.kind()) && !Schema2MonsterRestRules.handles(command.kind()) && command.kind()!=Kind.CAST && command.kind()!=Kind.END_CONCENTRATION && !Schema2ActionFlowRules.continuation(command.kind()))throw invalid("S2_COMBAT_REQUIRED");
@@ -235,7 +262,11 @@ public final class Schema2CombatRules {
             if (before.activeFlow() != null && !continuation && command.kind() != Kind.RELEASE_GRAPPLE) throw invalid("ACTION_FLOW_BUSY");
             if (before.activeFlow() == null && continuation) throw invalid("ACTION_FLOW_TARGET_MISMATCH");
             if (command.kind() == Kind.START) throw invalid("S2_COMBAT_EXISTS");
+            Schema2TurnUndeadRules.requireCommand(this, roster, before, command, knownPositions);
         } else if (command.kind() != Kind.START) throw invalid("S2_COMBAT_NOT_FOUND");
+        if (Schema2ChannelDivinityRules.handles(command.kind()))
+            return new Prepared(operationId, combatId, campaignId, roster, before, command, null, null,
+                    Schema2ChannelDivinityRules.prepare(operationId, roster, before, command, knownPositions));
         if (Schema2MeleeControlRules.handles(command.kind()))
             return new Prepared(operationId, combatId, campaignId, roster, before, command,
                     melee.prepare(operationId, roster, before, command, knownPositions), null);
@@ -274,6 +305,7 @@ public final class Schema2CombatRules {
     private void validateContexts(UUID campaign, Map<UUID,Context> roster) {
         Schema2RulesBinding common = null;
         Long second = null;
+        SceneGrid grid = null;
         for (var entry : roster.entrySet()) {
             uuid(entry.getKey()); Context context = Objects.requireNonNull(entry.getValue());
             State character = context.character(); InitialPlan initial = context.initial();
@@ -288,6 +320,9 @@ public final class Schema2CombatRules {
             if (context.sceneSecond() < 0 || context.sceneSecond() > Schema2CharacterRestRules.MAX_MINUTE * 60
                     || second != null && second != context.sceneSecond()) throw invalid("S2_COMBAT_CLOCK_MISMATCH");
             second = context.sceneSecond();
+            if (context.sceneGrid() == null || grid != null && !grid.equals(context.sceneGrid()))
+                throw invalid("S2_COMBAT_GRID");
+            grid = context.sceneGrid();
             growth.validateState(context.material(),character); rests.validateState(context.material(),character);
             equipment.validateState(context.material(),character); health.validateState(character);
             Schema2CharacterEquipmentRules.requireCompleteScope(context.material(),character);
@@ -308,6 +343,10 @@ public final class Schema2CombatRules {
         if (command.observationCell() != null) throw invalid("S2_COMBAT_COMMAND");
         if (command.opening() != null && !Schema2ObservationRules.openingHide(command.kind())) throw invalid("S2_COMBAT_COMMAND");
         for(UUID id:Arrays.asList(command.actorId(),command.targetId(),command.itemId(),command.flowKey(),command.leafKey(),command.windowKey(),command.opportunityKey(),command.readyKey(),command.zoneKey()))if(id!=null)uuid(id);
+        if (Schema2ChannelDivinityRules.handles(command.kind())) {
+            if (!Schema2ChannelDivinityRules.validCommand(command)) throw invalid("S2_COMBAT_COMMAND");
+            return;
+        }
         if (Schema2SneakAttackRules.decision(command.kind())) {
             if (!Schema2SneakAttackRules.validCommand(command)) throw invalid("S2_COMBAT_COMMAND");
             return;
@@ -598,6 +637,7 @@ public final class Schema2CombatRules {
             return new Resolution(after,result.healthChanges(),dice.actual,facts,result.ammunitionUses());
         }
         List<CombatFact> facts = new ArrayList<>(); List<HealthChange> changes = new ArrayList<>();
+        List<TurnUndeadSave> turnUndeadSaves = List.of();
         Battle battle = p.before;
         if (p.command.kind() == Kind.START) {
             battle = openEncounter(p, dice, changes, facts);
@@ -614,6 +654,7 @@ public final class Schema2CombatRules {
                     Prepared turnPrepared=p;
                     if(next==0) {
                         Map<UUID,Context> contexts=recordRoundTime(p,battle,changes,facts);
+                        battle=Schema2TurnUndeadRules.expire(battle,contexts.values().iterator().next().sceneSecond(),facts);
                         turnPrepared=new Prepared(p.operationId,p.combatId,p.campaignId,contexts,p.before,p.command);
                     }
                     battle = reconcileEffects(turnPrepared,battle,changes,facts);
@@ -621,6 +662,7 @@ public final class Schema2CombatRules {
                 }
                 case END_COMBAT -> {
                     Map<UUID,Context> contexts=recordRoundTime(p,battle,changes,facts);
+                    battle=Schema2TurnUndeadRules.expire(battle,contexts.values().iterator().next().sceneSecond(),facts);
                     battle=reconcileEffects(new Prepared(p.operationId,p.combatId,p.campaignId,contexts,p.before,p.command),battle,changes,facts);
                     Battle ending = battle;
                     var actors = ending.combatants().stream().map(Combatant::endTurn)
@@ -649,6 +691,15 @@ public final class Schema2CombatRules {
                     battle = Schema2ObservationRules.resolve(battle, actor, p.command.kind(),
                             p.operationId, plan, (purpose, id) -> dice.draw(purpose, id, 20));
                 }
+                case PRESERVE_LIFE, TURN_UNDEAD -> {
+                    battle = p.channelPlan.battle();
+                    changes.addAll(p.channelPlan.changes());
+                    if (p.channelPlan.turnUndead() != null) {
+                        var turned = Schema2TurnUndeadRules.apply(p.operationId, battle, p.channelPlan.turnUndead(), dice::draw, facts);
+                        battle = turned.battle();
+                        turnUndeadSaves = turned.saves();
+                    }
+                }
                 case SECOND_WIND -> {
                     battle = replaceActor(battle, actor.spendBonusAction());
                     applySecondWind(p, dice, changes);
@@ -668,6 +719,7 @@ public final class Schema2CombatRules {
             UUID reference = switch (kind) {
                 case SECOND_WIND -> secondWindReference(p.operationId);
                 case ACTION_SURGE -> actionSurgeReference(p.operationId);
+                case PRESERVE_LIFE, TURN_UNDEAD -> Schema2ChannelDivinityRules.reference(p.operationId);
                 default -> Schema2ObservationRules.checkAction(kind) ? p.operationId : p.combatId;
             };
             String reason = switch (kind) {
@@ -681,7 +733,7 @@ public final class Schema2CombatRules {
         battle=Schema2MeleeControlRules.reconcile(battle,p.roster,changes,p.operationId,facts);
         var reconciliation=Schema2OngoingEffectRules.reconcile(battle,p.operationId);facts.addAll(reconciliation.facts());battle=Schema2OngoingEffectRules.withCauses(battle,reconciliation.causes());
         validateState(battle);
-        return new Resolution(battle,changes,dice.actual,facts);
+        return new Resolution(battle,changes,dice.actual,facts,List.of(),turnUndeadSaves);
     }
 
     private static void requireCunningAction(Prepared prepared, Combatant actor) {
@@ -827,7 +879,7 @@ public final class Schema2CombatRules {
                 if(!available&&battle.turnNumber()>1&&!monster.dead()) {int roll=dice.draw("MONSTER_RECHARGE",monster.monsterId(),profile.recharge().diceSides());available=roll>=profile.recharge().minimumRoll();facts.add(new CombatFact("MONSTER_RECHARGE_ROLLED",monster.monsterId(),key(p.operationId,"recharge-"+use.action().moduleKey()+":"+use.action().entryKey()),available?"RECHARGED":"NOT_RECHARGED"));}
                 uses.add(new MonsterActionUse(use.action(),available));
             }
-            battle=Schema2MonsterRules.replace(battle,new MonsterInstance(monster.monsterId(),monster.monster(),monster.hitPoints(),monster.dead(),uses));
+            battle=Schema2MonsterRules.replace(battle,monster.withActionUses(uses));
             Combatant actor = combatant(battle, monster.monsterId());
             return replaceActor(battle, actor.startTurn(!surprised && !monster.dead(), actor.prone())
                     .withReactionAvailable(!surprised));

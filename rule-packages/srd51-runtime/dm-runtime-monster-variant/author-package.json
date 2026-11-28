@@ -1,23 +1,23 @@
 {
   "author_schema_version": 2,
   "module_key": "dm_runtime_monster_variant",
-  "release_version": "8",
+  "release_version": "9",
   "package_display_name": "DM Hell Hound attack profile example",
   "role": "extension",
   "dependencies": [
     {
       "module_key": "srd51_magic",
-      "supported_versions": ["21"]
+      "supported_versions": ["22"]
     },
     {
       "module_key": "dm_runtime_house_rules",
-      "supported_versions": ["31"]
+      "supported_versions": ["33"]
     }
   ],
   "compatible_combinations": [
     {
-      "srd51_magic": "21",
-      "dm_runtime_house_rules": "31"
+      "srd51_magic": "22",
+      "dm_runtime_house_rules": "33"
     }
   ],
   "load_order_constraints": [],

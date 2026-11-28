@@ -76,7 +76,7 @@
     },
     "hit_die_sides": 8,
     "proficiency_bonus_profile": "1-4:2,5-8:3,9-12:4,13-16:5,17-20:6",
-    "supported_maximum_level": 1,
+    "supported_maximum_level": 2,
     "advancement_scope": "CHARACTER_ADVANCEMENT",
     "multiclass_prerequisite": {
       "all_of": [
@@ -427,6 +427,48 @@
       "kind": "rule",
       "module_key": "srd51_characters",
       "rule_type": "character.feature",
+      "rule_key": "feature.cleric_turn_undead"
+    },
+    "display_name": "Channel Divinity: Turn Undead",
+    "description": "When you present a held holy symbol, nearby undead that see or hear you make a Wisdom save against your spell save DC.",
+    "source_page": 16,
+    "owner": {
+      "kind": "rule",
+      "module_key": "srd51_characters",
+      "rule_type": "character.class",
+      "rule_key": "class.cleric"
+    },
+    "level": 2,
+    "feature_kind": "FEATURE",
+    "execution_mode": "AUTOMATIC",
+    "execution_algorithm": "SRD_2014_CLERIC_TURN_UNDEAD_V1"
+  },
+  {
+    "identity": {
+      "kind": "rule",
+      "module_key": "srd51_characters",
+      "rule_type": "character.feature",
+      "rule_key": "feature.life_preserve_life"
+    },
+    "display_name": "Channel Divinity: Preserve Life",
+    "description": "Present a held holy symbol to distribute five hit points per Cleric level. Nearby living recipients can recover up to half of maximum hit points.",
+    "source_page": 17,
+    "owner": {
+      "kind": "rule",
+      "module_key": "srd51_characters",
+      "rule_type": "character.subclass",
+      "rule_key": "subclass.life"
+    },
+    "level": 2,
+    "feature_kind": "FEATURE",
+    "execution_mode": "AUTOMATIC",
+    "execution_algorithm": "SRD_2014_LIFE_PRESERVE_LIFE_V1"
+  },
+  {
+    "identity": {
+      "kind": "rule",
+      "module_key": "srd51_characters",
+      "rule_type": "character.feature",
       "rule_key": "feature.wizard_spellcasting"
     },
     "display_name": "Wizard Spellcasting",
@@ -490,8 +532,8 @@
       "rule_type": "character.resource",
       "rule_key": "resource.cleric.slot1"
     },
-    "display_name": "Cleric Slot1",
-    "description": "Tracks finite uses and rest recovery only; resource spending does not execute an unsupported feature. Class-level support gates apply before these profiles are used.",
+    "display_name": "Cleric first-rank spell slots",
+    "description": "Two first-rank spell slots at Cleric level 1 and three at level 2. A completed long rest restores expended slots.",
     "source_page": 15,
     "owner_class": {
       "kind": "rule",
@@ -499,8 +541,28 @@
       "rule_type": "character.class",
       "rule_key": "class.cleric"
     },
-    "maximum_profile": "1-20:2",
+    "maximum_profile": "1:2,2:3,3-20:4",
     "recovery_profile": "1-20:LONG_REST",
+    "execution_mode": "AUTOMATIC"
+  },
+  {
+    "identity": {
+      "kind": "rule",
+      "module_key": "srd51_characters",
+      "rule_type": "character.resource",
+      "rule_key": "resource.channel_divinity"
+    },
+    "display_name": "Cleric Channel Divinity",
+    "description": "Turn Undead and Preserve Life share this use. Finish a short or long rest to restore it.",
+    "source_page": 16,
+    "owner_class": {
+      "kind": "rule",
+      "module_key": "srd51_characters",
+      "rule_type": "character.class",
+      "rule_key": "class.cleric"
+    },
+    "maximum_profile": "2-5:1,6-17:2,18-20:3",
+    "recovery_profile": "1-20:SHORT_REST",
     "execution_mode": "AUTOMATIC"
   },
   {
@@ -1003,7 +1065,7 @@
       "rule_key": "item.holy_symbol"
     },
     "display_name": "Holy symbol",
-    "description": "A held one-hand holy symbol for the bounded Life-domain material component consumer.",
+    "description": "A held one-hand holy symbol for Bless and the bounded Life Cleric Channel Divinity options.",
     "source_page": 70,
     "kind": "HOLY_SYMBOL",
     "armor_class": 0,

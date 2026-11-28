@@ -31,7 +31,8 @@ class Schema2CantripCompositionTest {
         assertEquals(List.of(0, 3, 3, 3, 4, 4, 0), java.util.stream.IntStream.rangeClosed(0, 6)
                 .map(wizard.definition()::knownCount).boxed().toList());
         assertEquals(3, cleric.definition().knownCount(1));
-        assertEquals(0, cleric.definition().knownCount(2));
+        assertEquals(3, cleric.definition().knownCount(2));
+        assertEquals(0, cleric.definition().knownCount(3));
         assertEquals("ability.intelligence", wizard.definition().abilityKey());
         assertEquals("ability.wisdom", cleric.definition().abilityKey());
 

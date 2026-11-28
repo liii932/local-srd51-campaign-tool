@@ -85,6 +85,19 @@ class Schema2SpellSaveDamageRequestDigestTest {
         assertNotEquals(reaction, request(Command.monsterOpportunityAttack(id(4), bite, id(12), id(13), id(14), id(16))).digest());
     }
 
+    @Test void preserveLifeDigestBindsEachTargetAndItsShareInCanonicalOrder() {
+        var allocations = List.of(new HealingAllocation(id(5), 2), new HealingAllocation(id(4), 3));
+        var heal = Command.preserveLife(id(4), allocations);
+        var digest = request(heal).digest();
+        assertEquals(digest, request(Command.preserveLife(id(4), allocations.reversed())).digest());
+        assertEquals(digest, request(heal.withOpening(null)).digest());
+        assertNotEquals(digest, request(Command.preserveLife(id(4),
+                List.of(new HealingAllocation(id(5), 3), new HealingAllocation(id(4), 2)))).digest());
+        assertNotEquals(digest, request(Command.preserveLife(id(4),
+                List.of(new HealingAllocation(id(6), 2), new HealingAllocation(id(4), 3)))).digest());
+        assertNotEquals(digest, request(Command.action(Kind.TURN_UNDEAD, id(4))).digest());
+    }
+
     @Test void openingDigestBindsEachGroupAndItsRollSource() {
         var comrades = new OpeningGroup(List.of(id(4), id(5)));
         var reversed = new OpeningGroup(List.of(id(5), id(4)));

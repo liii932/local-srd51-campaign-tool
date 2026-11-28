@@ -2,6 +2,7 @@ package com.dndtool.service;
 
 import com.dndtool.service.Schema2CombatRules.Context;
 import com.dndtool.service.storage.BundledCampaignRules;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,8 +41,10 @@ class Schema2GoblinRulesTest {
                 .map(entry -> entry.identity().entryKey()).toList());
         var shortbow = new EntryIdentity(GOBLIN_MONSTER, "actions", GOBLIN_MONSTER.moduleKey(), "shortbow");
         assertTrue(Schema2MonsterRules.attack(roster, battle, goblin.monsterId(), shortbow, false).ranged());
-        var after = Schema2MonsterRules.damage(battle, goblin.monsterId(), 2);
+        var facts = new ArrayList<CombatFact>();
+        var after = Schema2MonsterRules.damage(battle, goblin.monsterId(), 2, facts);
         assertEquals(5, Schema2MonsterRules.instance(after, goblin.monsterId()).hitPoints());
         assertEquals(observation, after.observation());
+        assertTrue(facts.isEmpty());
     }
 }

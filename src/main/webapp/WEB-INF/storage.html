@@ -302,6 +302,7 @@
               <option value="NIMBLE_HIDE">灵巧逃脱：躲藏（附赠动作）</option><option value="NIMBLE_DISENGAGE">灵巧逃脱：撤离（附赠动作）</option>
               <option value="CUNNING_DASH">灵巧动作：疾走</option><option value="CUNNING_DISENGAGE">灵巧动作：撤离</option><option value="CUNNING_HIDE">灵巧动作：躲藏</option>
               <option value="ACTION_SURGE">动作如潮</option><option value="SECOND_WIND">回气（附赠动作）</option><option value="DROP_PRONE">主动卧倒</option><option value="STAND_UP">起身</option>
+              <option value="PRESERVE_LIFE">引导神力：维持生命</option><option value="TURN_UNDEAD">引导神力：驱散亡灵</option>
               <option value="BEGIN_ATTACK">开始攻击动作</option><option value="ATTACK">攻击</option><option value="GRAPPLE">擒抱</option>
               <option value="SHOVE_PRONE">推倒</option><option value="SHOVE_PUSH">推开 5 尺</option><option value="FORFEIT_ATTACKS">放弃余下攻击</option>
               <option value="ESCAPE_GRAPPLE">挣脱擒抱</option><option value="MOVE">移动</option><option value="DRAG_GRAPPLE">拖带移动</option>
@@ -314,6 +315,11 @@
               <p>同阵营的同类怪物可组成先攻组。先攻同分时，顺位较小的生物先行动。选择已有顺位会交换两者的顺位。</p>
               <div id="domain-opening-roster"></div>
             </details>
+            <fieldset id="domain-preserve-life" hidden disabled>
+              <legend>为目标分配治疗点数</legend>
+              <div id="domain-healing-targets"></div>
+              <p id="domain-healing-total" role="status"></p>
+            </fieldset>
             <label>目标<select name="targetId" class="combat-actor-choice" data-optional required></select></label>
             <label>武器<select name="itemId" class="equipment-choice" data-optional></select></label>
             <label>空手<select name="hand" required><option value="">请选择</option><option value="MAIN_HAND">主手</option><option value="OFF_HAND">副手</option></select></label>

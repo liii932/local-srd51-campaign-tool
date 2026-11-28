@@ -35,7 +35,7 @@ Cure Wounds 是 1 环、一个动作、触碰、V/S、即时 `1d8 + Wisdom 修�
 [Bless p.122](../references/srd-5.1/pages/page-122.md)和
 [Cure Wounds p.132](../references/srd-5.1/pages/page-132.md)。出处不代替运行支持证据。
 
-## 生命领域 1 级施法来源
+## 生命领域施法来源
 
 `character.spellcasting` 另外必需下列原子字段。最终组合至多有一个启用配置，
 且配置的所有引用必须存在、类别准确，启用配置还要求全部目标启用。
@@ -46,7 +46,7 @@ Cure Wounds 是 1 环、一个动作、触碰、V/S、即时 `1d8 + Wisdom 修�
 | `owner_class` | 完整 `character.class` 引用 |
 | `required_subclass` | 完整 `character.subclass` 引用；归属同一职业且 `selection_level=1` |
 | `required_feature` | 完整 `character.feature` 引用；归属该子职业、`level=1`、`feature_kind=FEATURE`、`execution_mode=AUTOMATIC`、`execution_algorithm=LIFE_DOMAIN_LEVEL1_V1` |
-| `slot_resource` | 完整 `character.resource` 引用；归属同一职业、`maximum_profile=1-20:2`、`recovery_profile=1-20:LONG_REST`、`execution_mode=AUTOMATIC` |
+| `slot_resource` | 完整 `character.resource` 引用；归属同一职业、`maximum_profile=1:2,2:3,3-20:4`、`recovery_profile=1-20:LONG_REST`、`execution_mode=AUTOMATIC` |
 | `bless` | 完整 `adventure.spell` 引用，算法必须为 `SRD_2014_BLESS_V1` |
 | `cure_wounds` | 完整 `adventure.spell` 引用，算法必须为 `SRD_2014_CURE_WOUNDS_V1` |
 | `material_item` | 完整 `equipment.item` 引用，类别必须为 `HOLY_SYMBOL` |
@@ -54,12 +54,11 @@ Cure Wounds 是 1 环、一个动作、触碰、V/S、即时 `1d8 + Wisdom 修�
 
 配置表达生命领域 1 级始终准备的两个域法术及生命门徒治疗贡献，不表达通用准备清单、
 已知法术或法术书。实际角色必须通过现有初始/成长链获得被引用的职业、子职业、特性和资源；
-加载配置本身不授予角色施法资格。运行仅接纳总等级 1、单职业且该职业等级 1，
+加载配置本身不授予角色施法资格。当前可执行等级为单职业生命牧师 1–2 级，
 拒绝缺失特性、额外未支持特性、多职业、更高等级、Pact Magic 和高环施法。
 
 `slot_resource` 是既有角色资源事实中的 1 环法术位池。每次合法施法消耗一个，
-两法术共享当前值，沿既有标准长休恢复。配置中的 1—20 范围是现有资源编码要求，
-运行等级门始终限定 1 级；它不声明更高等级牧师的法术位表，也不创建第二份可写法术位。
+两法术共享当前值，完成长休恢复。一级容量为二，升二时容量为三，并保留已用数。资源声明还编码后续等级，角色的可执行成长范围为一至二级。二级职业与领域特性的授予、共享次数和圣徽见[引导神力](schema-2-channel-divinity.md)。
 
 ## 法师 1—5 级的学习目录
 

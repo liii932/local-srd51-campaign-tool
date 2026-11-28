@@ -96,6 +96,7 @@ public final class Schema2ExplorationRules {
 
     /** Bless has no end callback; one accepted time interval can end its complete deadline set atomically. */
     public static Battle expire(Battle battle,long second,List<CombatFact> facts) {
+        battle = Schema2TurnUndeadRules.expire(battle, second, facts);
         List<OngoingEffect> effects=new ArrayList<>();Set<UUID> ended=new HashSet<>();
         for(OngoingEffect effect:battle.ongoingEffects()) {
             if(effect.status()==EffectStatus.ACTIVE&&effect.expiresAtSecond()<=second) {

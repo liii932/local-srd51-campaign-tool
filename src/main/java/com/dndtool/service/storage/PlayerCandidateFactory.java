@@ -12,15 +12,16 @@ import static com.dndtool.service.Schema2CombatState.*;
 /** Finite server-authored choices. Candidate preparation never consumes game randomness. */
 public final class PlayerCandidateFactory {
     public record ExplorationRoute(int x, int y, int maxSteps, int stepCostFeet, Integer width, Integer height) { }
+    public record HealingTarget(UUID id, String name, int maximum, boolean own) { }
     public record Candidate(String id, String label, String characterId, String action, JsonObject input,
-                            ExplorationRoute route) {
-        public Candidate { input = input.deepCopy(); }
+                            ExplorationRoute route, List<HealingTarget> healingTargets) {
+        public Candidate { input = input.deepCopy(); healingTargets = List.copyOf(healingTargets); }
         @Override public JsonObject input() { return input.deepCopy(); }
     }
     private static final int MAX_CHOICES = 1024;
     private static final List<Kind> TURN_ACTIONS = List.of(Kind.END_TURN, Kind.BEGIN_ATTACK, Kind.FORFEIT_ATTACKS,
             Kind.DASH, Kind.DISENGAGE, Kind.DODGE, Kind.DROP_PRONE, Kind.STAND_UP, Kind.SECOND_WIND, Kind.ACTION_SURGE,
-            Kind.END_CONCENTRATION);
+            Kind.END_CONCENTRATION, Kind.TURN_UNDEAD);
     private static final String[] DIRECTIONS = {"北", "东北", "东", "东南", "南", "西南", "西", "西北"};
     private static final int[][] STEPS = {{0,-1},{1,-1},{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1}};
 
@@ -105,6 +106,7 @@ public final class PlayerCandidateFactory {
             if (!roster.containsKey(actor)) continue;
             if (battle.status() == Status.ACTIVE && actor.equals(battle.activeActor())) {
                 TURN_ACTIONS.forEach(kind -> factory.add(Command.action(kind, actor), label(kind)));
+                factory.preserveLife(actor, player);
                 boolean cunning = CampaignCombatView.mayOfferCunningActions(roster, battle);
                 if (cunning) {
                     factory.add(Command.action(Kind.CUNNING_DASH, actor), label(Kind.CUNNING_DASH));
@@ -161,13 +163,16 @@ public final class PlayerCandidateFactory {
         input.add("command", CampaignDomainCodec.toJson(command)); add(result, label, character.id(), "character-command", input);
     }
     private static void add(List<Candidate> result, String label, UUID actor, String action, JsonObject input) {
-        add(result, label, actor, action, input, null);
+        add(result, label, actor, action, input, null, List.of());
     }
-    private static void add(List<Candidate> result, String label, UUID actor, String action, JsonObject input, ExplorationRoute route) {
+    private static void add(List<Candidate> result, String label, UUID actor, String action, JsonObject input,
+            ExplorationRoute route, List<HealingTarget> healingTargets) {
         if (result.size() >= MAX_CHOICES) return;
         JsonObject identity = new JsonObject(); identity.addProperty("action", action); identity.addProperty("actor", actor.toString()); identity.add("input", input);
+        if (!healingTargets.isEmpty()) identity.addProperty("selection", Kind.PRESERVE_LIFE.name());
         String id = CampaignJson.digest("DND-PLAYER-CANDIDATE", CampaignJson.canonical(identity));
-        if (result.stream().noneMatch(c -> c.id().equals(id))) result.add(new Candidate(id, label, actor.toString(), action, input, route));
+        if (result.stream().noneMatch(c -> c.id().equals(id)))
+            result.add(new Candidate(id, label, actor.toString(), action, input, route, healingTargets));
     }
     private static String locationLabel(String value) { return switch (value) { case "MAIN_HAND" -> "主手"; case "OFF_HAND" -> "副手"; case "BOTH_HANDS" -> "双手"; default -> "穿戴"; }; }
     private static String label(Kind kind) { return switch (kind) {
@@ -175,6 +180,7 @@ public final class PlayerCandidateFactory {
         case DASH -> "疾走"; case DISENGAGE -> "撤离"; case DODGE -> "闪避";
         case DROP_PRONE -> "主动卧倒"; case STAND_UP -> "起身";
         case CUNNING_DASH -> "灵巧动作：疾走"; case CUNNING_DISENGAGE -> "灵巧动作：撤离"; case CUNNING_HIDE -> "灵巧动作：躲藏";
+        case TURN_UNDEAD -> "引导神力：驱散亡灵"; case PRESERVE_LIFE -> "引导神力：维持生命";
         case ACTION_SURGE -> "动作如潮"; case SECOND_WIND -> "回气（附赠动作）"; case END_CONCENTRATION -> "结束专注"; default -> "继续行动";
     }; }
     private static final class BattleChoices {
@@ -219,6 +225,17 @@ public final class PlayerCandidateFactory {
             input.add("focus", CampaignSpaceCommands.focusPayload(domain));
             return input;
         }
+        void preserveLife(UUID actor, UUID member) {
+            var audience = PlayerCampaignProjection.healingAudience(domain, member, battle, actor);
+            var owned = PlayerCampaignProjection.owned(domain, member);
+            var targets = CampaignCombatView.preserveLifeTargets(roster, battle).entrySet().stream()
+                    .filter(target -> audience.contains(target.getKey()))
+                    .map(target -> new HealingTarget(target.getKey(),
+                            PlayerCampaignProjection.combatantName(domain, target.getKey()), target.getValue(), owned.contains(target.getKey())))
+                    .toList();
+            if (!targets.isEmpty()) PlayerCandidateFactory.add(result, label(Kind.PRESERVE_LIFE), actor,
+                    "combat-command", combatInput(), null, targets);
+        }
         void route(UUID actor) {
             Schema2ExplorationRules.MoveBudget budget;
             try { budget = Schema2ExplorationRules.moveBudget(roster, battle, actor); }
@@ -229,7 +246,7 @@ public final class PlayerCandidateFactory {
             var route = new ExplorationRoute(budget.start().x(), budget.start().y(), budget.maxSteps(), budget.stepCostFeet(),
                     sharedScene ? scene.width() : null, sharedScene ? scene.height() : null);
             PlayerCandidateFactory.add(result, budget.stepCostFeet() == 10 ? "规划探索匍匐路线" : "规划探索移动路线",
-                    actor, "combat-command", combatInput(), route);
+                    actor, "combat-command", combatInput(), route, List.of());
         }
         void relationChoices(Set<UUID> own, Set<UUID> visible) {
             int hiddenSources = 0;

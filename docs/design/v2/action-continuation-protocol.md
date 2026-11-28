@@ -5,7 +5,7 @@
 [有限 INTERNAL 施法与场景合同](../../rules/schema-2-spells.md)另以同一 flow 接通
 Bless/Cure Wounds、Shield/Counterspell 真实反应链及封闭触发的 Ready attack／move／spell；
 真实成本、原骰、父子帧、专注与领域后果随类型化场景历史直接恢复。施法资格限该合同的
-生命领域一级角色与单职业 Wizard 1—5 级学习／准备模型。
+生命领域一至二级角色与单职业 Wizard 1—5 级学习／准备模型。
 本协议属于应用规则机制层，为各领域共享动作继续、窗口和结算时机。运行核心提供绑定、
 权限、事务、幂等、预算与恢复保障。SQLite 当前有限机制采用
 [单焦点空间合同](world-and-scene-spaces.md#执行焦点与冻结)，规则场景可分别保留未决流。

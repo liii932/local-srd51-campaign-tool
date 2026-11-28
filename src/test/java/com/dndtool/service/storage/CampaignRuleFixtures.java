@@ -7,8 +7,12 @@ import com.google.gson.JsonPrimitive;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import static com.dndtool.module.composition.Schema2CompositionKernel.CLERIC_RANK_ONE_SLOT_PROFILE;
+import static com.dndtool.module.composition.Schema2CompositionKernel.CLERIC_TURN_UNDEAD_ALGORITHM;
+import static com.dndtool.module.composition.Schema2CompositionKernel.LIFE_PRESERVE_LIFE_ALGORITHM;
 import static com.dndtool.service.storage.BundledCampaignRules.CHARACTER_MODULE;
 import static com.dndtool.service.storage.BundledCampaignRules.CORE_MODULE;
 
@@ -57,6 +61,48 @@ public final class CampaignRuleFixtures {
     static List<StoredMember> installFighterFeatures(CampaignStorageService service) throws IOException {
         return install(service, fighterFeatureArtifacts());
     }
+    static List<ProductionRuleArtifact> lifeClericArtifacts() throws IOException {
+        var artifacts = new ArrayList<>(BundledCampaignRules.artifacts(BundledCampaignRules.STANDARD));
+        var characters = artifacts.get(1);
+        var rules = CampaignRuleSupportTest.authorRows(characters, "rules.json");
+        var entries = CampaignRuleSupportTest.authorRows(characters, "entries.json");
+        var cleric = CampaignRuleSupportTest.authorRow(rules, "rule_key", "progression.cleric");
+        cleric.addProperty("supported_maximum_level", 2);
+        var slots = CampaignRuleSupportTest.authorRow(rules, "rule_key", "resource.cleric.slot1");
+        slots.addProperty("maximum_profile", CLERIC_RANK_ONE_SLOT_PROFILE);
+        var resource = slots.deepCopy();
+        resource.getAsJsonObject("identity").addProperty("rule_key", "resource.channel_divinity");
+        resource.addProperty("source_page", 16);
+        resource.addProperty("maximum_profile", "2-5:1,6-17:2,18-20:3");
+        resource.addProperty("recovery_profile", "1-20:SHORT_REST");
+        rules.add(resource);
+
+        var domain = CampaignRuleSupportTest.authorRow(rules, "rule_key", "feature.life_domain_spellcasting");
+        var turn = clericFeature(domain, "feature.cleric_turn_undead", 16, CLERIC_TURN_UNDEAD_ALGORITHM);
+        turn.add("owner", cleric.getAsJsonObject("owner_class").deepCopy());
+        rules.add(turn);
+        rules.add(clericFeature(domain, "feature.life_preserve_life", 17, LIFE_PRESERVE_LIFE_ALGORITHM));
+
+        var level = entries.asList().stream().map(entry -> entry.getAsJsonObject()).filter(entry ->
+                entry.getAsJsonObject("identity").getAsJsonObject("rule").equals(cleric.getAsJsonObject("identity"))
+                        && entry.getAsJsonObject("identity").get("entry_key").getAsString().equals("level_1"))
+                .findFirst().orElseThrow().deepCopy();
+        level.getAsJsonObject("identity").addProperty("entry_key", "level_2");
+        level.addProperty("level", 2);
+        entries.add(level);
+        artifacts.set(1, CampaignRuleSupportTest.replaceAuthorRows(characters, Map.of("rules.json", rules, "entries.json", entries)));
+        return List.copyOf(artifacts);
+    }
+
+    private static JsonObject clericFeature(JsonObject domain, String key, int page, String algorithm) {
+        var feature = domain.deepCopy();
+        feature.getAsJsonObject("identity").addProperty("rule_key", key);
+        feature.addProperty("level", 2);
+        feature.addProperty("source_page", page);
+        feature.addProperty("execution_algorithm", algorithm);
+        return feature;
+    }
+
     public static CampaignStorageService.CampaignView create(CampaignStorageService service, String name) {
         return create(service, name, BundledCampaignRules.STANDARD);
     }

@@ -15,7 +15,7 @@ producer、输入和消费接点，不建立第二个施法栈、效果栈、时
 
 ## 当前证据与职责边界
 
-现行 `Schema2SpellRules.prepare/spend` 接受生命领域一级 Bless/Cure Wounds，以及单职业
+现行 `Schema2SpellRules.prepare/spend` 接受一至二级生命领域牧师的 Bless/Cure Wounds，以及单职业
 Wizard 1—5 级已学且已准备的 Shield/Counterspell；`Schema2WizardSpellbookRules` 拥有
 真实学习、准备及长休标记；`Schema2ActionFlowRules.beginCast/applySpell` 连接付款、窗口、
 具体效果与 Ready。另有[有限 Burning Hands](../../rules/schema-2-spell-save-damage.md)

@@ -85,7 +85,8 @@ START 遇到已经零 HP 但仍持物的非战斗状态明确拒绝；本入口�
 | `DROP_PRONE` | 存活且 HP 大于零的规则角色可在本人 ACTIVE 回合或 EXPLORATION 主动卧倒，花费为零。受惊首回合、已经倒地或存在未决行动时拒绝。 |
 | `STAND_UP` | ACTIVE 本人回合清除倒地、消费速度的一半；半尺预算使 25 尺速度精确消费 12.5 尺。EXPLORATION 以独立六秒活动起身并推进场景时间，尚未死亡的倒地规则角色起身前不能离场。怪物姿态随它的实例转场。 |
 | `END_TURN` | 关闭未完成的攻击序列，移除未消费的动作如潮额度并清除其回合标记，解除刚结束首回合者的受惊限制。轮到下一名参与者时，按其状态更新预算及反应，结算必要的死亡豁免。 |
-| `CAST` | 仅一级单职业生命领域的始终准备 Bless/Cure Wounds；真实组件、完整目标、action 与共享一级位通过首 RNG/写入前预检，成本与后果同事务接受。 |
+| `CAST` | 一至二级单职业生命领域牧师的始终准备 Bless/Cure Wounds；真实组件、完整目标、action 与共享一级位通过首 RNG/写入前预检，成本与后果同事务接受。 |
+| `PRESERVE_LIFE` / `TURN_UNDEAD` | 二级生命牧师持圣徽使用一个普通动作及一次共享次数。前者校验多目标的全部治疗量，后者让范围内所有能见或能听的亡灵各作感知豁免。[引导神力](schema-2-channel-divinity.md) |
 | `END_CONCENTRATION` | 没有活动动作流时主动结束本人专注，不消费 action，可在他人回合执行。 |
 | `END_COMBAT` | 无活动动作流及待到期 Shield／Ready 时，收束当前轮六秒，移除未消费的动作如潮额度并转为 `EXPLORATION`。保留角色、位置、倒地姿态、存续效果、独立原因及历史。 |
 | `READY_ATTACK` / `READY_MOVE` / `READY_SPELL` | 用 action 准备真实响应；保持法术先支付成本并占用专注。触发后 `RELEASE_READY` 消费 reaction；详见施法合同。 |

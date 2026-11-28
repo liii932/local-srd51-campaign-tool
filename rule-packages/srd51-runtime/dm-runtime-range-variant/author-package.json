@@ -1,14 +1,14 @@
 {
   "author_schema_version": 2,
   "module_key": "dm_runtime_range_variant",
-  "release_version": "4",
+  "release_version": "5",
   "package_display_name": "DM shortbow range example",
   "role": "extension",
   "dependencies": [
-    {"module_key": "srd51_characters", "supported_versions": ["17"]},
-    {"module_key": "dm_runtime_house_rules", "supported_versions": ["31"]}
+    {"module_key": "srd51_characters", "supported_versions": ["18"]},
+    {"module_key": "dm_runtime_house_rules", "supported_versions": ["33"]}
   ],
-  "compatible_combinations": [{"srd51_characters": "17", "dm_runtime_house_rules": "31"}],
+  "compatible_combinations": [{"srd51_characters": "18", "dm_runtime_house_rules": "33"}],
   "load_order_constraints": [],
   "files": [{"kind": "changes", "path": "changes.json"}]
 }

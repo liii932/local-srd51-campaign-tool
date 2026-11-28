@@ -1,6 +1,7 @@
 package com.dndtool.service.storage;
 
 import com.dndtool.service.*;
+import com.dndtool.service.Schema2CombatRules.SceneGrid;
 import com.dndtool.service.storage.CampaignDomainData.Character;
 import com.google.gson.*;
 import java.util.*;
@@ -242,9 +243,10 @@ public final class CampaignSpaceCommands {
             UUID operation, Schema2CombatState.Command command, IntUnaryOperator dice, Set<UUID> retainedOperations) {
         var previous = before.combats().stream().filter(h -> h.current().combatId().equals(scene)).findFirst().orElse(null);
         var records = CampaignDomainValidation.records(before).stream().filter(r -> { Position p = position(before, r.initial().characterId()); return p != null && p.space().equals(Ref.scene(scene)); }).toList();
+        var local = before.space().scene(scene);
         var result = new CampaignDomainEngine().executeScene(before.material().restore().projection(), records, previous,
                 UUID.fromString(campaign), scene, before.space().clock(Ref.scene(scene)).second(), operation,
-                command, Map.of(), dice, retainedOperations);
+                command, Map.of(), dice, retainedOperations, new SceneGrid(local.width(), local.height()));
         return applyScene(before, scene, result);
     }
     private static CampaignDomainData.State sceneRoster(String campaign, CampaignDomainData.State before, CampaignDomainData.State after,
@@ -266,9 +268,10 @@ public final class CampaignSpaceCommands {
             }
         } }
         var command = previous == null ? Schema2CombatState.Command.openScene(characters, monsters) : Schema2CombatState.Command.sceneRoster(characters, monsters);
+        var local = after.space().scene(scene);
         var result = new CampaignDomainEngine().executeScene(after.material().restore().projection(), records, previous,
                 UUID.fromString(campaign), scene, after.space().clock(Ref.scene(scene)).second(), operation,
-                command, arrivals, dice, retainedOperations);
+                command, arrivals, dice, retainedOperations, new SceneGrid(local.width(), local.height()));
         return applyScene(after, scene, result);
     }
     public static CampaignDomainData.State applyScene(CampaignDomainData.State before, UUID sceneId, CampaignDomainEngine.CombatResult result) {
@@ -344,6 +347,8 @@ public final class CampaignSpaceCommands {
             boolean affected = battle.combatants().stream().anyMatch(c -> ids.contains(c.characterId())); if (!affected) continue;
             if (battle.status() == Schema2CombatState.Status.ACTIVE || battle.activeFlow() != null
                     || battle.ongoingEffects().stream().anyMatch(e -> e.status() == Schema2CombatState.EffectStatus.ACTIVE && (ids.contains(e.casterId()) || e.targets().stream().anyMatch(ids::contains)))
+                    || battle.monsters().stream().anyMatch(m -> m.turned() != null
+                            && (ids.contains(m.monsterId()) || ids.contains(m.turned().casterId())))
                     || battle.shields().stream().anyMatch(e -> e.status() == Schema2CombatState.EffectStatus.ACTIVE && ids.contains(e.actorId()))
                     || battle.monsterRests().stream().anyMatch(r -> ids.contains(r.monsterId()) && r.status() == Schema2CombatState.MonsterRestStatus.ACTIVE)
                     || battle.concentrationHolders().stream().anyMatch(h -> ids.contains(h.actorId())))

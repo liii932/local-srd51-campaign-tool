@@ -1,5 +1,5 @@
 {
-  "members": ["srd51_runtime@15", "srd51_characters@17", "srd51_magic@21", "dm_runtime_house_rules@31", "dm_runtime_monster_variant@8"],
+  "members": ["srd51_runtime@16", "srd51_characters@18", "srd51_magic@22", "dm_runtime_house_rules@33", "dm_runtime_monster_variant@9"],
   "driver": "BundledSrd51Scenarios",
   "cases": ["monster-melee-variant"]
 }

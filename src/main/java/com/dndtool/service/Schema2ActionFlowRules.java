@@ -297,7 +297,7 @@ final class Schema2ActionFlowRules {
         // Every potentially reacting monster needs a complete reach and attack reader before any path prefix.
         for (MonsterInstance monster : b.monsters()) {
             Combatant candidate = actor(b, monster.monsterId());
-            if (!a.disengaged() && !monster.dead() && candidate.side() != a.side() && candidate.reactionAvailable()) {
+            if (!a.disengaged() && !monster.dead() && monster.turned() == null && candidate.side() != a.side() && candidate.reactionAvailable()) {
                 for (MonsterActionEntry entry : Schema2MonsterRules.opportunityAttacks(roster, monster))
                     prepareMonsterOnHit(roster, b, source, entry.actionProfile().attackProfile().onHit());
             }
@@ -305,8 +305,11 @@ final class Schema2ActionFlowRules {
         require(!path.isEmpty()&&path.size()<=64,"S2_COMBAT_PATH");
         int speed = combat.speed(roster,b,source);
         int allowance = readied ? 2 * speed : turnMovementRemaining(roster, a, speed, drag);
-        require(movementCost(a, path.size() * 5) <= allowance, "S2_COMBAT_MOVEMENT_ALLOWANCE");
+        int pathCost = movementCost(a, path.size() * 5);
+        require(pathCost <= allowance, "S2_COMBAT_MOVEMENT_ALLOWANCE");
         require(pathAvailable(b, source, path, drag, 0, knownPositions), "S2_COMBAT_PATH");
+        require(Schema2TurnUndeadRules.pathAllowed(combat, roster, b, source, path, pathCost, knownPositions),
+                "S2_TURN_UNDEAD_PATH");
         // Every currently equipped weapon and every acquisition feature was exhaustively checked by the shared root preflight.
         prepareTargetHealth(roster,b,source);
     }
@@ -863,7 +866,7 @@ final class Schema2ActionFlowRules {
         private void applyDamage(UUID frame, UUID target, int amount, boolean critical) {
             Context destination = roster.get(target);
             if (destination == null) {
-                b=Schema2MonsterRules.damage(b,target,amount);
+                b=Schema2MonsterRules.damage(b,target,amount,facts);
                 if (targetHp(target)==0) interruptMovement(target);
             } else {
                 var result=health.applyDamage(destination.material(),destination.character(),amount,critical);
@@ -955,6 +958,10 @@ final class Schema2ActionFlowRules {
                 UUID movingActor=m.actorId();
                 if(allowance<stepCost || m.drag()==null && (actor.position().distanceFeet(next)!=5
                         || b.combatants().stream().anyMatch(v->!v.characterId().equals(movingActor)&&v.position().equals(next)))) {
+                    stopMovement(id,"SUFFIX_UNAVAILABLE");return;
+                }
+                if (!Schema2TurnUndeadRules.stepAllowed(b, movingActor, actor.position(), next,
+                        roster.values().iterator().next().sceneGrid())) {
                     stopMovement(id,"SUFFIX_UNAVAILABLE");return;
                 }
                 UUID carried=m.drag()==null?null:m.drag().targetId();
@@ -1239,7 +1246,7 @@ final class Schema2ActionFlowRules {
             boolean monster = !roster.containsKey(id);
             if(monster&&trigger.kind()!=TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE)continue;
             Combatant actor=actor(b,id);
-            if(!actor.reactionAvailable()||!Schema2MonsterRules.living(roster,b,id))continue;
+            if(!actor.reactionAvailable()||Schema2TurnUndeadRules.active(b,id)!=null||!Schema2MonsterRules.living(roster,b,id))continue;
             List<ReactionOption> options=new ArrayList<>();
             if(trigger.kind()==TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE) {
                 if (id.equals(trigger.targetId())) continue;

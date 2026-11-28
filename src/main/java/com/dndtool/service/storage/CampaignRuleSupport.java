@@ -51,7 +51,7 @@ public final class CampaignRuleSupport {
         var fighter = context.rule("character.class", "class.fighter");
         var cleric = context.rule("character.class", "class.cleric");
         var wizard = context.rule("character.class", "class.wizard");
-        var bounds = new HashMap<>(Map.of(fighter, 6, cleric, 1, wizard, 5));
+        var bounds = new HashMap<>(Map.of(fighter, 6, cleric, 2, wizard, 5));
         RuleIdentity rogue = context.initialClasses().contains("rogue") ? context.rule("character.class", "class.rogue") : null;
         if (rogue != null) bounds.put(rogue, 2);
         var progressions = validateGrowth(rules, bounds);
@@ -63,8 +63,10 @@ public final class CampaignRuleSupport {
         if (enabled(rules, FinalSubclass.class).stream().anyMatch(row -> row.definition().ownerClass().equals(cleric)
                 && !row.identity().equals(lifeSubclass))) throw unsupported("LIFE_SUBCLASS");
         validateFeatures(rules, progressions.get(fighter), rogue == null ? null : progressions.get(rogue), life, prepared);
+        int clericMaximum = progressions.get(cleric).supportedMaximumLevel();
         int wizardMaximum = progressions.get(wizard).supportedMaximumLevel();
-        validateCantrips(projection, cleric, wizard, wizardMaximum);
+        validateLifeGrowth(rules, life, clericMaximum);
+        validateCantrips(projection, cleric, wizard, clericMaximum, wizardMaximum);
         validateSpells(projection, life, prepared, wizardMaximum);
         validateCreation(context);
         return context;
@@ -109,7 +111,8 @@ public final class CampaignRuleSupport {
             var definition = row.definition();
             if (definition.kind() == FeatureKind.OPTION && definition.executionMode() != FeatureExecution.AUTOMATIC)
                 continue;
-            if (row.identity().equals(life.requiredFeature()) || row.identity().equals(wizard.requiredFeature()))
+            if (row.identity().equals(life.requiredFeature()) || row.identity().equals(wizard.requiredFeature())
+                    || channelDivinityAlgorithm(definition.executionAlgorithm()))
                 continue;
             if (ROGUE_EXPERTISE_ALGORITHM.equals(definition.executionAlgorithm())
                     || ROGUE_SNEAK_ATTACK_ALGORITHM.equals(definition.executionAlgorithm())
@@ -145,6 +148,26 @@ public final class CampaignRuleSupport {
             throw unsupported("ROGUE_FEATURES");
     }
 
+    private static void validateLifeGrowth(List<FinalRule> rules, SpellcastingDefinition life, int clericMaximum) {
+        var features = enabled(rules, FinalFeature.class).stream().map(FinalFeature::definition)
+                .filter(feature -> channelDivinityAlgorithm(feature.executionAlgorithm())).toList();
+        boolean channelResource = enabled(rules, FinalResource.class).stream()
+                .anyMatch(row -> CLERIC_CHANNEL_DIVINITY_RESOURCE.equals(row.identity()));
+        if (clericMaximum == 1) {
+            if (!features.isEmpty() || channelResource) throw unsupported("CHANNEL_DIVINITY");
+            return;
+        }
+        if (features.size() != 2 || !channelResource || features.stream().anyMatch(feature ->
+                !feature.owner().equals(CLERIC_TURN_UNDEAD_ALGORITHM.equals(feature.executionAlgorithm())
+                        ? life.ownerClass() : life.requiredSubclass()))
+                || !features.stream().map(FeatureDefinition::executionAlgorithm).collect(Collectors.toSet())
+                        .equals(Set.of(CLERIC_TURN_UNDEAD_ALGORITHM, LIFE_PRESERVE_LIFE_ALGORITHM)))
+            throw unsupported("CHANNEL_DIVINITY");
+        if (enabled(rules, FinalResource.class).stream().noneMatch(row -> row.identity().equals(life.slotResource())
+                && CLERIC_RANK_ONE_SLOT_PROFILE.equals(row.definition().maximumProfile())))
+            throw unsupported("LIFE_SLOT_CAPACITY");
+    }
+
     private static void validateSpells(ProductionSchema2Projection projection, SpellcastingDefinition life,
             WizardSpellcastingDefinition wizard, int maximumLevel) {
         var spells = enabled(projection.projection().rules(), FinalSpell.class).stream().map(FinalSpell::definition)
@@ -168,7 +191,7 @@ public final class CampaignRuleSupport {
     }
 
     private static void validateCantrips(ProductionSchema2Projection projection, RuleIdentity cleric,
-            RuleIdentity wizard, int wizardMaximum) {
+            RuleIdentity wizard, int clericMaximum, int wizardMaximum) {
         var profiles = enabled(projection.projection().rules(), FinalClassCantrips.class).stream()
                 .map(row -> row.definition().ownerClass()).toList();
         if (profiles.size() != 2 || !Set.copyOf(profiles).equals(Set.of(cleric, wizard))) throw unsupported("CANTRIP_OWNER");
@@ -177,7 +200,7 @@ public final class CampaignRuleSupport {
             boolean isWizard = owner.equals(wizard);
             String executable = isWizard ? FIRE_BOLT_ALGORITHM : SACRED_FLAME_ALGORITHM;
             if (profile.definition().knownCount(1) != 3
-                    || profile.options().size() < Math.max(4, profile.definition().knownCount(isWizard ? wizardMaximum : 1))
+                    || profile.options().size() < Math.max(4, profile.definition().knownCount(isWizard ? wizardMaximum : clericMaximum))
                     || profile.options().stream().map(spell -> spell.identity().ruleKey()).distinct().count() != profile.options().size()
                     || profile.options().stream().anyMatch(spell -> spellLevel(spell.algorithm()) != 0
                             || !spell.algorithm().contains("_METADATA_") && !executable.equals(spell.algorithm())))

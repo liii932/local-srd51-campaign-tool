@@ -1109,7 +1109,8 @@
     return {type: 'scene.Command', kind, actorId, targetId: null, itemId: null, path: [], deployments: [], tieBreakOrder: [],
       flowKey: null, leafKey: null, windowKey: null, opportunityKey: null, castInput: null, readyInput: null, readyKey: null,
       zoneInput: null, zoneKey: null, healthInput: null, seconds: '0', monsterDeployments: [], breathInput: null,
-      monsterRestInput: null, meleeInput: null, dragInput: null, monsterAttackInput: null, observationCell: null, opening: null};
+      monsterRestInput: null, meleeInput: null, dragInput: null, monsterAttackInput: null, observationCell: null, opening: null,
+      healingAllocations: []};
   }
   function sendCombat(battle, command, expected = focusToken()) {
     if (!battle || battle.combatId !== focusedBattle()?.combatId || expected.generation !== focusToken().generation) {
@@ -1166,20 +1167,25 @@
         table(order, ['参与者', '先攻', '选用原骰与修正', '掷骰来源', '开场状态'], initiativeRows(battle));
       }
       const grabbed = new Set(liveGrapples(battle).map(grapple => grapple.targetId));
+      const monsters = new Map(battle.monsters.map(monster => [monster.monsterId, monster]));
       table(box, ['参与者', '格位', '阵营', '姿态', '剩余移动', '普通动作', '附赠动作', '反应', '攻击动作'], battle.combatants.map(actor => {
         const budget = history.turnBudgets?.[actor.characterId];
+        const turned = monsters.get(actor.characterId)?.turned;
         return [personName(actor.characterId), `${actor.position.x}, ${actor.position.y}`, actor.side,
           (actor.prone ? '倒地' : '站立') + (grabbed.has(actor.characterId) ? ' · 受擒（速度 0）' : '')
             + (budget?.surprised ? ' · 受惊（至首回合结束）' : ''),
           budget ? `${budget.movementRemainingHalfFeet / 2} 尺` : '—', budget?.actionsRemaining ?? '—', budget?.bonusActionsRemaining ?? '—',
-          budget ? (budget.surprised ? '受惊时不可用' : budget.reactionAvailable ? '可用' : '已用') : '—',
+          budget ? (turned ? '受驱散时不可用' : budget.surprised ? '受惊时不可用' : budget.reactionAvailable ? '可用' : '已用') : '—',
           actor.sequence ? `已攻击 ${actor.sequence.performed}/${actor.sequence.limit} · 剩余 ${actor.sequence.limit - actor.sequence.performed - actor.sequence.forfeited}${actor.sequence.forfeited ? ` · 已放弃 ${actor.sequence.forfeited}` : ''}` : '未开始'];
       }));
       renderGrapples(box, battle, executing);
       renderObservation(box, battle);
       for (const effect of battle.ongoingEffects || []) text(box, 'p', `效果：${ruleName(effect.spell || effect.rule)} · ${effect.status === 'ACTIVE' ? '生效' : '已结束'}`);
       for (const zone of battle.environmentZones || []) if (!zone.endedOperationId) text(box, 'p', `环境区域：${ruleName(zone.rule)} · 中心 ${zone.center.x}, ${zone.center.y}`);
-      for (const monster of battle.monsters || []) text(box, 'p', `${ruleName(monster.monster)} · 生命值 ${monster.hitPoints}${monster.dead ? ' · 已死亡' : ''}`);
+      for (const monster of battle.monsters) {
+        const name = personName(monster.monsterId), type = ruleName(monster.monster);
+        text(box, 'p', `${name === type ? name : `${name} · ${type}`} · 生命值 ${monster.hitPoints}${monster.dead ? ' · 已死亡' : monster.turned ? ' · 被驱散' : ''}`);
+      }
       const monsterAttack = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.monsterAttack);
       if (monsterAttack) text(box, 'p', monsterAttackResult(monsterAttack), 'monster-attack-result');
       const shot = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.rangedAttack && !attack.monsterAttack);
@@ -1204,6 +1210,17 @@
           const after = cost.after.resources.find(resource => ruleValue(resource.identity) === ruleValue(cost.resource));
           text(box, 'p', `${personName(secondWind.command.actorId)} · 最近回气（附赠动作）：d10=${die} + 战士等级 ${result.rolledAmount - die} = ${result.rolledAmount}；实际恢复 ${result.appliedAmount}，生命值 ${healing.before.hitPoints} → ${healing.after.hitPoints}；使用次数 ${before.current} → ${after.current}/${after.maximum}`, 'second-wind-result');
         }
+      }
+      const preserveLife = history.events?.findLast(event => event.command.kind === 'PRESERVE_LIFE');
+      if (preserveLife) {
+        const amounts = preserveLife.command.healingAllocations.map(target => `${personName(target.targetId)} 恢复 ${target.amount}`);
+        text(box, 'p', `${personName(preserveLife.command.actorId)} · 维持生命 · ${amounts.join(' · ')}`, 'preserve-life-result');
+      }
+      const turnUndead = history.events?.findLast(event => event.command.kind === 'TURN_UNDEAD');
+      if (turnUndead) {
+        const saves = turnUndead.resolution.turnUndeadSaves.map(({targetId, check, sawCaster, heardCaster}) =>
+          `${personName(targetId)} · ${[sawCaster ? '看见祈祷者' : '', heardCaster ? '听见祈祷' : ''].filter(Boolean).join('、')} · 感知豁免 d20=${check.firstD20}${check.blessingD4 != null ? ` + d4=${check.blessingD4}` : ''} · ${check.total} 对 DC ${check.difficultyClass} · ${check.success ? '豁免成功' : '被驱散'}`);
+        text(box, 'p', `${personName(turnUndead.command.actorId)} · 驱散亡灵 · ${saves.length ? saves.join('；') : '范围内没有符合条件的亡灵'}`, 'turn-undead-result');
       }
       const latest = history.events?.at(-1);
       if (latest?.resolution?.rolls && latest.command.kind !== 'SECOND_WIND') text(box, 'p', `本次骰子：${latest.resolution.rolls.map(roll => `${roll.purpose} d${roll.sides}=${roll.value}`).join('；')}`);
@@ -1406,20 +1423,50 @@
     if (stealthGroups.length || initiativeGroups.length)
       command.opening = {type: 'scene.OpeningInput', stealthGroups, initiativeGroups};
   }
+  function refreshPreserveLife(battle, history, enabled) {
+    const panel = byId('domain-preserve-life'), list = byId('domain-healing-targets');
+    const targets = enabled ? Object.entries(history.preserveLifeTargets) : [];
+    const key = enabled ? JSON.stringify([battle.combatId, battle.version, battle.activeOrdinal, targets]) : '';
+    panel.hidden = panel.disabled = !enabled;
+    if (list.dataset.selection === key) return;
+    list.dataset.selection = key;
+    list.replaceChildren();
+    for (const [targetId, maximum] of targets) {
+      const label = text(list, 'label', `${personName(targetId)}（最多 ${maximum}）`);
+      const input = document.createElement('input');
+      Object.assign(input, {type: 'number', min: '0', max: String(maximum), step: '1', value: '0', name: 'healingAmount'});
+      input.dataset.targetId = targetId;
+      label.append(input);
+    }
+  }
+  function healingAllocations(limit) {
+    const inputs = [...byId('domain-healing-targets').querySelectorAll('input')];
+    const allocations = inputs.filter(input => input.valueAsNumber > 0)
+      .map(input => ({type: 'scene.HealingAllocation', targetId: input.dataset.targetId, amount: String(input.valueAsNumber)}));
+    const total = allocations.reduce((sum, target) => sum + Number(target.amount), 0);
+    byId('domain-healing-total').textContent = `已分配 ${total} / ${limit} 点`;
+    return total >= 1 && total <= limit && inputs.every(input => input.validity.valid) ? allocations : null;
+  }
   function refreshCombatForm() {
     const form = byId('domain-combat'), battle = battleFor(form.elements.combatId.value);
     const monster = battle?.monsters.find(m => m.monsterId === form.elements.actorId.value);
     const nimble = monster && ruleFromValue(ruleValue(monster.monster))?.nimbleEscape;
-    const surprised = battleHistory(form.elements.combatId.value)?.turnBudgets?.[battle?.initiative[battle?.activeOrdinal]?.characterId]?.surprised;
+    const history = battleHistory(form.elements.combatId.value);
+    const activeActor = battle?.initiative[battle.activeOrdinal]?.characterId;
+    const surprised = history?.turnBudgets?.[activeActor]?.surprised;
+    const activeSelected = form.elements.actorId.value === activeActor;
     const exploration = ['DROP_PRONE', 'STAND_UP', 'EXPLORATION_MOVE', 'EXPLORATION_ADVANCE_TIME', 'END_CONCENTRATION', 'REENTER_COMBAT'];
     const actions = battle?.status === 'EXPLORATION' ? exploration : battle?.status === 'ACTIVE'
       ? [...combatActions.keys()].filter(kind => !kind.startsWith('EXPLORATION_') && kind !== 'REENTER_COMBAT'
         && (kind !== 'ACTION_SURGE' || battleHistory(battle.combatId)?.actionSurgeAvailable)
+        && (kind !== 'TURN_UNDEAD' || activeSelected && history?.turnUndeadAvailable)
+        && (kind !== 'PRESERVE_LIFE' || activeSelected && Object.keys(history?.preserveLifeTargets || {}).length)
         && (!kind.startsWith('CUNNING_') || battleHistory(battle.combatId)?.cunningActions?.includes(kind))
         && (!kind.startsWith('NIMBLE_') || nimble) && (!surprised || ['END_TURN', 'END_COMBAT', 'END_CONCENTRATION'].includes(kind))) : [];
     options(form.elements.kind, actions, kind => combatActions.get(kind));
     form.elements.kind.disabled = actions.length === 0;
     const kind = form.elements.kind.value;
+    refreshPreserveLife(battle, history, kind === 'PRESERVE_LIFE');
     if (battle?.status === 'EXPLORATION') {
       const occupants = battle.combatants.filter(actor => roster().some(character => character.id === actor.characterId)
         || (kind === 'STAND_UP' && actor.prone && battle.monsters.some(monster => monster.monsterId === actor.characterId && !monster.dead)));
@@ -1440,7 +1487,8 @@
       return `${personName(drag ? grapple.targetId : grapple.grapplerId)} · ${locationName(grapple.hand)}`;
     });
     form.querySelector('button').disabled = actions.length === 0 || pending || (kind === 'REENTER_COMBAT' && battle.combatants.length < 2)
-      || (replacement && (!sequence || sequence.closed)) || ((drag || escape) && !grapples.length);
+      || (replacement && (!sequence || sequence.closed)) || ((drag || escape) && !grapples.length)
+      || (kind === 'PRESERVE_LIFE' && !healingAllocations(history.preserveLifeLimit));
     byId('domain-combat-note').textContent = pending ? '请先在上方处理反应或继续结算，再进行下一次行动。'
       : !battle ? '请先安排参与者并开始战斗。' : battle.status === 'ENDED' ? '此场景已关闭，可以开始新的战斗。'
       : surprised && kind === 'END_TURN' ? '当前行动者受惊。结束其首个回合后，即可在本轮余下的时间使用反应。'
@@ -1457,6 +1505,8 @@
       : drag ? (grapples.length ? '两条路径须逐格对应。被拖带者至少小两个体型级别时可按原速拖带，其余情况速度减半。' : '该行动者当前未擒抱其他生物。')
       : kind === 'ACTION_SURGE' ? '消耗一次动作如潮，本回合获得一个额外普通动作。完成短休或长休后恢复次数。'
       : kind === 'SECOND_WIND' ? '战士消耗本回合的一次附赠动作和一次回气，恢复 1d10＋战士等级的生命值。回气次数在短休或长休后恢复。'
+      : kind === 'PRESERVE_LIFE' ? `使用一次动作和一次引导神力，在 30 尺内分配最多 ${history.preserveLifeLimit} 点治疗，每个目标最多恢复到生命值上限的一半。`
+      : kind === 'TURN_UNDEAD' ? '使用一次动作和一次引导神力。30 尺内看得见你或听得到你的亡灵各做一次感知豁免。'
       : kind === 'DROP_PRONE' ? (battle.status === 'EXPLORATION' ? '角色可在探索中主动卧倒，不推进场景时钟。' : '角色可在本人回合主动卧倒，保留动作、反应与移动力。')
       : kind === 'STAND_UP' ? (battle.status === 'EXPLORATION' ? '倒地生物在探索中起身会推进场景时钟 6 秒。' : '倒地生物在本人回合起身时，消耗等于当前速度一半的移动力。')
       : kind === 'MOVE' ? (actor?.prone ? '倒地时每格匍匐消耗 10 尺移动力。' : '每格消耗 5 尺移动力。可一次填写连续路径，离开敌人触及时在跨格前处理借机反应。')
@@ -2224,6 +2274,11 @@
     if (!battle) { message('请先开始战斗。'); return; }
     const drag = values.kind === 'DRAG_GRAPPLE';
     const value = baseCombat(drag ? 'MOVE' : values.kind, values.actorId);
+    if (values.kind === 'PRESERVE_LIFE') {
+      const allocations = healingAllocations(battleHistory(values.combatId)?.preserveLifeLimit);
+      if (!allocations) { message('请重新核对目标及治疗点数。'); return; }
+      value.healingAllocations = allocations;
+    }
     if (values.kind === 'ATTACK') { value.targetId = values.targetId || null; value.itemId = values.itemId || null; }
     if (replacementKinds.includes(values.kind)) {
       const actor = battle.combatants.find(actor => actor.characterId === values.actorId);
@@ -2389,6 +2444,7 @@
   });
   for (const select of document.querySelectorAll('.combat-choice')) select.addEventListener('change', refreshCombatActors);
   byId('domain-combat').elements.kind.addEventListener('change', refreshCombatForm);
+  byId('domain-healing-targets').addEventListener('input', refreshCombatForm);
   const monsterForm = byId('domain-monster');
   monsterForm.elements.kind.addEventListener('change', () => refreshMonsterForm(monsterForm));
   byId('domain-combat').elements.targetId.addEventListener('change', refreshCombatForm);

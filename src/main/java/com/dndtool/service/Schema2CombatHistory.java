@@ -85,6 +85,7 @@ public final class Schema2CombatHistory {
             validateCantripResults(e);
             validateSneakAttackTransition(e);
             validateRangedAttackTransition(e);validateOpeningTransition(e);validateObservationTransition(e);validateAttackObservationTransition(e);
+            Schema2TurnUndeadRules.validateTransition(e);
             require(e.resolution().rolls().size()<=512&&e.resolution().facts().size()<=512&&e.command().path().size()<=64&&e.command().deployments().size()<=MAX_COMBATANTS&&e.command().tieBreakOrder().size()<=MAX_COMBATANTS);
             for(Roll r:e.resolution().rolls()) {uuid(r.subjectId());require(token(r.purpose())&&r.sides()>=2&&r.sides()<=20&&r.value()>=1&&r.value()<=r.sides());}
             for(CombatFact f:e.resolution().facts())require(token(f.kind())&&(f.reason()==null||token(f.reason())));
@@ -96,8 +97,10 @@ public final class Schema2CombatHistory {
     private static void validateCastResults(Event event) {
         boolean secondWind = event.command().kind() == Kind.SECOND_WIND;
         boolean actionSurge = event.command().kind() == Kind.ACTION_SURGE;
+        boolean channel = Schema2ChannelDivinityRules.handles(event.command().kind());
         if (secondWind) validateSecondWindResults(event);
         if (actionSurge) validateActionSurgeResults(event);
+        if (channel) validateChannelDivinityResults(event);
         Map<UUID,CastAttempt> retained=new HashMap<>();
         if(event.before()!=null)for(Flow flow:event.before().flows())for(CastAttempt cast:flow.casts())require(retained.put(cast.frameKey(),cast)==null);
         List<CastAttempt> created=new ArrayList<>(),completedHealing=new ArrayList<>();Set<UUID> seen=new HashSet<>();
@@ -117,7 +120,7 @@ public final class Schema2CombatHistory {
             if(!cast.healingDice().isEmpty()&&(old==null||old.healingDice().isEmpty()))completedHealing.add(cast);
         }
         require(retained.isEmpty());
-        List<HealthChange> changes = secondWind || actionSurge ? List.of() : event.resolution().healthChanges();
+        List<HealthChange> changes = secondWind || actionSurge || channel ? List.of() : event.resolution().healthChanges();
         List<HealthChange> costs=changes.stream().filter(c->c.resource()!=null).toList();
         require(created.size()==costs.size());Set<UUID> costFrames=new HashSet<>();
         for(CastAttempt cast:created) {
@@ -214,6 +217,53 @@ public final class Schema2CombatHistory {
             var after = Schema2MonsterRules.instance(event.after(),target);
             require(after.hitPoints()==Math.max(0,before.hitPoints()-amount));
         }
+    }
+
+    private static void validateChannelDivinityResults(Event event) {
+        Command command = event.command();
+        UUID actor = command.actorId();
+        Battle before = event.before();
+        Resolution result = event.resolution();
+        require(before != null && before.status() == Status.ACTIVE && before.activeFlow() == null
+                && actor.equals(before.activeActor()) && !before.surprised(actor)
+                && before.flows().equals(event.after().flows()) && before.turnNumber() == event.after().turnNumber()
+                && !result.healthChanges().isEmpty() && result.ammunitionUses().isEmpty());
+        Combatant caster = member(before, actor);
+        require(caster.actionAvailable() && before.combatants().stream()
+                .map(c -> c.characterId().equals(actor) ? c.spendAction() : c).toList().equals(event.after().combatants()));
+        UUID reference = Schema2ChannelDivinityRules.reference(event.operationId());
+        HealthChange cost = result.healthChanges().getFirst();
+        require(reference.equals(cost.frameKey()) && actor.equals(cost.characterId()) && cost.before().level() == 2
+                && cost.before().hitPoints() > 0 && Schema2FeatureSupport.isClericChannelDivinityResource(cost.resource())
+                && cost.resourceAmount() == 1 && result.facts().contains(new CombatFact(command.kind().name(), actor, reference, null)));
+        if (command.kind() == Kind.TURN_UNDEAD) {
+            require(result.healthChanges().size() == 1);
+            return;
+        }
+        require(result.rolls().isEmpty() && result.turnUndeadSaves().isEmpty()
+                && command.healingAllocations().stream().mapToInt(HealingAllocation::amount).sum()
+                    <= Schema2ChannelDivinityRules.MAX_HEALING_POOL);
+        var expectedMonsters = new ArrayList<>(before.monsters());
+        int nextChange = 1;
+        for (var allocation : command.healingAllocations()) {
+            UUID target = allocation.targetId();
+            int amount = allocation.amount();
+            require(caster.position().distanceFeet(member(before, target).position()) <= 30);
+            if (Schema2MonsterRules.isMonster(before, target)) {
+                var monster = Schema2MonsterRules.instance(before, target);
+                require(!monster.dead());
+                expectedMonsters.set(before.monsters().indexOf(monster), monster.withHitPoints(monster.hitPoints() + amount));
+            } else {
+                require(nextChange < result.healthChanges().size());
+                var change = result.healthChanges().get(nextChange++);
+                require(target.equals(change.characterId()) && reference.equals(change.frameKey()) && change.healing()
+                        && change.damageAmount() == amount && change.after().hitPoints() == change.before().hitPoints() + amount
+                        && change.after().hitPoints() <= change.before().maximumHitPoints() / 2
+                        && change.healthResult().equals(new Schema2CharacterRuntime.HealthResult(List.of(), null, null, amount, amount))
+                        && (!target.equals(actor) || change.before().equals(cost.after())));
+            }
+        }
+        require(nextChange == result.healthChanges().size() && expectedMonsters.equals(event.after().monsters()));
     }
 
     private static void validateSecondWindResults(Event event) {
@@ -1006,6 +1056,11 @@ public final class Schema2CombatHistory {
         if(b.status()==Status.ENDED)require(holders.isEmpty()&&b.activeFlow()==null&&b.ongoingEffects().stream().allMatch(e->e.status()==EffectStatus.ENDED)&&b.shields().stream().allMatch(e->e.status()==EffectStatus.ENDED)&&b.readyPreparations().stream().noneMatch(r->r.status()==ReadyStatus.ARMED||r.status()==ReadyStatus.PREPARING)&&b.environmentZones().stream().allMatch(z->z.endedOperationId()!=null)&&b.suppressionCauses().stream().allMatch(c->c.releasedOperationId()!=null));
     }
     private static void validateCommand(Command c) {
+        if (Schema2ChannelDivinityRules.handles(c.kind())) {
+            uuid(c.actorId());
+            require(Schema2ChannelDivinityRules.validCommand(c));
+            return;
+        }
         require(c.opening() == null || Schema2ObservationRules.openingHide(c.kind()));
         if (c.kind() == Kind.SET_OBSERVATION_CELL) {
             require(c.observationCell() != null && Command.setObservationCell(c.observationCell()).equals(c)
@@ -1113,6 +1168,7 @@ public final class Schema2CombatHistory {
         for(var m:state.monsters()) {
             require(m.monsterId()!=null&&m.monsterId().version()==4&&m.monsterId().variant()==2&&ids.add(m.monsterId())
                     &&validRule(m.monster(),"adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&m.dead()==(m.hitPoints()==0)&&m.actionUses().size()<=16);
+            require(Schema2TurnUndeadRules.validStatus(m, characters));
             Set<EntryIdentity> actions=new HashSet<>();for(var a:m.actionUses())require(validAction(a.action())&&a.action().rule().equals(m.monster())&&actions.add(a.action()));
         }
         require(state.monsterRests().size()<=128);Set<UUID> rests=new HashSet<>(),resting=new HashSet<>();
@@ -1199,7 +1255,9 @@ public final class Schema2CombatHistory {
         Command command = event.command();
         long count = 1L + command.path().size() + command.deployments().size() + command.tieBreakOrder().size()
                 + command.monsterDeployments().size() + event.dependencies().size() + event.characterOperations().size()
-                + event.resolution().rolls().size() + event.resolution().facts().size();
+                + event.resolution().rolls().size() + event.resolution().facts().size()
+                + 2L * event.resolution().turnUndeadSaves().size();
+        count += command.healingAllocations().size();
         if (command.castInput() != null) count += 1L + command.castInput().targets().size();
         if (command.readyInput() != null) count += readyInputFactCount(command.readyInput());
         if (command.zoneInput() != null) count++;
@@ -1258,7 +1316,8 @@ public final class Schema2CombatHistory {
                 if (cast.sacredFlame()!=null) count += 2L + damageFactCount(cast.sacredFlame().damage());
             }
         }
-        for (MonsterInstance monster : state.monsters()) count += 1L + monster.actionUses().size();
+        for (MonsterInstance monster : state.monsters())
+            count += 1L + monster.actionUses().size() + (monster.turned() == null ? 0 : 1);
         for (SaveDamageBatch batch : state.saveDamageBatches()) {
             count += 1L + batch.targetProof().candidates().size() + batch.targetProof().targets().size()
                     + batch.checks().size() + batch.concentrationObligations().size();

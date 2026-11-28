@@ -1,0 +1,13 @@
+{
+  "members": [
+    "srd51_runtime@16",
+    "srd51_characters@18",
+    "srd51_magic@22",
+    "dm_runtime_house_rules@33",
+    "test_preserve_life_construct@1"
+  ],
+  "driver": "BundledSrd51Scenarios",
+  "cases": [
+    "cleric-preserve-life-construct"
+  ]
+}

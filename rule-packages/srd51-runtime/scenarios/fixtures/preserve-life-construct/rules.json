@@ -1,0 +1,48 @@
+[
+  {
+    "identity": {
+      "kind": "rule",
+      "module_key": "test_preserve_life_construct",
+      "rule_type": "adventure.monster",
+      "rule_key": "monster.preserve_life_construct_fixture"
+    },
+    "display_name": "Preserve Life test construct",
+    "description": "A synthetic target for the Preserve Life exclusion scenario.",
+    "source_page": 398,
+    "stat_block": {
+      "size": "MEDIUM",
+      "creature_type": "CONSTRUCT",
+      "alignment": "unaligned",
+      "armor_class": 10,
+      "armor_description": "unarmored",
+      "hit_points": 4,
+      "hit_dice_count": 1,
+      "hit_dice_sides": 8,
+      "hit_dice_modifier": 0,
+      "walk_speed_feet": 30,
+      "abilities": {
+        "strength": 10,
+        "dexterity": 10,
+        "constitution": 10,
+        "intelligence": 10,
+        "wisdom": 10,
+        "charisma": 10
+      },
+      "saving_throws": [],
+      "skills": [],
+      "damage_defenses": [],
+      "condition_immunities": [],
+      "darkvision_feet": 0,
+      "blindsight_feet": 0,
+      "tremorsense_feet": 0,
+      "truesight_feet": 0,
+      "passive_perception": 10,
+      "languages": [],
+      "challenge_numerator": 0,
+      "challenge_denominator": 1,
+      "experience_points": 10,
+      "traits": []
+    },
+    "author_note": "SRD page 398 supplies the numeric fixture template."
+  }
+]

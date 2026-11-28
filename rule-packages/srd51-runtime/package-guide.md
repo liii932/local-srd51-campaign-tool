@@ -19,13 +19,13 @@ application that supports the saved mechanisms.
 
 | Module | Role | Exact direct dependencies | Content |
 | --- | --- | --- | --- |
-| `srd51_runtime` version `15` | base | none | Language/tool catalogs, bounded race/background sources, proficiencies, skill candidate sets, base walking speed, racial heavy-armor speed policy and rests |
-| `srd51_characters` version `17` | extension | `srd51_runtime=15` | Dwarf Stonecunning, Hill Dwarf Dwarven Toughness, Fighter, Rogue, Cleric and Wizard growth, resources, equipment, shared heavy-armor movement penalty, rolled, passive, group and opposed checks, Rogue Expertise, Sneak Attack and Cunning Action, health, melee and ranged weapon attacks, Fighter Defense, Second Wind, Action Surge and Extra Attack, and Champion Improved Critical |
-| `srd51_magic` version `21` | extension | `srd51_runtime=15`, `srd51_characters=17` | Selected spells, Cleric and Wizard cantrip choices, Life-domain/Wizard profiles, Arcane Recovery and selected monsters, including Goblin and Skeleton |
-| `dm_runtime_house_rules` version `31` | extension | `srd51_runtime=15` | Explicit DM antimagic area and fixed direct vital effects |
+| `srd51_runtime` version `16` | base | none | Language/tool catalogs, bounded race/background sources, proficiencies, skill candidate sets, base walking speed, racial heavy-armor speed policy and rests |
+| `srd51_characters` version `18` | extension | `srd51_runtime=16` | Dwarf Stonecunning, Hill Dwarf Dwarven Toughness, Fighter, Rogue, Cleric and Wizard growth, Cleric Channel Divinity, resources, equipment, shared heavy-armor movement penalty, rolled, passive, group and opposed checks, Rogue Expertise, Sneak Attack and Cunning Action, health, melee and ranged weapon attacks, Fighter Defense, Second Wind, Action Surge and Extra Attack, and Champion Improved Critical |
+| `srd51_magic` version `22` | extension | `srd51_runtime=16`, `srd51_characters=18` | Selected spells, Cleric and Wizard cantrip choices, Life-domain/Wizard profiles, Arcane Recovery and selected monsters, including Goblin and Skeleton |
+| `dm_runtime_house_rules` version `33` | extension | `srd51_runtime=16` | Explicit DM antimagic area and fixed direct vital effects |
 
 The standard combination uses the order above. The check variant keeps the
-first three members and selects `dm_runtime_house_rules` version `32` as its
+first three members and selects `dm_runtime_house_rules` version `34` as its
 fourth member. Each reference retains its complete module and rule identity.
 Resolve references in the campaign's frozen `CampaignRuleContext`.
 
@@ -33,7 +33,7 @@ Resolve references in the campaign's frozen `CampaignRuleContext`.
 
 The application initializes an exact permutation of the standard array
 `8,10,12,13,14,15`. Fighter growth is bounded to class level 6, Life-domain
-cleric to class level 1, Wizard to class level 5 and Rogue to class level 2. Hit dice are d10/d8/d6;
+cleric to class level 2, Wizard to class level 5 and Rogue to class level 2. Hit dice are d10/d8/d6;
 starting class skill/save/armor/weapon training, later HP, ASI, subclass
 acquisition, finite resource capacities and multiclass prerequisites use the
 real typed consumers. Fighter ASI levels are 4 and 6; Wizard ASI is level 4.
@@ -60,6 +60,17 @@ grant one additional ordinary action for that turn. It leaves the bonus
 action, reaction and movement budgets intact. A subsequent Dash adds the
 ordinary speed-based movement allowance. A short or long rest restores the
 use.
+
+At level 2, a single-class Life cleric gains Turn Undead (SRD p. 16) and
+Preserve Life (p. 17). Both require a held holy symbol and spend an ordinary
+combat action and the same use. Completing a short or long rest restores the
+use. Turn Undead uses the Cleric spell save DC and affects eligible undead
+within 30 feet that can see or hear the caster. Preserve Life distributes
+up to 10 hit points to eligible creatures within 30 feet, to no more than half
+their maximum hit points. Undead and constructs cannot receive its healing.
+Advancement raises first-rank spell capacity from two to three while preserving
+expended slots and the original three known cantrips. Bless and Cure Wounds
+remain always prepared at both levels.
 
 Normal fighter advancement to class level 5 grants the frozen Extra Attack
 feature. A single-class fighter at level 5 or 6 with that grant can make up to

@@ -2,6 +2,7 @@ package com.dndtool.service.storage;
 
 import com.dndtool.service.Schema2CharacterRuntime;
 import com.dndtool.service.Schema2CombatState.Command;
+import com.dndtool.service.Schema2CombatState.HealingAllocation;
 import com.dndtool.service.Schema2CombatState.Position;
 
 import com.dndtool.service.CharacterNamePolicy;
@@ -15,6 +16,7 @@ import java.util.*;
 import java.util.function.Supplier;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import static com.dndtool.service.Schema2ChannelDivinityRules.MAX_HEALING_POOL;
 
 /** Run-scoped transport authority. Every access and Host mutation shares the storage monitor. */
 public final class PlayerGatewayService {
@@ -27,7 +29,8 @@ public final class PlayerGatewayService {
     private final Budget bootstrapBudget = new Budget(128,2);
     private final Map<String, Session> sessions = new HashMap<>();
     private record Writer(String sessionToken, String connection) { }
-    private record IssuedCandidate(PlayerCandidateFactory.Candidate candidate, String receiptKey) { }
+    private record IssuedCandidate(PlayerCandidateFactory.Candidate candidate, String receiptKey,
+                                   Map<String, PlayerCandidateFactory.HealingTarget> healingTargets) { }
     private final Map<UUID, Writer> writers = new HashMap<>();
     private final List<Proposal> proposals = new ArrayList<>();
     private final Map<String,JsonObject> adjudications = new HashMap<>();
@@ -120,6 +123,7 @@ public final class PlayerGatewayService {
                 }
                 case "command" -> {
                     if (input.has("route")) fields(input, "connectionId", "candidateId", "precondition", "requestId", "route");
+                    else if (input.has("allocations")) fields(input, "connectionId", "candidateId", "precondition", "requestId", "allocations");
                     else fields(input, "connectionId", "candidateId", "precondition", "requestId");
                     AccessSnapshot access = authorize(session, true);
                     String writer = text(input, "connectionId"), candidateId = text(input, "candidateId"), precondition = text(input, "precondition"), requestId = uuid(input, "requestId");
@@ -131,7 +135,7 @@ public final class PlayerGatewayService {
                     requireCandidateFocus(access, candidate);
                     UUID character = UUID.fromString(candidate.characterId());
                     if (!session.member.equals(access.snapshot().domains().participation().controller(character))) throw denied(403, "PLAYER_CONTROL_REQUIRED");
-                    JsonObject command = commandInput(candidate, character, input.get("route"));
+                    JsonObject command = commandInput(issued, character, input);
                     JsonObject local = access.localControl(); JsonArray attempts = array(local, "attempts");
                     if (attempts.size() >= MAX_ATTEMPTS) throw denied(409, "PLAYER_RECEIPT_CAPACITY");
                     for (JsonElement element : attempts) if (text(element.getAsJsonObject(), "requestId").equals(requestId)) throw denied(409, "PLAYER_REQUEST_ALREADY_SENT");
@@ -169,13 +173,47 @@ public final class PlayerGatewayService {
         });
     }
 
-    private static JsonObject commandInput(PlayerCandidateFactory.Candidate candidate, UUID character, JsonElement selection) {
+    private static JsonObject commandInput(IssuedCandidate issued, UUID character, JsonObject request) {
+        var candidate = issued.candidate();
         JsonObject input = candidate.input();
         var route = candidate.route();
-        if (route == null) {
-            if (selection != null) throw denied(400, "PLAYER_INVALID_REQUEST");
-            return input;
+        if (!issued.healingTargets().isEmpty()) {
+            input.add("command", CampaignDomainCodec.toJson(healingCommand(issued.healingTargets(), character, request.get("allocations"))));
+        } else if (route != null) {
+            input.add("command", CampaignDomainCodec.toJson(routeCommand(route, character, request.get("route"))));
+        } else if (request.has("route") || request.has("allocations")) {
+            throw denied(400, "PLAYER_INVALID_REQUEST");
         }
+        return input;
+    }
+
+    private static Command healingCommand(Map<String, PlayerCandidateFactory.HealingTarget> targets,
+            UUID character, JsonElement selection) {
+        if (selection == null || !selection.isJsonArray()) throw denied(400, "PLAYER_INVALID_REQUEST");
+        JsonArray submitted = selection.getAsJsonArray();
+        if (submitted.isEmpty() || submitted.size() > Math.min(MAX_HEALING_POOL, targets.size()))
+            throw denied(400, "PLAYER_INVALID_REQUEST");
+        List<HealingAllocation> allocations = new ArrayList<>(submitted.size());
+        Set<String> seen = new HashSet<>();
+        int total = 0;
+        for (JsonElement element : submitted) {
+            if (!element.isJsonObject()) throw denied(400, "PLAYER_INVALID_REQUEST");
+            JsonObject allocation = element.getAsJsonObject();
+            fields(allocation, "key", "amount");
+            String key = text(allocation, "key");
+            var target = targets.get(key);
+            JsonElement value = allocation.get("amount");
+            if (target == null || !seen.add(key) || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
+                    || !value.toString().matches("[1-9][0-9]?")) throw denied(400, "PLAYER_INVALID_REQUEST");
+            int amount = value.getAsInt();
+            total += amount;
+            if (amount > target.maximum() || total > MAX_HEALING_POOL) throw denied(400, "PLAYER_INVALID_REQUEST");
+            allocations.add(new HealingAllocation(target.id(), amount));
+        }
+        return Command.preserveLife(character, allocations);
+    }
+
+    private static Command routeCommand(PlayerCandidateFactory.ExplorationRoute route, UUID character, JsonElement selection) {
         if (selection == null || !selection.isJsonArray()) throw denied(400, "PLAYER_INVALID_REQUEST");
         JsonArray cells = selection.getAsJsonArray();
         if (cells.isEmpty() || cells.size() > route.maxSteps()) throw denied(400, "PLAYER_INVALID_REQUEST");
@@ -190,8 +228,7 @@ public final class PlayerGatewayService {
             path.add(next);
             previous = next;
         }
-        input.add("command", CampaignDomainCodec.toJson(Command.exploreMove(character, path)));
-        return input;
+        return Command.exploreMove(character, path);
     }
 
     private static int coordinate(JsonElement value) {
@@ -299,16 +336,20 @@ public final class PlayerGatewayService {
                 for (var candidate : PlayerCandidateFactory.candidates(access, session.member)) {
                     if (choices.size() >= 1024) break;
                     String id = token();
-                    choices.put(id, new IssuedCandidate(candidate, receiptKey(session, id, session.precondition)));
+                    Map<String, PlayerCandidateFactory.HealingTarget> healingTargets = new LinkedHashMap<>();
+                    for (var target : candidate.healingTargets()) healingTargets.put(token(), target);
+                    choices.put(id, new IssuedCandidate(candidate, receiptKey(session, id, session.precondition),
+                            Collections.unmodifiableMap(healingTargets)));
                 }
                 session.candidates = Collections.unmodifiableMap(new LinkedHashMap<>(choices));
             }
             JsonArray candidates = new JsonArray();
             for (var issued : session.candidates.entrySet()) {
-                var candidate = issued.getValue().candidate();
+                var authorized = issued.getValue();
+                var candidate = authorized.candidate();
                 JsonObject choice = new JsonObject(); choice.addProperty("id", issued.getKey()); choice.addProperty("label", candidate.label());
                 choice.addProperty("characterId", candidate.characterId()); choice.addProperty("precondition", session.precondition);
-                choice.addProperty("receiptKey", issued.getValue().receiptKey());
+                choice.addProperty("receiptKey", authorized.receiptKey());
                 var route = candidate.route();
                 if (route != null) {
                     JsonObject selection = new JsonObject();
@@ -321,6 +362,20 @@ public final class PlayerGatewayService {
                         selection.addProperty("height", route.height());
                     }
                     choice.add("route", selection);
+                }
+                if (!authorized.healingTargets().isEmpty()) {
+                    JsonObject selection = new JsonObject();
+                    selection.addProperty("limit", MAX_HEALING_POOL);
+                    JsonArray targets = new JsonArray();
+                    authorized.healingTargets().forEach((key, target) -> {
+                        JsonObject row = new JsonObject();
+                        row.addProperty("key", key);
+                        row.addProperty("name", target.name());
+                        if (target.own()) row.addProperty("maximum", target.maximum());
+                        targets.add(row);
+                    });
+                    selection.add("targets", targets);
+                    choice.add("preserveLife", selection);
                 }
                 candidates.add(choice);
             }
