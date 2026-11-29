@@ -99,7 +99,7 @@ PC 控制分配、明确共享、有限服务端候选动作、DM 裁定和操�
 Host 接口与完整战役文件
 仅对 DM 开放。监听需要显式配置，应用不会自行创建 Connector。
 使用范围见[运行合同](./docs/storage-vitality-loop.md)，边界见[安全说明](./docs/security.md)，
-隔离验证见[测试指南](./docs/testing.md#玩家参与原型验证)。真实局域网部署、证书信任和外部设备验收
+隔离验证见[玩家参与原型](./docs/testing.md#玩家参与原型验证)和[四人战斗、存档重开与停战交接](./docs/testing.md#four-player-combat)。真实局域网部署、证书信任和外部设备验收
 仍需完成。
 
 以下仍不属于目标范围：

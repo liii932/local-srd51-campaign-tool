@@ -3,6 +3,8 @@ package com.dndtool.service.storage;
 import com.dndtool.service.Schema2CharacterRuntime;
 
 import com.dndtool.service.Schema2CombatState;
+import com.dndtool.service.Schema2CombatState.Deployment;
+import com.dndtool.service.Schema2CombatState.Position;
 import com.google.gson.*;
 import java.nio.file.*;
 import java.util.*;
@@ -51,23 +53,28 @@ class CampaignParticipationIntegrationTest {
     }
 
     @Test void monsterRevealsFollowTheirExactAudienceAndSceneThroughReopen() throws Exception {
-        int[] draws = {0};
+        List<CampaignSpaceData.Die> draws = new ArrayList<>();
         try (var storage = new CampaignStorageService(temporary.resolve("monster-reveals"), ignored -> { }, sides -> {
-            draws[0]++;
-            return Math.min(sides, 10);
+            int value = Math.min(sides, 10);
+            draws.add(new CampaignSpaceData.Die(sides, value));
+            return value;
         })) {
             CampaignRuleFixtures.create(storage, "两只地狱犬");
             send(storage, "character-create", object("name", "战士", "kind", "PC", "classKey", "fighter", "backgroundKey", "acolyte"));
             UUID pc = storage.accessSnapshot().snapshot().domains().characters().getFirst().id();
+            send(storage, "character-create", object("name", "斥候", "kind", "PC", "classKey", "fighter", "backgroundKey", "acolyte"));
+            UUID observer = storage.accessSnapshot().snapshot().domains().roots().getLast().subjectId();
             UUID first = member(storage, "甲"), second = member(storage, "乙");
             control(storage, pc, first, 0);
-            UUID world = PlayerSpaceFixture.placeAtWorld(storage, pc);
+            UUID world = PlayerSpaceFixture.placeAtWorld(storage, pc, observer);
             send(storage, "character-command", characterInput(storage.accessSnapshot().snapshot().domains(), pc, acquire()));
             var equipped = storage.accessSnapshot().snapshot().domains();
             UUID sword = equipped.roots().getLast().operationId();
             send(storage, "character-command", characterInput(equipped, pc, equipCommand(sword)));
             UUID firstHound = createHellHound(storage, "灰耳"), secondHound = createHellHound(storage, "白足");
-            UUID scene = enterMonsterScene(storage, world, List.of(pc, firstHound, secondHound));
+            UUID scene = enterMonsterScene(storage, world, List.of(new Deployment(pc, new Position(1, 0), 0),
+                    new Deployment(firstHound, new Position(2, 0), 1), new Deployment(secondHound, new Position(1, 1), 1),
+                    new Deployment(observer, new Position(0, 1), 0)));
 
             var firstAudience = new Audience(AudienceKind.SPECIFIC, List.of(first));
             var secondAudience = new Audience(AudienceKind.SPECIFIC, List.of(second));
@@ -87,6 +94,13 @@ class CampaignParticipationIntegrationTest {
 
             var scenePolicy = setShare(storage, null, ShareKind.SCENE, scene, all, true);
             advanceTo(storage, firstHound);
+            var withoutObserver = storage.accessSnapshot();
+            assertEquals(Set.of(secondHound), PlayerCampaignProjection.visibleMonsters(withoutObserver.snapshot().domains(), second, scene));
+            var audienceOnly = sharedScene(PlayerCampaignProjection.project(withoutObserver, second));
+            assertTrue(audienceOnly.getAsJsonArray("participants").isEmpty());
+            assertEquals("等待其他行动者", audienceOnly.get("turnLabel").getAsString());
+
+            control(storage, observer, second, 0);
             var visible = storage.accessSnapshot();
             assertEquals(Set.of(firstHound), PlayerCampaignProjection.visibleMonsters(visible.snapshot().domains(), first, scene));
             assertEquals(Set.of(secondHound), PlayerCampaignProjection.visibleMonsters(visible.snapshot().domains(), second, scene));
@@ -99,31 +113,34 @@ class CampaignParticipationIntegrationTest {
             assertEquals("灰耳的回合", firstView.get("turnLabel").getAsString());
             assertEquals("等待其他行动者", secondView.get("turnLabel").getAsString());
             List<String> firstOrder = monsterBattle(storage).initiative().stream().map(Schema2CombatState.Initiative::characterId)
-                    .filter(id -> !id.equals(secondHound)).map(id -> id.equals(firstHound) ? "灰耳" : "战士").toList();
-            assertEquals(firstOrder, firstView.getAsJsonArray("participants").asList().stream()
-                    .map(p -> p.getAsJsonObject().get("name").getAsString()).toList());
-            var secondParticipants = secondView.getAsJsonArray("participants");
-            assertEquals(1, secondParticipants.size());
-            var otherHound = secondParticipants.get(0).getAsJsonObject();
-            assertEquals("白足", otherHound.get("name").getAsString());
+                    .filter(id -> id.equals(firstHound) || id.equals(pc)).map(id -> id.equals(firstHound) ? "灰耳" : "战士").toList();
+            assertEquals(firstOrder, participantNames(firstView));
+            assertEquals(List.of("白足", "斥候").stream().sorted().toList(), participantNames(secondView).stream().sorted().toList());
+            var otherHound = secondView.getAsJsonArray("participants").asList().stream().map(JsonElement::getAsJsonObject)
+                    .filter(p -> p.get("name").getAsString().equals("白足")).findFirst().orElseThrow();
             assertEquals("1, 1", otherHound.get("position").getAsString());
+            assertFalse(otherHound.get("current").getAsBoolean());
             assertEquals(Set.of("name", "position", "current"), otherHound.keySet());
 
             advanceTo(storage, pc);
             PlayerSpaceFixture.combat(storage, monsterBattle(storage), Schema2CombatState.Command.action(Schema2CombatState.Kind.BEGIN_ATTACK, pc));
-            int beforeDraws = draws[0];
+            int beforeDraws = draws.size();
             var beforeAttack = storage.accessSnapshot();
             assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class,
                     () -> attackAsPlayer(storage, pc, first, secondHound, sword)).code());
             assertEquals(beforeAttack.snapshot(), storage.accessSnapshot().snapshot());
             scenePolicy = setShare(storage, scenePolicy, ShareKind.SCENE, scene, all, false);
+            var sceneHidden = storage.accessSnapshot();
             assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class,
                     () -> attackAsPlayer(storage, pc, first, firstHound, sword)).code());
-            assertEquals(beforeDraws, draws[0]);
+            assertEquals(sceneHidden, storage.accessSnapshot());
+            assertEquals(beforeDraws, draws.size());
             setShare(storage, scenePolicy, ShareKind.SCENE, scene, all, true);
             attackAsPlayer(storage, pc, first, firstHound, sword);
-            assertTrue(draws[0] > beforeDraws);
-            assertEquals(Actor.player(first, pc), storage.accessSnapshot().snapshot().domains().roots().getLast().actor());
+            var attack = storage.accessSnapshot().snapshot().domains().roots().getLast();
+            assertEquals(Actor.player(first, pc), attack.actor());
+            assertEquals(new CampaignSpaceData.Die(20, 10), attack.rolls().getFirst());
+            assertEquals(draws.subList(beforeDraws, draws.size()), attack.rolls());
 
             setShare(storage, reveal, ShareKind.MONSTER, firstHound, firstAudience, false);
             var complete = storage.accessSnapshot();
@@ -133,6 +150,9 @@ class CampaignParticipationIntegrationTest {
             assertEquals(complete.snapshot(), reopened.snapshot());
             assertEquals(Set.of(), PlayerCampaignProjection.visibleMonsters(reopened.snapshot().domains(), first, scene));
             assertEquals(Set.of(secondHound), PlayerCampaignProjection.visibleMonsters(reopened.snapshot().domains(), second, scene));
+            assertEquals(List.of("战士"), participantNames(sharedScene(PlayerCampaignProjection.project(reopened, first))));
+            assertEquals(List.of("白足", "斥候").stream().sorted().toList(),
+                    participantNames(sharedScene(PlayerCampaignProjection.project(reopened, second))).stream().sorted().toList());
         }
     }
 
@@ -386,25 +406,32 @@ class CampaignParticipationIntegrationTest {
         send(storage, "monster-create", input);
         return storage.accessSnapshot().snapshot().domains().roots().getLast().subjectId();
     }
-    private static UUID enterMonsterScene(CampaignStorageService storage, UUID world, List<UUID> actors) {
+    private static UUID enterMonsterScene(CampaignStorageService storage, UUID world, List<Deployment> actors) {
         send(storage, "scene-create", object("name", "练习场", "nodeId", world.toString(), "width", "5", "height", "5", "resolution", "RULES"));
         var state = storage.accessSnapshot().snapshot().domains();
         UUID scene = state.roots().getLast().subjectId();
-        List<Schema2CombatState.Position> cells = List.of(new Schema2CombatState.Position(1, 0),
-                new Schema2CombatState.Position(2, 0), new Schema2CombatState.Position(1, 1));
         var subjects = new JsonArray();
-        for (int i = 0; i < actors.size(); i++) {
-            UUID actor = actors.get(i);
+        for (var deployment : actors) {
+            UUID actor = deployment.characterId();
             var placement = CampaignSpaceCommands.position(state, actor);
-            var cell = cells.get(i);
+            var cell = deployment.position();
             subjects.add(object("id", actor.toString(), "version", Long.toString(placement.version()),
-                    "x", Integer.toString(cell.x()), "y", Integer.toString(cell.y()), "side", i == 0 ? "0" : "1"));
+                    "x", Integer.toString(cell.x()), "y", Integer.toString(cell.y()), "side", Integer.toString(deployment.side())));
         }
         var input = object("sceneId", scene.toString());
         input.add("subjects", subjects);
         send(storage, "scene-enter", input);
-        PlayerSpaceFixture.combat(storage, monsterBattle(storage), Schema2CombatState.Command.reenter(actors.getFirst(), actors));
+        PlayerSpaceFixture.combat(storage, monsterBattle(storage), Schema2CombatState.Command.reenter(actors.getFirst().characterId(),
+                actors.stream().map(Deployment::characterId).toList()));
         return scene;
+    }
+    private static JsonObject sharedScene(JsonObject view) {
+        var scenes = view.getAsJsonObject("shared").getAsJsonArray("scenes");
+        assertEquals(1, scenes.size());
+        return scenes.get(0).getAsJsonObject();
+    }
+    private static List<String> participantNames(JsonObject scene) {
+        return scene.getAsJsonArray("participants").asList().stream().map(p -> p.getAsJsonObject().get("name").getAsString()).toList();
     }
     private static Share setShare(CampaignStorageService storage, Share previous, ShareKind kind, UUID subject, Audience audience, boolean active) {
         var input = object("shareVersion", Long.toString(previous == null ? 0 : previous.version()), "kind", kind.name(), "subjectId", subject.toString());

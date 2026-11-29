@@ -1,0 +1,18 @@
+{
+  "bundles": ["srd51-runtime", "srd51-characters", "srd51-magic", "dm-runtime-house-rules"],
+  "members": ["srd51_runtime@18", "srd51_characters@20", "srd51_magic@24", "dm_runtime_house_rules@37"],
+  "driver": "BundledSrd51Scenarios",
+  "cases": [
+    "standard-bundle-identity",
+    "class-templates",
+    "fighter-defense",
+    "fighter-action-surge",
+    "rogue-expertise",
+    "rogue-cunning-action",
+    "ranged-weapons",
+    "cleric-turn-undead",
+    "wizard-sculpt-spells",
+    "monster-turn-movement",
+    "scene-withdrawal"
+  ]
+}

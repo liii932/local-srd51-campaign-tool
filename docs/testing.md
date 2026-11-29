@@ -753,6 +753,41 @@ QR 像素核验还需独立 Python 环境中的
 若前段已成功而邀请阶段中止，可用 `--resume-after-roster` 续跑；脚本先核对固定角色、
 装备、版本和空参与状态，任何检查点差异都拒绝继续，不重放已完成的建队操作。
 
+<a id="four-player-combat"></a>
+#### 一名 DM 和四名玩家完成同一场战斗
+
+从仓库根构建候选。运行[独立作者验收](../rule-packages/srd51-runtime/scenarios/README.md#四名玩家战斗的作者验证)和定向应用测试。保留 WAR 审计 JSON，核对字节数、SHA-256、条目数、所需资产和禁止项。
+
+```bash
+mvn -DskipTests package
+war=target/dnd-tool-se-0.17.0.war
+python3 -B tools/storage/audit-war.py "$war"
+python3 -B rule-packages/srd51-runtime/scenarios/verify-four-player-combat.py --war "$war"
+mvn '-Dtest=CampaignParticipationIntegrationTest,CampaignCombatHandoffIntegrationTest,CampaignChannelDivinityIntegrationTest,CampaignSculptSpellsIntegrationTest,CampaignRogueCombatIntegrationTest,Schema2CompositionRejectionTest,CampaignRuleBindingIntegrationTest#variantRejectsBadUnselectedBranchAndStaleVersionsThenRecoversOneCommit+standardOpenRejectsDifferentOriginalsAndForgedProjectionEvenUnderTheSameModuleVersions' test
+mvn '-Dtest=PlayerParticipationAcceptanceTest#defenseAndSurgeUseTheControlledCardAndRecheckAuthorityBeforeSpending+endAndFileReopenRequireFreshApprovalAndNeverReinterpretAnOldReceipt+aSharedWolfTakesPlayerWeaponDamageAndKeepsTheOriginalPrivateReceipts+approvedArcherPaysBeforeShieldAndReceivesOnlyPublicMonsterOutcomes+aRevealedWolfResumesItsPaidRouteAfterTheRightPlayerAttacksOrPasses+pausingAtARealReactionWindowPreservesTheLeafTurnAndOriginalWaitingReceipt+hiddenOccupancyRejectsTheWholeExplorationRouteAndAllowsReceiptClosure' test
+```
+
+SQLite 用固定骰覆盖陈旧提交、失败回滚、重复提交和完整文件重开。近战伤害可能将目标降至零 HP 时，攻击者先收到等待收据，再选择击昏或通常伤害。验收分别查回两张原收据。怪物可见性同时核对 DM 的共享对象和成员在场的观察角色，检查各席位实际收到的字段。
+
+准备两个终端。第一个终端在 Git 和部署目录外建立私有空目录，记下输出的测试根路径，再启动一次性 loopback 容器。8080 和 8443 须空闲。
+
+```bash
+umask 077
+test_dir="$(mktemp -d)"
+echo "$test_dir/store"
+bash tools/storage/run-player-local.sh "$test_dir/store"
+```
+
+在第二个终端使用同一份源码，载入独立 Playwright 及匹配的 Chromium。将 `store` 设为上面输出的绝对路径，仅在使用启动器测试证书时设置它输出的准确 SPKI。运行后保留标准输出的 JSON。重做整场验收时使用新的空目录。
+
+```bash
+node tools/storage/browser-four-player.cjs --fresh-root "$store"
+```
+
+DM 从一级创建四张卡，正常升二并批准四个独立成员。战士在动作如潮已受理时丢失响应，玩家页面按原请求查回收据，次数、普通动作和根事件各核对一次。牧师驱散骷髅，游荡者用灵巧疾走并消耗实箭，法师用燃烧之手保护队友。游戏骰由服务器产生，验收随实际豁免、命中和伤害推进。
+
+DM 让另一只狼移出战士的触及范围，在战士尚待决定时保存、结束、打开同版完整文件。重新邀请四台设备并分别绑定原成员，逐席比对本人卡、回合余额、可见参战者和待决选择。DM 核对完整战斗历史和已付路径。原战士亲自借机攻击，DM 继续原移动并确认停战。四席各自查看获准的战果。开战使此前的探索许可失效，停战后 DM 给四人逐一重授本场景的探索移动许可，每人再移动本人角色一格，每次推进场景六秒。实体设备与 LAN 操作另按[设备验收](https://github.com/liii932/local-srd51-campaign-tool/issues/62)进行。
+
 要验收玩家攻击规则怪物，在新的空白测试根启动同一玩家测试容器，沿用上述浏览器环境和测试证书信任设置。
 运行以下脚本，使用 DM 表单分别审批两名玩家，只向其中一名揭示狼。该玩家从自己的页面使用长剑，
 脚本将战果与主持端 HP 对照，再撤回共享并结束本次测试战役。
