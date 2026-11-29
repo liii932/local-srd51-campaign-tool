@@ -9,7 +9,7 @@ import static com.dndtool.service.Schema2CombatState.*;
 /** The finite stat-block owner. Metadata is never interpreted as an executable action. */
 final class Schema2MonsterRules {
     private Schema2MonsterRules() { }
-    static ProductionSchema2Projection material(Map<UUID,Context> roster) { return roster.values().iterator().next().material(); }
+    static ProductionSchema2Projection material(Map<UUID,Context> roster) { return Schema2SceneRoster.material(roster); }
     static MonsterDefinition definition(Map<UUID,Context> roster,RuleIdentity identity) {
         return definition(material(roster),identity);
     }
@@ -103,7 +103,7 @@ final class Schema2MonsterRules {
     }
     static boolean living(Map<UUID, Context> roster, Battle battle, UUID id) {
         Context context = roster.get(id);
-        return context == null ? !instance(battle, id).dead() : context.character().hitPoints() > 0 && !context.character().health().dead();
+        return context == null ? instance(battle, id).hitPoints() > 0 : context.character().hitPoints() > 0 && !context.character().health().dead();
     }
     private static MonsterActionProfile validateAction(MonsterActionProfile p) {
         if(p.mode()!=MonsterActionMode.SAVE_DAMAGE_BATCH_V1||!Objects.equals(p.mechanism(),"HELL_HOUND_FIRE_BREATH_V1")
@@ -170,14 +170,43 @@ final class Schema2MonsterRules {
         return block.traits().stream().anyMatch(trait -> trait.isNimbleEscape(owner)) ? owner : null;
     }
     static Battle with(Battle b,List<MonsterInstance> monsters,List<SaveDamageBatch> batches) {
-        return new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),monsters,batches,b.monsterRests(),b.meleeControl(),b.observation());
+        return new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),monsters,batches,b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());
     }
     static Battle replace(Battle b,MonsterInstance monster) {return with(b,b.monsters().stream().map(m->m.monsterId().equals(monster.monsterId())?monster:m).toList(),b.saveDamageBatches());}
-    static Battle damage(Battle b,UUID id,int amount,List<CombatFact> facts) {
-        var old=instance(b,id);int hp=Math.max(0,old.hitPoints()-amount);
-        var after=old.withHitPoints(hp);
-        Schema2TurnUndeadRules.recordDamage(old,after,facts);
-        return replace(b,after);
+    static Battle damage(Battle b, UUID id, int amount, List<CombatFact> facts) {
+        var old = instance(b, id);
+        var after = afterDamage(old, amount);
+        Schema2TurnUndeadRules.recordDamage(old, after, facts);
+        return replace(b, after);
+    }
+    static MonsterInstance afterDamage(MonsterInstance monster, int amount) {
+        return amount == 0 ? monster : monster.withHitPoints(Math.max(0, monster.hitPoints() - amount));
+    }
+    static Battle knockOut(Battle b, UUID id, long recoverySecond, List<CombatFact> facts) {
+        var old = instance(b, id);
+        var after = old.knockedOut(recoverySecond);
+        Schema2TurnUndeadRules.recordDamage(old, after, facts);
+        return replace(b, after);
+    }
+    static Battle recoverStable(Battle b, long sceneSecond, List<CombatFact> facts) {
+        if (b.monsters().stream().noneMatch(m -> m.stable() && m.stableRecoverySecond() <= sceneSecond))
+            return b;
+        var monsters = new ArrayList<MonsterInstance>(b.monsters().size());
+        for (var monster : b.monsters()) {
+            if (monster.stable() && monster.stableRecoverySecond() <= sceneSecond) {
+                facts.add(new CombatFact("MONSTER_STABLE_RECOVERED", monster.monsterId(), b.combatId(), null));
+                monster = monster.withHitPoints(1);
+            }
+            monsters.add(monster);
+        }
+        return with(b, monsters, b.saveDamageBatches());
+    }
+    static boolean validHealth(MonsterInstance monster) {
+        return monster.hitPoints() > 0 ? !monster.dead() && !monster.stable()
+                : monster.stable() ? !monster.dead() && monster.turned() == null
+                        && monster.stableRecoverySecond() > 0
+                        && monster.stableRecoverySecond() <= Schema2CharacterRestRules.MAX_MINUTE * 60
+                : monster.dead();
     }
     static int effectiveDamage(Map<UUID,Context> roster,Battle b,UUID target,DamageType type,boolean attack,int amount) {
         return Schema2SaveDamageRules.damage(amount,false,damageDefenses(roster,b,target,type,attack));
@@ -200,7 +229,7 @@ final class Schema2MonsterRules {
         Set<UUID> ids=new HashSet<>(roster.keySet());
         for(MonsterInstance m:b.monsters()) {
             uuid(m.monsterId());var d=definition(roster,m.monster());
-            if(!ids.add(m.monsterId())||m.hitPoints()<0||m.hitPoints()>d.statBlock().hitPoints()||m.dead()!=(m.hitPoints()==0))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
+            if(!ids.add(m.monsterId())||m.hitPoints()<0||m.hitPoints()>d.statBlock().hitPoints()||!validHealth(m))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
             var expected=initial(roster,new MonsterDeployment(m.monsterId(),m.monster(),new Position(0,0),0)).actionUses().stream().map(MonsterActionUse::action).toList();
             if(!expected.equals(m.actionUses().stream().map(MonsterActionUse::action).toList()))throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
         }

@@ -33,6 +33,20 @@ public final class Schema2CharacterHealthRules {
         prepareDamage(material,before);
         return damageValidated(before,amount,critical);
     }
+    public DamageResolution applyKnockout(ProductionSchema2Projection material, State before,
+            int amount, boolean critical, int recoveryD4) {
+        prepareDamage(material, before);
+        if (!Schema2CombatCharacterFacts.allowsMeleeKnockout(material)
+                || before.hitPoints() <= 0 || amount < before.hitPoints() + before.health().temporaryHitPoints()
+                || recoveryD4 < 1 || recoveryD4 > 4) throw invalid("S2_HEALTH_KNOCKOUT");
+        var damage = damageValidated(before, amount, critical);
+        var clock = before.rest();
+        var health = new HealthState(damage.state().health().temporaryHitPoints(), 0, 0, true, false,
+                clock.minute() + recoveryD4 * 60L, clock.second());
+        State after = copy(before, 0, health, clock, before.version() + 1);
+        validateState(after);
+        return new DamageResolution(after, amount, damage.appliedAmount(), critical);
+    }
     private DamageResolution damageValidated(State before,int amount,boolean critical) {
         if (amount < 0 || amount > 65535) throw invalid("S2_HEALTH_DAMAGE_AMOUNT");
         HealthState old = before.health(), next = old;

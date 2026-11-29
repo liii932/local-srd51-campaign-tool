@@ -723,6 +723,7 @@ public final class CampaignStorageService implements AutoCloseable {
                 view.add("turnBudgets", budgets);
                 view.add("weaponTargets", json.toJsonTree(CampaignCombatView.weaponTargets(battle)));
                 if (CampaignSpaceData.Ref.scene(battle.combatId()).equals(state.space().focus().space())) {
+                    view.addProperty("withdrawAvailable", CampaignCombatView.withdrawAvailable(roster, battle));
                     view.addProperty("actionSurgeAvailable", CampaignCombatView.actionSurgeAvailable(roster, battle));
                     view.addProperty("turnUndeadAvailable", CampaignCombatView.turnUndeadAvailable(roster, battle));
                     view.add("preserveLifeTargets", json.toJsonTree(CampaignCombatView.preserveLifeTargets(roster, battle)));

@@ -48,6 +48,15 @@ public final class Schema2CombatRules {
             return new Context(material, initial, state, Math.addExact(sceneSecond, seconds), sceneGrid);
         }
     }
+    /** Supplies the same scene facts to a view even when the character roster is empty. */
+    public static Map<UUID, Context> sceneRoster(Map<UUID, Context> characters, ProductionSchema2Projection material,
+            long sceneSecond, SceneGrid grid) {
+        Objects.requireNonNull(material);
+        Objects.requireNonNull(grid);
+        Schema2ExplorationRules.requireSceneTime(sceneSecond, 0);
+        return new Schema2SceneRoster(characters, material, sceneSecond, grid);
+    }
+
     public static final class Prepared {
         private final UUID operationId, combatId, campaignId;
         private final Map<UUID,Context> roster;
@@ -67,7 +76,7 @@ public final class Schema2CombatRules {
                 Command command, Schema2MeleeControlRules.ContestPlan meleePlan, Schema2EncounterOpeningRules.Plan openingPlan,
                 Schema2ChannelDivinityRules.Plan channelPlan) {
             this.operationId = operationId; this.combatId = combatId; this.campaignId = campaignId;
-            this.roster = Map.copyOf(roster); this.before = before; this.command = command;
+            this.roster = roster instanceof Schema2SceneRoster ? roster : Map.copyOf(roster); this.before = before; this.command = command;
             this.meleePlan = meleePlan;
             this.openingPlan = openingPlan;
             this.channelPlan = channelPlan;
@@ -92,7 +101,9 @@ public final class Schema2CombatRules {
             if (channelPlan != null) return channelPlan.changes().stream().map(HealthChange::characterId)
                     .collect(java.util.stream.Collectors.toUnmodifiableSet());
             if (command.kind() == Kind.SECOND_WIND || command.kind() == Kind.ACTION_SURGE) return Set.of(command.actorId());
-            if(Schema2SaveDamageRules.handles(before,command)||Schema2ActionFlowRules.handles(command.kind())||Schema2MonsterRestRules.handles(command.kind())||worldCommand(command.kind())||command.kind()==Kind.STAND_UP&&explorationPosture(before,command.kind())||command.kind()==Kind.END_COMBAT)return Set.copyOf(roster.keySet());
+            if(Schema2SaveDamageRules.handles(before,command)||Schema2ActionFlowRules.handles(command.kind())||Schema2MonsterRestRules.handles(command.kind())||worldCommand(command.kind())||command.kind()==Kind.STAND_UP&&explorationPosture(before,command.kind())||endCombat(command.kind()))return Set.copyOf(roster.keySet());
+            if (command.kind() == Kind.WITHDRAW) return roster.keySet().stream()
+                    .filter(id -> !id.equals(command.actorId())).collect(java.util.stream.Collectors.toUnmodifiableSet());
             if(command.kind()==Kind.START)return roster.entrySet().stream().filter(e->e.getValue().character().hitPoints()==0&&!e.getValue().character().health().dead()&&!e.getValue().character().health().stable()).map(Map.Entry::getKey).collect(java.util.stream.Collectors.toUnmodifiableSet());
             if(command.kind()==Kind.END_TURN)return before.activeOrdinal()+1==before.initiative().size()?Set.copyOf(roster.keySet()):roster.containsKey(before.initiative().get(before.activeOrdinal()+1).characterId())?Set.of(before.initiative().get(before.activeOrdinal()+1).characterId()):Set.of();
             return Set.of();
@@ -170,7 +181,7 @@ public final class Schema2CombatRules {
             }
             MonsterInstance initial = Schema2MonsterRules.initial(material, deployment);
             if (!id.equals(instance.monsterId()) || !deployment.monster().equals(instance.monster())
-                    || instance.hitPoints() < 0 || instance.hitPoints() > initial.hitPoints() || instance.dead() != (instance.hitPoints() == 0)
+                    || instance.hitPoints() < 0 || instance.hitPoints() > initial.hitPoints() || !Schema2MonsterRules.validHealth(instance)
                     || !initial.actionUses().stream().map(MonsterActionUse::action).toList()
                         .equals(instance.actionUses().stream().map(MonsterActionUse::action).toList()))
                 throw invalid("S2_COMBAT_DEPLOYMENT");
@@ -189,7 +200,7 @@ public final class Schema2CombatRules {
                         before.round(), before.turnNumber(), 0, before.version() + 1, actors, List.of(), before.flows(),
                         before.ongoingEffects(), before.readyPreparations(), before.triggerFacts(), before.shields(),
                         before.concentrationHolders(), before.environmentZones(), before.suppressionCauses(),
-                        monsters, before.saveDamageBatches(), before.monsterRests(),before.meleeControl(),before.observation());
+                        monsters, before.saveDamageBatches(), before.monsterRests(),before.meleeControl(),before.observation(), before.handoff());
         after = Schema2ObservationRules.refresh(before, after);
         validateState(after);
         return new Resolution(after, List.of(), List.of(), List.of(new CombatFact(command.kind().name(), null, sceneId, null)));
@@ -240,7 +251,7 @@ public final class Schema2CombatRules {
             Battle before, Command command, Set<UUID> knownPositions) {
         uuid(operationId); uuid(combatId); uuid(campaignId);
         if (operationId.equals(combatId) || operationId.equals(campaignId) || combatId.equals(campaignId)) throw invalid("S2_COMBAT_IDENTITY");
-        if (roster == null || command == null || roster.isEmpty() && command.kind() != Kind.SET_OBSERVATION_CELL || roster.size() > MAX_COMBATANTS) throw invalid("S2_COMBAT_ROSTER");
+        if (roster == null || command == null || roster.isEmpty() && !(roster instanceof Schema2SceneRoster) && command.kind() != Kind.SET_OBSERVATION_CELL || roster.size() > MAX_COMBATANTS) throw invalid("S2_COMBAT_ROSTER");
         if (placementCommand(command)) throw invalid("S2_COMBAT_COMMAND");
         validateContexts(campaignId, roster);
         validateCommand(command);
@@ -248,7 +259,7 @@ public final class Schema2CombatRules {
             validateState(before);
             if (!before.combatId().equals(combatId) || !before.campaignId().equals(campaignId))
                 throw invalid("ACTION_FLOW_TARGET_MISMATCH");
-            if (!roster.isEmpty()) {
+            if (!roster.isEmpty() || roster instanceof Schema2SceneRoster) {
                 Schema2MonsterRules.validate(roster,before);
                 validateAttackAllowances(roster,before);
                 validateOngoing(roster,before);
@@ -256,7 +267,7 @@ public final class Schema2CombatRules {
                 Schema2TurnUndeadRules.validateFrozen(roster, before);
             }
             if (before.status() == Status.ENDED) throw invalid("S2_COMBAT_ENDED");
-            if(before.status()==Status.EXPLORATION && command.kind()!=Kind.SET_OBSERVATION_CELL && !worldCommand(command.kind()) && !explorationPosture(before,command.kind()) && !Schema2MonsterRestRules.handles(command.kind()) && command.kind()!=Kind.CAST && command.kind()!=Kind.END_CONCENTRATION && !Schema2ActionFlowRules.continuation(command.kind()))throw invalid("S2_COMBAT_REQUIRED");
+            if(before.status()==Status.EXPLORATION && command.kind()!=Kind.SET_OBSERVATION_CELL && command.kind()!=Kind.SET_SCENE_EXIT && !worldCommand(command.kind()) && !explorationPosture(before,command.kind()) && !Schema2MonsterRestRules.handles(command.kind()) && command.kind()!=Kind.CAST && command.kind()!=Kind.END_CONCENTRATION && !Schema2ActionFlowRules.continuation(command.kind()))throw invalid("S2_COMBAT_REQUIRED");
             if (before.version() >= MAX_FACTS - 1) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
             boolean continuation = Schema2ActionFlowRules.continuation(command.kind()) || command.kind() == Kind.CHOOSE_MELEE_DEFENSE;
             if (before.activeFlow() != null && !continuation && command.kind() != Kind.RELEASE_GRAPPLE) throw invalid("ACTION_FLOW_BUSY");
@@ -283,7 +294,7 @@ public final class Schema2CombatRules {
 
     public Resolution resolve(Prepared prepared, IntUnaryOperator dice) {
         Objects.requireNonNull(prepared); Objects.requireNonNull(dice);
-        return execute(prepared,new Draws(dice));
+        return executeWithHandoff(prepared, new Draws(dice));
     }
 
     /** Conservative finite command frontier, including explicit opportunity decisions and owner returns. */
@@ -297,9 +308,19 @@ public final class Schema2CombatRules {
         if (saved == null) throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
         Prepared prepared = preflight(operationId,combatId,campaignId,roster,before,command);
         Draws draws = new Draws(saved.rolls());
-        Resolution rebuilt = execute(prepared,draws);
+        Resolution rebuilt = executeWithHandoff(prepared, draws);
         draws.complete();
         if (!rebuilt.equals(saved)) throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
+    }
+
+    private Resolution executeWithHandoff(Prepared prepared, Draws dice) {
+        Resolution result = execute(prepared, dice);
+        Battle after = Schema2CombatHandoffRules.withHandoff(result.after(),
+                Schema2CombatHandoffRules.transition(prepared.before, result.after(), prepared.command, prepared.operationId));
+        if (after == result.after()) return result;
+        validateState(after);
+        return new Resolution(after, result.healthChanges(), result.rolls(), result.facts(),
+                result.ammunitionUses(), result.turnUndeadSaves());
     }
 
     private void validateContexts(UUID campaign, Map<UUID,Context> roster) {
@@ -335,6 +356,11 @@ public final class Schema2CombatRules {
     }
 
     private void validateCommand(Command command) {
+        if (Schema2CombatHandoffRules.handles(command.kind())) {
+            if (!Schema2CombatHandoffRules.validCommand(command)) throw invalid("S2_COMBAT_COMMAND");
+            if (command.actorId() != null) uuid(command.actorId());
+            return;
+        }
         if (command.kind() == Kind.SET_OBSERVATION_CELL) {
             if (command.observationCell() == null || !command.equals(Command.setObservationCell(command.observationCell())))
                 throw invalid("S2_OBSERVATION_CELL");
@@ -456,6 +482,22 @@ public final class Schema2CombatRules {
 
     private void preflightIntent(Prepared p, Set<UUID> knownPositions) {
         Command command = p.command;
+        if (command.kind() == Kind.SET_SCENE_EXIT) {
+            Schema2CombatHandoffRules.prepareExit(p.before, command.path().getFirst(), Schema2SceneRoster.grid(p.roster));
+            return;
+        }
+        if (command.kind() == Kind.CONFIRM_CEASEFIRE) {
+            prepareCeasefire(p);
+            return;
+        }
+        if (command.kind() == Kind.WITHDRAW) {
+            boolean roundEnds = Schema2CombatHandoffRules.prepareWithdraw(p.before, p.roster, command.actorId());
+            if (p.before.initiative().size() > 1) {
+                var remaining = Schema2SceneRoster.without(p.roster, command.actorId());
+                prepareNextTurn(p.before, remaining, (p.before.activeOrdinal() + 1) % p.before.initiative().size(), roundEnds);
+            }
+            return;
+        }
         if (command.kind() == Kind.SET_OBSERVATION_CELL) {
             Schema2ObservationRules.prepareCell(p.before, command.observationCell());
             return;
@@ -495,21 +537,14 @@ public final class Schema2CombatRules {
         if (!command.actorId().equals(p.before.activeActor())) throw invalid("S2_COMBAT_NOT_CURRENT_TURN");
         if (command.kind() == Kind.END_TURN) {
             int next = (p.before.activeOrdinal() + 1) % p.before.initiative().size();
-            if (p.before.turnNumber() >= 1000000) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
-            Map<UUID,Context> turnRoster=next==0?afterRound(p.roster):p.roster;
-            Context incoming=turnRoster.get(p.before.initiative().get(next).characterId());
-            if (incoming!=null && incoming.character().hitPoints()==0 && !incoming.character().health().stable() && !incoming.character().health().dead()
-                    && Schema2SpellRules.blessing(p.before,incoming.character().characterId())!=null && p.before.flows().size()>=MAX_FLOWS)
-                throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
-            if(incoming!=null)prepareTurn(incoming); return;
+            prepareNextTurn(p.before, p.roster, next, next == 0);
+            return;
         }
         if (command.kind() == Kind.END_COMBAT) {
-            if (p.before.meleeControl().grapples().stream().anyMatch(GrappleRelation::active))
-                throw invalid("S2_COMBAT_GRAPPLE_PENDING");
-            if(p.before.shields().stream().anyMatch(e->e.status()==EffectStatus.ACTIVE)||p.before.readyPreparations().stream().anyMatch(r->r.status()==ReadyStatus.ARMED||r.status()==ReadyStatus.PREPARING))throw invalid("S2_COMBAT_TURN_FACTS_PENDING");
-            afterRound(p.roster);return;
+            prepareCeasefire(p);
+            return;
         }
-        if(Schema2MonsterRules.isMonster(p.before,actor.characterId())) {if(Schema2MonsterRules.instance(p.before,actor.characterId()).dead())throw invalid("S2_COMBAT_ACTOR_INACTIVE");if(command.kind()==Kind.BEGIN_ATTACK)throw invalid("S2_MONSTER_ACTION_UNSUPPORTED");}
+        if(Schema2MonsterRules.isMonster(p.before,actor.characterId())) {if(!Schema2MonsterRules.living(p.roster,p.before,actor.characterId()))throw invalid("S2_COMBAT_ACTOR_INACTIVE");if(command.kind()==Kind.BEGIN_ATTACK)throw invalid("S2_MONSTER_ACTION_UNSUPPORTED");}
         else active(p.roster.get(actor.characterId()));
         switch (command.kind()) {
             case DASH, DISENGAGE, DODGE, BEGIN_ATTACK -> {
@@ -551,6 +586,33 @@ public final class Schema2CombatRules {
         }
     }
 
+    static boolean endCombat(Kind kind) {
+        return kind == Kind.END_COMBAT || kind == Kind.CONFIRM_CEASEFIRE;
+    }
+
+    private void prepareCeasefire(Prepared prepared) {
+        Battle before = prepared.before;
+        if (before.meleeControl().grapples().stream().anyMatch(GrappleRelation::active))
+            throw invalid("S2_COMBAT_GRAPPLE_PENDING");
+        if (before.shields().stream().anyMatch(shield -> shield.status() == EffectStatus.ACTIVE)
+                || before.readyPreparations().stream().anyMatch(ready ->
+                    ready.status() == ReadyStatus.ARMED || ready.status() == ReadyStatus.PREPARING))
+            throw invalid("S2_COMBAT_TURN_FACTS_PENDING");
+        afterRound(prepared.roster);
+    }
+
+    private void prepareNextTurn(Battle before, Map<UUID, Context> roster, int next, boolean roundEnds) {
+        if (before.turnNumber() >= 1000000) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
+        Map<UUID, Context> turnRoster = roundEnds ? afterRound(roster) : roster;
+        Context incoming = turnRoster.get(before.initiative().get(next).characterId());
+        if (incoming == null) return;
+        if (incoming.character().hitPoints() == 0 && !incoming.character().health().stable()
+                && !incoming.character().health().dead() && Schema2SpellRules.blessing(before, incoming.character().characterId()) != null
+                && before.flows().size() >= MAX_FLOWS)
+            throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
+        prepareTurn(incoming);
+    }
+
     private void prepareTurn(Context context) {
         State character = context.character();
         if (character.hitPoints() == 0 && !character.health().stable() && !character.health().dead()) health.prepare(context.material(),character,deathCommand(context));
@@ -573,7 +635,7 @@ public final class Schema2CombatRules {
             combatants.add(placedActor(null, d.monsterId(), d.position(), d.side(), false));
             monsters.add(Schema2MonsterRules.initial(p.roster, d));
         }
-        return new Battle(p.combatId, p.campaignId, combatRule(p.roster.values().iterator().next().material()), Status.ACTIVE,
+        return new Battle(p.combatId, p.campaignId, combatRule(Schema2SceneRoster.material(p.roster)), Status.ACTIVE,
                 1, 1, 0, 0, combatants, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                 List.of(), List.of(), monsters, List.of(), List.of());
     }
@@ -592,12 +654,17 @@ public final class Schema2CombatRules {
                 firstEncounter ? 1 : basis.turnNumber() + 1, 0, basis.version(), actors, opening.initiative(), basis.flows(),
                 basis.ongoingEffects(), basis.readyPreparations(), basis.triggerFacts(), basis.shields(), basis.concentrationHolders(),
                 basis.environmentZones(), basis.suppressionCauses(), basis.monsters(), basis.saveDamageBatches(), basis.monsterRests(),
-                basis.meleeControl(), basis.observation());
+                basis.meleeControl(), basis.observation(), basis.handoff());
         battle = Schema2ObservationRules.applyOpeningHides(battle, firstEncounter, opening.openingChecks());
         return beginTurn(p, battle, dice, changes, facts);
     }
 
     private Resolution execute(Prepared p, Draws dice) {
+        if (p.command.kind() == Kind.SET_SCENE_EXIT) {
+            Battle after = withVersion(p.before, p.before.version() + 1);
+            return new Resolution(after, List.of(), List.of(),
+                    List.of(new CombatFact(Kind.SET_SCENE_EXIT.name(), null, p.combatId, null)));
+        }
         if (p.command.kind() == Kind.SET_OBSERVATION_CELL) {
             Battle after = Schema2ObservationRules.setCell(p.before, p.command.observationCell());
             after = Schema2ActionFlowRules.rebuild(after, after.combatants(), after.flows(), after.readyPreparations(),
@@ -643,32 +710,34 @@ public final class Schema2CombatRules {
             battle = openEncounter(p, dice, changes, facts);
             facts.add(new CombatFact("COMBAT_STARTED",battle.activeActor(),p.combatId,null));
         } else {
-            Combatant actor = combatant(battle,p.command.actorId());
+            Combatant actor = p.command.actorId() == null ? null : combatant(battle, p.command.actorId());
             switch (p.command.kind()) {
                 case END_TURN -> {
                     actor = actor.endTurn();
                     if (battle.surprised(actor.characterId())) actor = actor.withReactionAvailable(true);
                     battle = replaceActor(battle, actor);
                     int next = (battle.activeOrdinal() + 1) % battle.initiative().size();
-                    battle = copy(battle,battle.status(),battle.round() + (next == 0 ? 1 : 0),battle.turnNumber() + 1,next,battle.combatants(),battle.flows());
-                    Prepared turnPrepared=p;
-                    if(next==0) {
-                        Map<UUID,Context> contexts=recordRoundTime(p,battle,changes,facts);
-                        battle=Schema2TurnUndeadRules.expire(battle,contexts.values().iterator().next().sceneSecond(),facts);
-                        turnPrepared=new Prepared(p.operationId,p.combatId,p.campaignId,contexts,p.before,p.command);
-                    }
-                    battle = reconcileEffects(turnPrepared,battle,changes,facts);
-                    battle = beginTurn(turnPrepared,battle,dice,changes,facts);
+                    battle = advanceTurn(p, battle, next, next == 0, dice, changes, facts);
                 }
-                case END_COMBAT -> {
-                    Map<UUID,Context> contexts=recordRoundTime(p,battle,changes,facts);
-                    battle=Schema2TurnUndeadRules.expire(battle,contexts.values().iterator().next().sceneSecond(),facts);
-                    battle=reconcileEffects(new Prepared(p.operationId,p.combatId,p.campaignId,contexts,p.before,p.command),battle,changes,facts);
+                case WITHDRAW -> {
+                    boolean roundEnds = battle.initiative().size() > 1
+                            && battle.activeOrdinal() == battle.initiative().size() - 1;
+                    battle = Schema2CombatHandoffRules.withdraw(battle, actor.characterId(), p.operationId, facts);
+                    var remaining = Schema2SceneRoster.without(p.roster, actor.characterId());
+                    var remainingPlan = new Prepared(p.operationId, p.combatId, p.campaignId, remaining, p.before, p.command);
+                    if (!battle.initiative().isEmpty())
+                        battle = advanceTurn(remainingPlan, battle, battle.activeOrdinal(), roundEnds, dice, changes, facts);
+                }
+                case END_COMBAT, CONFIRM_CEASEFIRE -> {
+                    Map<UUID,Context> contexts = recordRoundTime(p, changes, facts);
+                    battle = expireRoundTime(battle, contexts, facts);
+                    battle = reconcileEffects(new Prepared(p.operationId, p.combatId, p.campaignId, contexts, p.before, p.command),
+                            battle, changes, facts);
                     Battle ending = battle;
                     var actors = ending.combatants().stream().map(Combatant::endTurn)
                             .map(member -> ending.surprised(member.characterId()) ? member.withReactionAvailable(true) : member)
                             .toList();
-                    battle=copy(battle,Status.EXPLORATION,battle.round(),battle.turnNumber(),battle.activeOrdinal(),actors,battle.flows());
+                    battle = copy(battle, Status.EXPLORATION, battle.round(), battle.turnNumber(), battle.activeOrdinal(), actors, battle.flows());
                 }
                 case DASH, DISENGAGE, DODGE, BEGIN_ATTACK, CUNNING_DASH, CUNNING_DISENGAGE -> {
                     Kind kind = p.command.kind();
@@ -714,7 +783,7 @@ public final class Schema2CombatRules {
                 case FORFEIT_ATTACKS -> battle = replaceActor(battle,actor.closeSequence());
                 default -> throw invalid("S2_COMBAT_COMMAND");
             }
-            battle = new Battle(battle.combatId(),battle.campaignId(),battle.combatRule(),battle.status(),battle.round(),battle.turnNumber(),battle.activeOrdinal(),p.before.version()+1,battle.combatants(),battle.initiative(),battle.flows(),battle.ongoingEffects(),battle.readyPreparations(),battle.triggerFacts(),battle.shields(),battle.concentrationHolders(),battle.environmentZones(),battle.suppressionCauses(),battle.monsters(),battle.saveDamageBatches(),battle.monsterRests(),battle.meleeControl(),battle.observation());
+            battle = withVersion(battle, p.before.version() + 1);
             Kind kind = p.command.kind();
             UUID reference = switch (kind) {
                 case SECOND_WIND -> secondWindReference(p.operationId);
@@ -792,13 +861,14 @@ public final class Schema2CombatRules {
     }
     private void prepareWorld(Prepared p) {
         Command c=p.command;Battle b=p.before;
-        boolean monsterStanding = c.kind() == Kind.STAND_UP && Schema2MonsterRules.isMonster(b, c.actorId());
-        if(c.actorId()==null||(!p.roster.containsKey(c.actorId()) && !monsterStanding)||!c.deployments().isEmpty()||c.itemId()!=null||c.flowKey()!=null||c.leafKey()!=null||c.windowKey()!=null||c.opportunityKey()!=null||c.castInput()!=null||c.readyInput()!=null||c.readyKey()!=null||!c.monsterDeployments().isEmpty()||c.breathInput()!=null||c.monsterRestInput()!=null)throw invalid("S2_COMBAT_COMMAND");
+        boolean monsterTimeActor = (c.kind() == Kind.STAND_UP || c.kind() == Kind.EXPLORATION_ADVANCE_TIME)
+                && Schema2MonsterRules.isMonster(b, c.actorId());
+        if(c.actorId()==null||(!p.roster.containsKey(c.actorId()) && !monsterTimeActor)||!c.deployments().isEmpty()||c.itemId()!=null||c.flowKey()!=null||c.leafKey()!=null||c.windowKey()!=null||c.opportunityKey()!=null||c.castInput()!=null||c.readyInput()!=null||c.readyKey()!=null||!c.monsterDeployments().isEmpty()||c.breathInput()!=null||c.monsterRestInput()!=null)throw invalid("S2_COMBAT_COMMAND");
         boolean healthCommand=c.kind()==Kind.EXPLORATION_HEALTH,move=c.kind()==Kind.EXPLORATION_MOVE,reenter=c.kind()==Kind.REENTER_COMBAT;
         if((c.targetId()!=null)!=healthCommand||(c.healthInput()!=null)!=healthCommand||(c.zoneInput()!=null)!=(c.kind()==Kind.CREATE_ENVIRONMENT_ZONE)||(c.zoneKey()!=null)!=(c.kind()==Kind.END_ENVIRONMENT_ZONE)||(move?c.path().isEmpty():!c.path().isEmpty())||(!reenter&&!c.tieBreakOrder().isEmpty())||((c.seconds()!=0)!=(c.kind()==Kind.EXPLORATION_ADVANCE_TIME)))throw invalid("S2_COMBAT_COMMAND");
         if(c.kind()==Kind.CREATE_ENVIRONMENT_ZONE) {
             var zone=Schema2OngoingEffectRules.createZone(p.roster,b,p.operationId,c.zoneInput());List<EnvironmentZone> zones=new ArrayList<>(b.environmentZones());zones.add(zone);
-            Battle candidate=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),zones,b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation());
+            Battle candidate=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),zones,b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());
             Schema2OngoingEffectRules.reconcile(candidate,p.operationId);return;
         }
         if(c.kind()==Kind.END_ENVIRONMENT_ZONE) {Schema2OngoingEffectRules.endZone(b.environmentZones().stream().filter(z->z.zoneKey().equals(c.zoneKey())).findFirst().orElseThrow(()->invalid("S2_ENVIRONMENT_NOT_FOUND")),p.operationId);return;}
@@ -833,7 +903,7 @@ public final class Schema2CombatRules {
                 List<EnvironmentZone> zones=new ArrayList<>(b.environmentZones());
                 if(c.kind()==Kind.CREATE_ENVIRONMENT_ZONE)zones.add(Schema2OngoingEffectRules.createZone(p.roster,b,p.operationId,c.zoneInput()));
                 else for(int i=0;i<zones.size();i++)if(zones.get(i).zoneKey().equals(c.zoneKey()))zones.set(i,Schema2OngoingEffectRules.endZone(zones.get(i),p.operationId));
-                b=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),zones,b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation());
+                b=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),zones,b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());
             }
             case EXPLORATION_ADVANCE_TIME,EXPLORATION_MOVE,STAND_UP -> {
                 if (c.kind() == Kind.STAND_UP) {
@@ -851,7 +921,10 @@ public final class Schema2CombatRules {
                     Frame frame=new Frame(owner,null,FrameKind.MOVEMENT,owner,Invocation.ROOT,FrameStatus.TERMINAL,Stage.MOVEMENT_COMPLETED,null,null);
                     b=appendFlow(b,new Flow(key(p.operationId,"scene-flow"),owner,null,FlowStatus.COMPLETED,List.of(frame),List.of(),List.of(movement),List.of(),List.of(),List.of(),List.of(),List.of()));
                 }
-                var plan=Schema2ExplorationRules.advanceTime(p.roster,c.kind()==Kind.EXPLORATION_ADVANCE_TIME?c.seconds():6,owner);changes.addAll(plan.changes());b=Schema2ExplorationRules.expire(b,plan.after().values().iterator().next().sceneSecond(),facts);
+                int seconds = c.kind() == Kind.EXPLORATION_ADVANCE_TIME ? c.seconds() : 6;
+                var plan = Schema2ExplorationRules.advanceTime(p.roster, seconds, owner);
+                changes.addAll(plan.changes());
+                b = Schema2ExplorationRules.expire(b, Schema2SceneRoster.second(p.roster) + seconds, facts);
             }
             case EXPLORATION_HEALTH -> {
                 var prepared=Schema2ExplorationRules.prepareHealth(p.roster,b,c.targetId(),c.healthInput());List<Integer> rolls=new ArrayList<>();for(int i=0;i<prepared.prepared().diceCount();i++)rolls.add(dice.draw("EXPLORATION_HEALTH",c.targetId(),prepared.prepared().diceSides()));
@@ -870,21 +943,40 @@ public final class Schema2CombatRules {
         b=Schema2ActionFlowRules.rebuild(b,b.combatants(),b.flows(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),p.before.version()+1);facts.add(new CombatFact(c.kind().name(),c.actorId(),owner,null));validateState(b);return new Resolution(b,changes,dice.actual,facts);
     }
 
+    private Battle advanceTurn(Prepared prepared, Battle battle, int next, boolean roundEnds, Draws dice,
+            List<HealthChange> changes, List<CombatFact> facts) {
+        battle = copy(battle, battle.status(), battle.round() + (roundEnds ? 1 : 0), battle.turnNumber() + 1,
+                next, battle.combatants(), battle.flows());
+        if (roundEnds) {
+            Map<UUID, Context> contexts = recordRoundTime(prepared, changes, facts);
+            battle = expireRoundTime(battle, contexts, facts);
+            prepared = new Prepared(prepared.operationId, prepared.combatId, prepared.campaignId, contexts,
+                    prepared.before, prepared.command);
+        }
+        battle = reconcileEffects(prepared, battle, changes, facts);
+        return beginTurn(prepared, battle, dice, changes, facts);
+    }
+
+    private static Battle expireRoundTime(Battle battle, Map<UUID, Context> contexts, List<CombatFact> facts) {
+        long second = Schema2SceneRoster.second(contexts);
+        return Schema2MonsterRules.recoverStable(Schema2TurnUndeadRules.expire(battle, second, facts), second, facts);
+    }
+
     private Battle beginTurn(Prepared p, Battle battle, Draws dice, List<HealthChange> changes, List<CombatFact> facts) {
         boolean surprised = battle.surprised(battle.activeActor());
+        battle=Schema2CombatStateValidator.expireTurnFacts(battle,facts);
         if(Schema2MonsterRules.isMonster(battle,battle.activeActor())) {
             var monster=Schema2MonsterRules.instance(battle,battle.activeActor());List<MonsterActionUse> uses=new ArrayList<>();
             for(var use:monster.actionUses()) {
                 boolean available=use.available();var profile=Schema2MonsterRules.action(p.roster,use.action());
-                if(!available&&battle.turnNumber()>1&&!monster.dead()) {int roll=dice.draw("MONSTER_RECHARGE",monster.monsterId(),profile.recharge().diceSides());available=roll>=profile.recharge().minimumRoll();facts.add(new CombatFact("MONSTER_RECHARGE_ROLLED",monster.monsterId(),key(p.operationId,"recharge-"+use.action().moduleKey()+":"+use.action().entryKey()),available?"RECHARGED":"NOT_RECHARGED"));}
+                if(!available&&battle.turnNumber()>1&&monster.hitPoints()>0) {int roll=dice.draw("MONSTER_RECHARGE",monster.monsterId(),profile.recharge().diceSides());available=roll>=profile.recharge().minimumRoll();facts.add(new CombatFact("MONSTER_RECHARGE_ROLLED",monster.monsterId(),key(p.operationId,"recharge-"+use.action().moduleKey()+":"+use.action().entryKey()),available?"RECHARGED":"NOT_RECHARGED"));}
                 uses.add(new MonsterActionUse(use.action(),available));
             }
             battle=Schema2MonsterRules.replace(battle,monster.withActionUses(uses));
             Combatant actor = combatant(battle, monster.monsterId());
-            return replaceActor(battle, actor.startTurn(!surprised && !monster.dead(), actor.prone())
+            return replaceActor(battle, actor.startTurn(!surprised && monster.hitPoints() > 0, actor.prone() || monster.hitPoints() == 0)
                     .withReactionAvailable(!surprised));
         }
-        battle=Schema2CombatStateValidator.expireTurnFacts(battle,facts);
         Combatant actor = combatant(battle,battle.activeActor()); Context context = p.roster.get(actor.characterId()); State current = context.character();
         if (current.hitPoints() == 0 && !current.health().dead() && !current.health().stable()) {
             var prepared = health.prepare(context.material(),current,deathCommand(context));
@@ -907,11 +999,15 @@ public final class Schema2CombatRules {
                 actor.prone() || current.hitPoints() == 0).withReactionAvailable(!surprised));
     }
     private static Map<UUID,Context> afterRound(Map<UUID,Context> roster) {
-        Map<UUID,Context> result=new HashMap<>();
-        for(var entry:roster.entrySet()) {Context c=entry.getValue();Schema2ExplorationRules.requireSceneTime(c.sceneSecond(),6);result.put(entry.getKey(),c.after(Schema2CombatTimeRules.advanceSeconds(c.material(),c.character(),6),6));}
-        return Map.copyOf(result);
+        Schema2ExplorationRules.requireSceneTime(Schema2SceneRoster.second(roster), 6);
+        Map<UUID, Context> result = new HashMap<>();
+        for (var entry : roster.entrySet()) {
+            Context context = entry.getValue();
+            result.put(entry.getKey(), context.after(Schema2CombatTimeRules.advanceSeconds(context.material(), context.character(), 6), 6));
+        }
+        return Schema2SceneRoster.advanced(roster, result, 6);
     }
-    private static Map<UUID,Context> recordRoundTime(Prepared p,Battle battle,List<HealthChange> changes,List<CombatFact> facts) {
+    private static Map<UUID,Context> recordRoundTime(Prepared p,List<HealthChange> changes,List<CombatFact> facts) {
         Map<UUID,Context> contexts=afterRound(p.roster);
         for(UUID memberId:p.roster.keySet().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
             State before=p.roster.get(memberId).character(),after=contexts.get(memberId).character();
@@ -964,7 +1060,11 @@ public final class Schema2CombatRules {
             b = replaceActor(b, combatant(b, c.characterId()).incapacitated());
         }return b;
     }
-    static Battle copy(Battle b,Status status,int round,long turn,int ordinal,List<Combatant> actors,List<Flow> flows) {return new Battle(b.combatId(),b.campaignId(),b.combatRule(),status,round,turn,ordinal,b.version(),actors,b.initiative(),flows,b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation());}
+    static Battle copy(Battle b,Status status,int round,long turn,int ordinal,List<Combatant> actors,List<Flow> flows) {return new Battle(b.combatId(),b.campaignId(),b.combatRule(),status,round,turn,ordinal,b.version(),actors,b.initiative(),flows,b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());}
+    private static Battle withVersion(Battle battle, long version) {
+        return Schema2ActionFlowRules.rebuild(battle, battle.combatants(), battle.flows(), battle.readyPreparations(),
+                battle.triggerFacts(), battle.shields(), battle.concentrationHolders(), version);
+    }
     static Battle replaceActor(Battle b,Combatant actor) {return copy(b,b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.combatants().stream().map(a->a.characterId().equals(actor.characterId())?actor:a).toList(),b.flows());}
     static Battle appendFlow(Battle b,Flow flow) {var flows=new ArrayList<>(b.flows());flows.add(flow);return copy(b,b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.combatants(),flows);}
 
@@ -986,7 +1086,9 @@ public final class Schema2CombatRules {
         for(Flow flow:battle.flows())for(CastAttempt cast:flow.casts()) {
             Context source=roster.get(cast.actorId());
             if (source == null) {
-                if (flow.status() == FlowStatus.ACTIVE || cast.status() == CastStatus.HELD)
+                if (flow.status() == FlowStatus.ACTIVE || cast.status() == CastStatus.HELD
+                        && battle.readyPreparations().stream().anyMatch(ready -> ready.readyKey().equals(cast.readyKey())
+                            && (ready.status() == ReadyStatus.ARMED || ready.status() == ReadyStatus.PREPARING)))
                     throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");
                 continue;
             }

@@ -15,15 +15,16 @@ public final class Schema2CombatState {
         GRAPPLE, SHOVE_PRONE, SHOVE_PUSH, CHOOSE_MELEE_DEFENSE, ESCAPE_GRAPPLE, RELEASE_GRAPPLE,
         HIDE, SEARCH, NIMBLE_HIDE, NIMBLE_DISENGAGE, CUNNING_DASH, CUNNING_DISENGAGE, CUNNING_HIDE, SET_OBSERVATION_CELL,
         MOVE, PASS_REACTION, DECLARE_OPPORTUNITY_ATTACK, DECLARE_SHIELD, DECLARE_COUNTERSPELL, RELEASE_READY,
-        USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK, PRESERVE_LIFE, TURN_UNDEAD,
+        USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK, KNOCK_OUT, DECLINE_KNOCKOUT, PRESERVE_LIFE, TURN_UNDEAD,
         ADVANCE_WINDOW, CONTINUE_MOVEMENT, CONTINUE_FLOW, CAST, READY_ATTACK, READY_MOVE, READY_SPELL,
-        CREATE_ENVIRONMENT_ZONE, END_ENVIRONMENT_ZONE, EXPLORATION_HEALTH, EXPLORATION_ADVANCE_TIME, EXPLORATION_MOVE, REENTER_COMBAT, CLOSE_SCENE, END_CONCENTRATION, END_COMBAT }
+        CREATE_ENVIRONMENT_ZONE, END_ENVIRONMENT_ZONE, EXPLORATION_HEALTH, EXPLORATION_ADVANCE_TIME, EXPLORATION_MOVE, REENTER_COMBAT, CLOSE_SCENE, END_CONCENTRATION, END_COMBAT,
+        SET_SCENE_EXIT, WITHDRAW, CONFIRM_CEASEFIRE }
     public enum FlowStatus { ACTIVE, COMPLETED }
     public enum FrameKind { SAVE_DAMAGE, MOVEMENT, ATTACK, CAST, READY_RELEASE, HEALTH, SAVING_THROW, REACTION_SELECTION, GRAPPLE_CONTEST, DOMAIN_CHOICE }
     public enum Invocation { ROOT, REACTION, CONTINUATION }
     public enum FrameStatus { RUNNABLE, WAITING_WINDOW, WAITING_CHILD, WAITING_CHOICE, PENDING, DECIDED, TERMINAL }
     public enum Stage { SAVE_DAMAGE_ROLLED, SAVE_DAMAGE_COMPLETED, MOVEMENT_LEAVE_REACH_BEFORE, MOVEMENT_CONTINUE, ATTACK_HIT_BEFORE_DAMAGE,
-        SNEAK_ATTACK_CHOICE, ATTACK_RESOLVED, CAST_BEFORE_COMPLETION, CAST_RESOLVED, READY_TRIGGER_AFTER, READY_RELEASE_RESOLVED,
+        SNEAK_ATTACK_CHOICE, KNOCKOUT_CHOICE, ATTACK_RESOLVED, CAST_BEFORE_COMPLETION, CAST_RESOLVED, READY_TRIGGER_AFTER, READY_RELEASE_RESOLVED,
         SAVING_THROW_RESOLVED, HEALTH_RESOLVED, MOVEMENT_COMPLETED, MOVEMENT_STOPPED, MELEE_CONTROL_CHOICE, MELEE_CONTROL_RESOLVED }
     public enum WindowStatus { OPEN, CLOSED, CONSUMED }
     public enum OpportunityStatus { PENDING, PASSED, DECLARED, COMPLETED, INELIGIBLE }
@@ -33,7 +34,8 @@ public final class Schema2CombatState {
     public enum TriggerKind { MOVEMENT_LEAVE_REACH_BEFORE, ATTACK_HIT_BEFORE_DAMAGE, CAST_BEFORE_COMPLETION,
         CREATURE_ENTER_CELL_AFTER, ATTACK_COMPLETED, CAST_COMPLETED, MONSTER_ACTION_COMPLETED }
     public enum CastStatus { PENDING, HELD, RESOLVED, COUNTERED, INTERRUPTED }
-    public enum AttackStatus { HIT_PENDING_DAMAGE, RESOLVED }
+    public enum AttackStatus { HIT_PENDING_DAMAGE, DAMAGE_PENDING_OUTCOME, RESOLVED }
+    public enum KnockoutDisposition { PENDING, KNOCKED_OUT, DECLINED }
     public enum SneakAttackStatus { PENDING, USED, DECLINED }
     public enum OnHitOutcome { SAVE_SUCCEEDED, PRONE_APPLIED, ALREADY_PRONE, CONDITION_IMMUNE, TARGET_DEAD }
     public enum ReadyResponseKind { ATTACK, MOVE, SPELL }
@@ -245,6 +247,10 @@ public final class Schema2CombatState {
                     null, null, null, null, null, null, null, null, null, null, 0, List.of(), null,
                     null, null, null, null, null, null, allocations);
         }
+        public static Command setSceneExit(Position position) {
+            return new Command(Kind.SET_SCENE_EXIT, null, null, null, List.of(position), List.of(), List.of(),
+                    null, null, null, null);
+        }
         public static Command setObservationCell(ObservationCellInput input) {
             return new Command(Kind.SET_OBSERVATION_CELL,null,null,null,List.of(),List.of(),List.of(),null,null,null,null,
                     null,null,null,null,null,null,0,List.of(),null,null,null,null,null,input);
@@ -267,6 +273,9 @@ public final class Schema2CombatState {
             return new Command(kind,actor,null,item,List.of(),List.of(),List.of(),flow,leaf,window,opportunity);
         }
         public static Command sneakAttack(Kind kind, UUID actor, UUID flow, UUID leaf) {
+            return new Command(kind,actor,null,null,List.of(),List.of(),List.of(),flow,leaf,null,null);
+        }
+        public static Command knockout(Kind kind, UUID actor, UUID flow, UUID leaf) {
             return new Command(kind,actor,null,null,List.of(),List.of(),List.of(),flow,leaf,null,null);
         }
         public static Command monsterOpportunityAttack(UUID actor, EntryIdentity action, UUID flow, UUID leaf, UUID window, UUID opportunity) {
@@ -586,7 +595,7 @@ public final class Schema2CombatState {
             UUID blessingEffectKey, Integer blessingD4, AttackStatus status, boolean initialHit, int finalArmorClass,
             MonsterAttackEvidence monsterAttack, RangedAttackEvidence rangedAttack, boolean attackerSeesTarget,
             boolean targetSeesAttacker, Cover targetCover, Position aimedPosition, boolean targetAtAimedPosition,
-            SpellAttackEvidence spellAttack, SneakAttackEvidence sneakAttack) {
+            SpellAttackEvidence spellAttack, SneakAttackEvidence sneakAttack, KnockoutEvidence knockout) {
         public AttackAttempt(UUID frameKey, UUID actorId, UUID targetId, UUID itemId,
                 UUID sequenceKey, int attackOrdinal, boolean opportunityAttack, int firstD20, Integer secondD20,
                 int selectedD20, int abilityModifier, int proficiencyBonus, int armorClass, boolean advantage,
@@ -598,7 +607,7 @@ public final class Schema2CombatState {
             this(frameKey,actorId,targetId,itemId,sequenceKey,attackOrdinal,opportunityAttack,firstD20,secondD20,
                     selectedD20,abilityModifier,proficiencyBonus,armorClass,advantage,disadvantage,critical,hit,damageDice,
                     damageAmount,blessingEffectKey,blessingD4,status,initialHit,finalArmorClass,monsterAttack,rangedAttack,
-                    attackerSeesTarget,targetSeesAttacker,targetCover,aimedPosition,targetAtAimedPosition,spellAttack,null);
+                    attackerSeesTarget,targetSeesAttacker,targetCover,aimedPosition,targetAtAimedPosition,spellAttack,null,null);
         }
         public AttackAttempt(UUID frameKey, UUID actorId, UUID targetId, UUID itemId,
                 UUID sequenceKey, int attackOrdinal, boolean opportunityAttack, int firstD20, Integer secondD20,
@@ -615,12 +624,18 @@ public final class Schema2CombatState {
         public AttackAttempt { damageDice = List.copyOf(damageDice); }
         AttackAttempt withOutcome(int ac, boolean hit, boolean critical, List<Integer> damage, int amount,
                 AttackStatus status, MonsterAttackEvidence monster, SpellAttackEvidence spell, SneakAttackEvidence sneak) {
+            return withOutcome(ac, hit, critical, damage, amount, status, monster, spell, sneak, knockout);
+        }
+        AttackAttempt withOutcome(int ac, boolean hit, boolean critical, List<Integer> damage, int amount,
+                AttackStatus status, MonsterAttackEvidence monster, SpellAttackEvidence spell, SneakAttackEvidence sneak,
+                KnockoutEvidence knockout) {
             return new AttackAttempt(frameKey,actorId,targetId,itemId,sequenceKey,attackOrdinal,opportunityAttack,
                     firstD20,secondD20,selectedD20,abilityModifier,proficiencyBonus,armorClass,advantage,disadvantage,
                     critical,hit,damage,amount,blessingEffectKey,blessingD4,status,initialHit,ac,monster,rangedAttack,
-                    attackerSeesTarget,targetSeesAttacker,targetCover,aimedPosition,targetAtAimedPosition,spell,sneak);
+                    attackerSeesTarget,targetSeesAttacker,targetCover,aimedPosition,targetAtAimedPosition,spell,sneak,knockout);
         }
     }
+    public record KnockoutEvidence(KnockoutDisposition disposition, Integer recoveryD4) { }
     public record SneakAttackEvidence(SneakAttackStatus status, long turnNumber, UUID nearbyEnemyId,
             List<Integer> damageDice) {
         public SneakAttackEvidence { damageDice = List.copyOf(damageDice); }
@@ -695,22 +710,30 @@ public final class Schema2CombatState {
     }
     public record MonsterActionUse(EntryIdentity action, boolean available) { }
     public record TurnedEffect(UUID operationId, UUID casterId, long startedAtSecond, long expiresAtSecond) { }
-    /** The sole mutable health owner for this finite monster domain; monsters die at zero HP. */
+    /** The sole mutable health owner for this finite monster domain. */
     public record MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
-            List<MonsterActionUse> actionUses, TurnedEffect turned) {
+            List<MonsterActionUse> actionUses, TurnedEffect turned, Long stableRecoverySecond) {
         public MonsterInstance { actionUses=List.copyOf(actionUses); }
+        public MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
+                List<MonsterActionUse> actionUses, TurnedEffect turned) {
+            this(monsterId, monster, hitPoints, dead, actionUses, turned, null);
+        }
         public MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
                 List<MonsterActionUse> actionUses) {
             this(monsterId, monster, hitPoints, dead, actionUses, null);
         }
+        public boolean stable() { return stableRecoverySecond != null; }
         public MonsterInstance withHitPoints(int hp) {
             return new MonsterInstance(monsterId, monster, hp, hp == 0, actionUses, hp < hitPoints ? null : turned);
         }
+        MonsterInstance knockedOut(long recoverySecond) {
+            return new MonsterInstance(monsterId, monster, 0, false, actionUses, null, recoverySecond);
+        }
         MonsterInstance withActionUses(List<MonsterActionUse> uses) {
-            return new MonsterInstance(monsterId, monster, hitPoints, dead, uses, turned);
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, uses, turned, stableRecoverySecond);
         }
         MonsterInstance withTurned(TurnedEffect effect) {
-            return new MonsterInstance(monsterId, monster, hitPoints, dead, actionUses, effect);
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, actionUses, effect, stableRecoverySecond);
         }
     }
     public record AreaCandidate(CreatureRef creature, Position position, boolean included, String reason) { }
@@ -762,13 +785,34 @@ public final class Schema2CombatState {
         }
         public SaveDamageBatch { checks=List.copyOf(checks);packets=List.copyOf(packets);concentrationObligations=List.copyOf(concentrationObligations); }
     }
+    public record Withdrawal(UUID actorId, Position position, UUID operationId, long turnNumber, Initiative initiative, int side,
+            MonsterInstance monster) { }
+    public record HandoffState(Position exit, List<UUID> arrivals, List<Withdrawal> withdrawals) {
+        public static final HandoffState EMPTY = new HandoffState(null, List.of(), List.of());
+
+        public HandoffState {
+            arrivals = List.copyOf(arrivals);
+            withdrawals = List.copyOf(withdrawals);
+        }
+    }
+
     public record Battle(UUID combatId, UUID campaignId, RuleIdentity combatRule, Status status,
             int round, long turnNumber, int activeOrdinal, long version, List<Combatant> combatants,
             List<Initiative> initiative, List<Flow> flows, List<OngoingEffect> ongoingEffects,
             List<ReadyPreparation> readyPreparations, List<TriggerFact> triggerFacts, List<ShieldEffect> shields,
             List<ConcentrationHolder> concentrationHolders, List<EnvironmentZone> environmentZones,
             List<SuppressionCause> suppressionCauses, List<MonsterInstance> monsters, List<SaveDamageBatch> saveDamageBatches, List<MonsterRest> monsterRests,
-            MeleeControl meleeControl, ObservationState observation) {
+            MeleeControl meleeControl, ObservationState observation, HandoffState handoff) {
+        public Battle(UUID combatId, UUID campaignId, RuleIdentity combatRule, Status status, int round, long turnNumber,
+                int activeOrdinal, long version, List<Combatant> combatants, List<Initiative> initiative, List<Flow> flows,
+                List<OngoingEffect> ongoingEffects, List<ReadyPreparation> readyPreparations, List<TriggerFact> triggerFacts,
+                List<ShieldEffect> shields, List<ConcentrationHolder> concentrationHolders, List<EnvironmentZone> environmentZones,
+                List<SuppressionCause> suppressionCauses, List<MonsterInstance> monsters, List<SaveDamageBatch> saveDamageBatches,
+                List<MonsterRest> monsterRests, MeleeControl meleeControl, ObservationState observation) {
+            this(combatId, campaignId, combatRule, status, round, turnNumber, activeOrdinal, version, combatants, initiative,
+                    flows, ongoingEffects, readyPreparations, triggerFacts, shields, concentrationHolders, environmentZones,
+                    suppressionCauses, monsters, saveDamageBatches, monsterRests, meleeControl, observation, HandoffState.EMPTY);
+        }
         public Battle(UUID combatId, UUID campaignId, RuleIdentity combatRule, Status status, int round, long turnNumber,
                 int activeOrdinal, long version, List<Combatant> combatants, List<Initiative> initiative, List<Flow> flows,
                 List<OngoingEffect> ongoingEffects, List<ReadyPreparation> readyPreparations, List<TriggerFact> triggerFacts,
@@ -800,7 +844,7 @@ public final class Schema2CombatState {
                 List<Initiative> initiative, List<Flow> flows) {
             this(combatId,campaignId,combatRule,status,round,turnNumber,activeOrdinal,version,combatants,initiative,flows,List.of());
         }
-        public Battle { combatants = List.copyOf(combatants); initiative = List.copyOf(initiative); flows = List.copyOf(flows); ongoingEffects = List.copyOf(ongoingEffects); readyPreparations=List.copyOf(readyPreparations);triggerFacts=List.copyOf(triggerFacts);shields=List.copyOf(shields);concentrationHolders=List.copyOf(concentrationHolders);environmentZones=List.copyOf(environmentZones);suppressionCauses=List.copyOf(suppressionCauses);monsters=List.copyOf(monsters);saveDamageBatches=List.copyOf(saveDamageBatches);monsterRests=List.copyOf(monsterRests); if (meleeControl == null || observation == null) throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID"); }
+        public Battle { combatants = List.copyOf(combatants); initiative = List.copyOf(initiative); flows = List.copyOf(flows); ongoingEffects = List.copyOf(ongoingEffects); readyPreparations=List.copyOf(readyPreparations);triggerFacts=List.copyOf(triggerFacts);shields=List.copyOf(shields);concentrationHolders=List.copyOf(concentrationHolders);environmentZones=List.copyOf(environmentZones);suppressionCauses=List.copyOf(suppressionCauses);monsters=List.copyOf(monsters);saveDamageBatches=List.copyOf(saveDamageBatches);monsterRests=List.copyOf(monsterRests); if (meleeControl == null || observation == null || handoff == null) throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID"); }
         public UUID activeActor() { return initiative.isEmpty() ? null : initiative.get(activeOrdinal).characterId(); }
         public boolean surprised(UUID actorId) {
             return status == Status.ACTIVE && round == 1 && initiative.stream().anyMatch(value ->

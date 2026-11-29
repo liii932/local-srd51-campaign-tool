@@ -479,6 +479,6 @@ public final class Schema2ObservationRules {
         return new Battle(b.combatId(), b.campaignId(), b.combatRule(), b.status(), b.round(), b.turnNumber(), b.activeOrdinal(),
                 b.version(), b.combatants(), b.initiative(), b.flows(), b.ongoingEffects(), b.readyPreparations(), b.triggerFacts(),
                 b.shields(), b.concentrationHolders(), b.environmentZones(), b.suppressionCauses(), b.monsters(),
-                b.saveDamageBatches(), b.monsterRests(), b.meleeControl(), observation);
+                b.saveDamageBatches(), b.monsterRests(), b.meleeControl(), observation, b.handoff());
     }
 }

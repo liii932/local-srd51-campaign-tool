@@ -288,7 +288,12 @@
       const abilities = Array.isArray(card.abilities) ? card.abilities : Object.entries(card.abilities || {}).map(([key, value]) => ({label: abilityLabels[key] || key, value}));
       if (abilities.length) { const grid = element('div', 'ability-grid'); for (const ability of abilities) grid.append(element('span', '', `${ability.label} ${ability.value}${ability.modifier === undefined ? '' : `（${ability.modifier >= 0 ? '+' : ''}${ability.modifier}）`}`)); content.append(grid); }
       if (card.proficiencyBonus !== undefined) content.append(element('p', '', `熟练加值 +${card.proficiencyBonus}`));
-      if (card.health) content.append(element('p', '', [`临时生命值 ${card.health.temporaryHp || 0}`, card.health.dead ? '死亡' : card.health.stable ? '稳定' : '', card.currentHp === 0 ? `死亡豁免：成功 ${card.health.deathSuccesses || 0} / 失败 ${card.health.deathFailures || 0}` : ''].filter(Boolean).join(' · ')));
+      if (card.health) {
+        const {dead, stable, temporaryHp, deathSuccesses, deathFailures} = card.health;
+        const condition = dead ? '死亡' : stable ? '昏迷且稳定' : card.currentHp === 0
+          ? `昏迷 · 未稳定 · 死亡豁免：成功 ${deathSuccesses} / 失败 ${deathFailures}` : '';
+        content.append(element('p', '', [`临时生命值 ${temporaryHp}`, condition].filter(Boolean).join(' · ')));
+      }
       listSection(content, '装备与物品', card.equipment, item => [item.name || '物品', item.quantity ? `×${item.quantity}` : '', item.location || ''].filter(Boolean).join(' '));
       listSection(content, '资源', card.resources, item => `${item.label || item.name || '资源'} ${item.unlimited ? '不限次数' : `${item.current ?? '—'} / ${item.maximum ?? '—'}`}`);
       listSection(content, '当前效果', card.effects, item => typeof item === 'string' ? item : item.label || item.name || '当前效果');
@@ -314,6 +319,7 @@
     for (const card of shared.cards || []) add('队友概况', card.name || '已共享角色', card.description || '');
     for (const scene of shared.scenes || []) {
       const article = add(scene.focused ? '执行焦点' : '共享空间', scene.name || '已共享场景', scene.description || '');
+      if (scene.exit) article.append(element('p', 'scene-exit', `撤出格 (${scene.exit})`));
       for (const perspective of scene.perspectives || [scene]) {
         if (perspective.observer) article.append(element('h4', '', perspective.observer + '的视角'));
         if (perspective.turnLabel) article.append(element('p', '', perspective.turnLabel));
@@ -321,7 +327,8 @@
         for (const person of perspective.participants || []) {
           const position = person.lastKnown ? '最后已知 ' + person.position + '（当前不可见）' : person.position;
           const outcome = person.turnUndeadOutcome === 'TURNED' ? '上次驱散豁免失败' : person.turnUndeadOutcome === 'SAVED' ? '上次驱散豁免成功' : '';
-          list.append(element('li', '', [person.name, position, person.current ? '当前行动者' : '', outcome].filter(Boolean).join(' · ')));
+          const condition = {DEAD: '已死亡', STABLE: '昏迷且稳定'}[person.condition];
+          list.append(element('li', '', [person.name, position, person.current ? '当前行动者' : '', condition, outcome].filter(Boolean).join(' · ')));
         }
         article.append(list);
       }
@@ -368,6 +375,12 @@
     if (lastReceipt) {
       let note = '上次收据：行动已完成。';
       if (lastReceipt.state === 'NOT_EXECUTED') note = '上次收据：确认未执行，旧请求已作废。';
+      else if (lastReceipt.withdrawn) note = '已从场景出口撤出战斗。';
+      else if (lastReceipt.knockoutResult) {
+        const result = lastReceipt.knockoutResult;
+        note = result.disposition === 'KNOCKED_OUT' ? `${result.target}已被击昏并稳定在 0 生命值。`
+          : `已对${result.target}按通常规则结算 ${result.damage} 点近战伤害。`;
+      }
       else if (lastReceipt.cantripResult) note = cantripResult(lastReceipt.cantripResult);
       else if (lastReceipt.burningHandsResult) note = burningHandsResult(lastReceipt.burningHandsResult);
       else if (lastReceipt.channelDivinityResult) {

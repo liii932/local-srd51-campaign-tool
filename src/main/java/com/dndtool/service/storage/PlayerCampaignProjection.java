@@ -65,6 +65,10 @@ public final class PlayerCampaignProjection {
         row.addProperty("name", name);
         row.addProperty("description", mode + (focused ? " · 当前执行空间" : " · 后台冻结"));
         row.addProperty("focused", focused);
+        if (battle != null && battle.status() != Schema2CombatState.Status.ENDED && battle.handoff().exit() != null) {
+            var exit = battle.handoff().exit();
+            row.addProperty("exit", exit.x() + ", " + exit.y());
+        }
         var observers = battle == null ? List.<UUID>of() : battle.combatants().stream()
                 .map(Schema2CombatState.Combatant::characterId).filter(own::contains).toList();
         if (observers.size() <= 1) {
@@ -122,7 +126,12 @@ public final class PlayerCampaignProjection {
             var grid = placement.position();
             String turnOutcome = turnOutcomes.get(placement.subject());
             if (placement.lastKnown()) person.addProperty("lastKnown", true);
-            else if (turnOutcome != null) person.addProperty("turnUndeadOutcome", turnOutcome);
+            else {
+                if (turnOutcome != null) person.addProperty("turnUndeadOutcome", turnOutcome);
+                if (battle != null && monsters.contains(placement.subject())) battle.monsters().stream()
+                        .filter(m -> m.monsterId().equals(placement.subject()) && m.hitPoints() == 0).findFirst()
+                        .ifPresent(m -> person.addProperty("condition", m.dead() ? "DEAD" : "STABLE"));
+            }
             person.addProperty("position", grid == null ? name : grid.x() + ", " + grid.y());
             person.addProperty("current", focused && !placement.lastKnown() && placement.subject().equals(actor));
             participants.add(person);
@@ -159,6 +168,10 @@ public final class PlayerCampaignProjection {
             var leaf = active.frames().stream().filter(f -> f.frameKey().equals(active.leafFrameKey())).findFirst().orElseThrow();
             var sneakAttack = CampaignCombatView.pendingSneakAttack(active, leaf);
             if (sneakAttack != null && !sneakAttack.actorId().equals(root.actor().characterId())) waiting = false;
+            var knockout = CampaignCombatView.pendingKnockout(active, leaf);
+            if (knockout != null && (!knockout.actorId().equals(root.actor().characterId())
+                    || !canViewKnockout(domain, member, event.after(), knockout)
+                    || !canViewKnockout(domain, member, history.current(), knockout))) waiting = false;
         }
         JsonObject result = new JsonObject(); result.addProperty("state", "ACCEPTED");
         result.addProperty("outcome", waiting ? "WAITING" : "COMPLETED");
@@ -166,6 +179,21 @@ public final class PlayerCampaignProjection {
         if (event != null && Objects.equals(event.command().actorId(), root.actor().characterId())) {
             switch (event.command().kind()) {
                 case ATTACK, DECLARE_OPPORTUNITY_ATTACK -> addMonsterAttackResult(result, event);
+                case WITHDRAW -> result.addProperty("withdrawn", true);
+                case KNOCK_OUT, DECLINE_KNOCKOUT -> {
+                    var flow = event.after().flows().stream().filter(f -> f.flowKey().equals(event.command().flowKey()))
+                            .findFirst().orElseThrow();
+                    var attack = flow.attacks().stream().filter(a -> a.frameKey().equals(event.command().leafKey()))
+                            .findFirst().orElseThrow();
+                    if (canViewKnockout(domain, member, event.before(), attack)
+                            && canViewKnockout(domain, member, history.current(), attack)) {
+                        JsonObject outcome = new JsonObject();
+                        outcome.addProperty("disposition", attack.knockout().disposition().name());
+                        outcome.addProperty("target", combatantName(domain, attack.targetId()));
+                        outcome.addProperty("damage", attack.damageAmount());
+                        result.add("knockoutResult", outcome);
+                    }
+                }
                 case PRESERVE_LIFE, TURN_UNDEAD -> result.add("channelDivinityResult", divinityResult(domain, member, history.current(), event));
                 case USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK -> {
                     var flow = event.after().flows().stream().filter(f -> f.flowKey().equals(event.command().flowKey()))
@@ -412,6 +440,12 @@ public final class PlayerCampaignProjection {
         shared.removeIf(target -> !owned.contains(target) && !Schema2ObservationRules.visible(battle, actor, target));
         return shared;
     }
+    static boolean canViewKnockout(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle,
+            Schema2CombatState.AttackAttempt attack) {
+        UUID target = attack.targetId();
+        return (visible(state, member).contains(target) || visibleMonsters(state, member, battle.combatId()).contains(target))
+                && Schema2ObservationRules.visible(battle, attack.actorId(), target);
+    }
     static String combatantName(CampaignDomainData.State state, UUID id) {
         return state.space().monsters().stream().anyMatch(monster -> monster.id().equals(id))
                 ? monsterName(state, id) : characterName(state, id);
@@ -494,8 +528,16 @@ public final class PlayerCampaignProjection {
             addLatestBurningHands(card, domain, member, c.id());
         }
         JsonArray effects = new JsonArray();
+        var placement = CampaignSpaceCommands.position(domain, c.id());
         for (var history : domain.combats()) if (history.current().status() != Schema2CombatState.Status.ENDED) {
             var battle = history.current();
+            if (placement != null && placement.nodeId() != null
+                    && history.events().reversed().stream().takeWhile(event -> event.command().kind() != Schema2CombatState.Kind.REENTER_COMBAT
+                            && event.command().kind() != Schema2CombatState.Kind.START)
+                            .anyMatch(event -> event.command().kind() == Schema2CombatState.Kind.WITHDRAW
+                                    && c.id().equals(event.command().actorId()))
+                    && placement.nodeId().equals(domain.space().scene(battle.combatId()).nodeId()))
+                effect(effects, "已从战斗撤出");
             for (var actor : battle.combatants()) if (actor.characterId().equals(c.id())) {
                 if (actor.prone()) effect(effects, "倒地");
                 if (actor.dodging()) effect(effects, "闪避");
@@ -526,7 +568,7 @@ public final class PlayerCampaignProjection {
     private static void effect(JsonArray rows, String label) { JsonObject row = new JsonObject(); row.addProperty("label", label); rows.add(row); }
     private static JsonObject pending(CampaignDomainData.State state, UUID member, Set<UUID> own) {
         JsonObject result = new JsonObject(); boolean hasFlow = false, ownChoice = false, ownDefense = false, frozen = false;
-        String opportunityTarget = null;
+        String opportunityTarget = null, knockoutTarget = null;
         Schema2CombatState.AttackAttempt ownSneakAttack = null;
         var focus = state.space().focus().space();
         for (var history : state.combats()) {
@@ -535,6 +577,8 @@ public final class PlayerCampaignProjection {
             var leaf = flow.frames().stream().filter(f -> f.frameKey().equals(flow.leafFrameKey())).findFirst().orElseThrow();
             var sneakAttack = CampaignCombatView.pendingSneakAttack(flow, leaf);
             if (sneakAttack != null && !own.contains(sneakAttack.actorId())) continue;
+            var knockout = CampaignCombatView.pendingKnockout(flow, leaf);
+            if (knockout != null && (!own.contains(knockout.actorId()) || !canViewKnockout(state, member, battle, knockout))) continue;
             var window = flow.windows().stream().filter(w -> w.windowKey().equals(leaf.windowKey())).findFirst().orElse(null);
             var opportunity = currentOpportunity(window, flow.leafFrameKey());
             UUID mover = CampaignParticipationCommands.opportunityMonster(battle, window);
@@ -542,6 +586,7 @@ public final class PlayerCampaignProjection {
             if (!CampaignSpaceData.Ref.scene(battle.combatId()).equals(focus)) { frozen = true; continue; }
             hasFlow = true;
             if (sneakAttack != null) ownSneakAttack = sneakAttack;
+            if (knockout != null) knockoutTarget = combatantName(state, knockout.targetId());
             ownDefense |= battle.meleeControl().contests().stream().anyMatch(contest -> contest.outcome() == null
                     && contest.frameKey().equals(flow.rootFrameKey()) && own.contains(contest.targetId()));
             if (opportunity != null && own.contains(opportunity.actorId())) {
@@ -552,11 +597,12 @@ public final class PlayerCampaignProjection {
                 }
             }
         }
-        ownChoice |= ownDefense || ownSneakAttack != null;
+        ownChoice |= ownDefense || ownSneakAttack != null || knockoutTarget != null;
         if (ownSneakAttack != null) result.add("sneakAttack", sneakAttackHit(ownSneakAttack));
         result.addProperty("active", hasFlow); result.addProperty("own", ownChoice); result.addProperty("frozen", frozen);
         result.addProperty("title", ownChoice ? "等待你的决定" : hasFlow ? "行动尚未结束" : frozen ? "后台行动已冻结" : "当前没有待决选择");
-        result.addProperty("description", ownSneakAttack != null ? "本次攻击已命中。请选择是否使用偷袭。"
+        result.addProperty("description", knockoutTarget != null ? "本次近战伤害会使" + knockoutTarget + "降至 0 生命值。请选择结算方式。"
+                : ownSneakAttack != null ? "本次攻击已命中。请选择是否使用偷袭。"
                 : ownDefense ? "选择力量（运动）或敏捷（杂技）进行防守。" : opportunityTarget != null ? opportunityTarget
                 : ownChoice ? "选择本次反应，或明确放弃。" : hasFlow ? "请按当前可用选项继续，或等待其他人决定。"
                 : frozen ? "主持人切回该空间后可继续原行动。" : "可用行动随当前回合与主持人许可更新。");

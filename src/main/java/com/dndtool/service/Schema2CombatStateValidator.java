@@ -20,9 +20,9 @@ final class Schema2CombatStateValidator {
     static void validate(Battle b) {
         try {
             id(b.combatId());id(b.campaignId());check(!b.combatId().equals(b.campaignId())&&b.combatRule()!=null&&b.combatRule().ruleType().equals("adventure.combat")&&b.status()!=null&&b.round()>0&&b.turnNumber()>0&&b.version()>=0&&b.version()<Schema2CombatRules.MAX_FACTS);
-            check(b.combatants().size()<=64&&b.flows().size()<=128);
-            check(b.initiative().isEmpty() ? b.status()!=Status.ACTIVE && b.activeOrdinal()==0
-                    : b.combatants().size()>=2 && b.initiative().size()==b.combatants().size()
+            check(b.combatants().size()<=64&&b.flows().size()<=128&&Schema2CombatHandoffRules.validState(b));
+            check(b.initiative().isEmpty() ? Schema2CombatHandoffRules.canHaveEmptyInitiative(b)
+                    : b.initiative().size()==b.combatants().size()
                         && b.activeOrdinal()>=0 && b.activeOrdinal()<b.initiative().size());
             Set<UUID> actors=new HashSet<>(),keys=new HashSet<>();Set<Position> positions=new HashSet<>();
             for(Combatant a:b.combatants()) {
@@ -85,9 +85,12 @@ final class Schema2CombatStateValidator {
                     check(a.sequenceKey()==null ? a.attackOrdinal()==0 : !a.opportunityAttack()&&a.attackOrdinal()>=0&&a.attackOrdinal()<2);
                     check(frames.containsKey(a.frameKey())&&frames.get(a.frameKey()).kind()==FrameKind.ATTACK&&reference(actors,a.actorId(),live)&&reference(actors,a.targetId(),live)&&(a.spellAttack()!=null||!a.actorId().equals(a.targetId()))&&validAttackSource(a)&&a.firstD20()>=1&&a.firstD20()<=20&&a.selectedD20()>=1&&a.selectedD20()<=20&&(a.secondD20()==null||a.secondD20()>=1&&a.secondD20()<=20)&&a.status()!=null&&a.armorClass()>0&&a.finalArmorClass()>0&&a.damageAmount()>=0&&a.damageDice().size()<=40&&a.damageDice().stream().allMatch(d->d>=1&&d<=12)&&validBless(a.blessingEffectKey(),a.blessingD4()));
                     if(a.status()==AttackStatus.HIT_PENDING_DAMAGE)check(a.initialHit()&&a.hit()&&a.damageDice().isEmpty()&&a.damageAmount()==0&&frames.get(a.frameKey()).status()!=FrameStatus.TERMINAL);
+                    check(Schema2KnockoutRules.validEvidence(f, frames.get(a.frameKey()), a));
                     if(!a.hit())check(a.damageDice().isEmpty()&&a.damageAmount()==0);
                     if (a.spellAttack()!=null) check(validSpellAttackLink(f,frames.get(a.frameKey()),a));
                 }
+                for (Frame frame : f.frames()) if (frame.stage() == Stage.KNOCKOUT_CHOICE)
+                    check(f.attacks().stream().anyMatch(attack -> attack.frameKey().equals(frame.frameKey())));
                 for(CastAttempt c:f.casts()) {check(frames.containsKey(c.frameKey())&&frames.get(c.frameKey()).kind()==FrameKind.CAST&&allCasts.put(c.frameKey(),c)==null&&reference(actors,c.actorId(),live)&&validCastSource(c,frames.get(c.frameKey()))&&c.spell()!=null&&c.spell().ruleType().equals("adventure.spell")&&(c.coneDirection()==null?!c.targets().isEmpty():c.targets().isEmpty()&&c.coneDirection()>=0&&c.coneDirection()<8&&c.readyKey()==null)&&c.targets().size()<=3&&c.targets().stream().allMatch(target->reference(actors,target,live))&&new HashSet<>(c.targets()).size()==c.targets().size()&&c.status()!=null&&c.healingDice().size()<=1&&c.healingDice().stream().allMatch(d->d>=1&&d<=8)&&c.appliedHealing()>=0&&c.requestedHealing()>=c.appliedHealing());if(c.status()==CastStatus.PENDING||c.status()==CastStatus.COUNTERED||c.status()==CastStatus.HELD||c.status()==CastStatus.INTERRUPTED)check(c.healingDice().isEmpty()&&c.requestedHealing()==0&&c.appliedHealing()==0&&c.effectKey()==null);
                     if(c.sculptSpells()!=null)check(c.sculptSpells().targets().stream().allMatch(target->reference(actors,target,live)));
                 }
@@ -103,7 +106,7 @@ final class Schema2CombatStateValidator {
             check(active<=1&&(b.status()!=Status.ENDED||active==0));
             for(TriggerFact t:triggers.values())check(allFrames.containsKey(t.sourceFrameKey()));
             for(CastAttempt c:allCasts.values())if(c.targetCastFrameKey()!=null)check(allCasts.containsKey(c.targetCastFrameKey())&&!c.frameKey().equals(c.targetCastFrameKey()));
-            Map<UUID,ReadyPreparation> preparations=new HashMap<>();for(ReadyPreparation r:b.readyPreparations()) {id(r.readyKey());boolean live=readyActive(r);check(keys.add(r.readyKey())&&preparations.put(r.readyKey(),r)==null&&reference(actors,r.actorId(),live)&&r.declaredTurnNumber()>0&&r.expiresAtTurnNumber()>r.declaredTurnNumber()&&(!live||r.expiresAtTurnNumber()==r.declaredTurnNumber()+actors.size())&&r.input()!=null&&r.status()!=null&&reference(actors,r.input().trigger().subjectId(),live)&&Set.of(TriggerKind.CREATURE_ENTER_CELL_AFTER,TriggerKind.ATTACK_COMPLETED,TriggerKind.CAST_COMPLETED,TriggerKind.MONSTER_ACTION_COMPLETED).contains(r.input().trigger().kind())&&((r.input().trigger().position()!=null)==(r.input().trigger().kind()==TriggerKind.CREATURE_ENTER_CELL_AFTER)));if(r.input().responseKind()==ReadyResponseKind.SPELL)check(r.heldCastFrameKey()!=null&&allCasts.containsKey(r.heldCastFrameKey())&&Objects.equals(allCasts.get(r.heldCastFrameKey()).readyKey(),r.readyKey()));else check(r.heldCastFrameKey()==null);}
+            Map<UUID,ReadyPreparation> preparations=new HashMap<>();for(ReadyPreparation r:b.readyPreparations()) {id(r.readyKey());boolean live=readyActive(r);check(keys.add(r.readyKey())&&preparations.put(r.readyKey(),r)==null&&reference(actors,r.actorId(),live)&&r.declaredTurnNumber()>0&&r.expiresAtTurnNumber()>r.declaredTurnNumber()&&(!live||r.expiresAtTurnNumber()==r.declaredTurnNumber()+Schema2CombatHandoffRules.rosterSizeAtTurn(b,r.declaredTurnNumber()))&&r.input()!=null&&r.status()!=null&&reference(actors,r.input().trigger().subjectId(),live)&&Set.of(TriggerKind.CREATURE_ENTER_CELL_AFTER,TriggerKind.ATTACK_COMPLETED,TriggerKind.CAST_COMPLETED,TriggerKind.MONSTER_ACTION_COMPLETED).contains(r.input().trigger().kind())&&((r.input().trigger().position()!=null)==(r.input().trigger().kind()==TriggerKind.CREATURE_ENTER_CELL_AFTER)));if(r.input().responseKind()==ReadyResponseKind.SPELL)check(r.heldCastFrameKey()!=null&&allCasts.containsKey(r.heldCastFrameKey())&&Objects.equals(allCasts.get(r.heldCastFrameKey()).readyKey(),r.readyKey()));else check(r.heldCastFrameKey()==null);}
             for(ReadyPreparation r:preparations.values()) {
                 ReadyInput input=r.input();check(input.responseKind()!=null);
                 if(input.responseKind()==ReadyResponseKind.ATTACK)check(input.targetId()!=null&&reference(actors,input.targetId(),readyActive(r))&&input.itemId()!=null&&input.path().isEmpty()&&input.spell()==null);
@@ -124,7 +127,7 @@ final class Schema2CombatStateValidator {
             for(CastAttempt cast:allCasts.values())if(cast.readyKey()!=null)check(preparations.containsKey(cast.readyKey())&&Objects.equals(preparations.get(cast.readyKey()).heldCastFrameKey(),cast.frameKey()));
             Set<UUID> concentrating=new HashSet<>();for(ConcentrationHolder h:b.concentrationHolders()) {check(actors.contains(h.actorId())&&concentrating.add(h.actorId())&&h.kind()!=null&&h.sourceKey()!=null);if(h.kind()==ConcentrationKind.BLESS_EFFECT)check(b.ongoingEffects().stream().anyMatch(e->e.effectKey().equals(h.sourceKey())&&e.casterId().equals(h.actorId())&&e.status()==EffectStatus.ACTIVE));else {ReadyPreparation r=preparations.get(h.sourceKey());check(r!=null&&r.actorId().equals(h.actorId())&&Set.of(ReadyStatus.PREPARING,ReadyStatus.ARMED).contains(r.status()));}}
             check(b.ongoingEffects().size()<=128);for(OngoingEffect e:b.ongoingEffects()) {id(e.effectKey());check(keys.add(e.effectKey())&&reference(actors,e.casterId(),e.status()==EffectStatus.ACTIVE)&&e.targets().stream().allMatch(target->reference(actors,target,e.status()==EffectStatus.ACTIVE))&&!e.targets().isEmpty()&&e.targets().size()<=3&&e.expiresAtSecond()==e.startedAtSecond()+60&&e.startedAtSecond()>=0&&e.status()!=null&&((e.status()==EffectStatus.ACTIVE)==(e.endReason()==null))&&allCasts.values().stream().anyMatch(c->Objects.equals(c.effectKey(),e.effectKey())&&c.spell().equals(e.spell())&&c.actorId().equals(e.casterId())));if(e.status()==EffectStatus.ACTIVE)check(b.concentrationHolders().stream().anyMatch(h->h.kind()==ConcentrationKind.BLESS_EFFECT&&h.sourceKey().equals(e.effectKey())));}
-            for(ShieldEffect e:b.shields()) {id(e.effectKey());CastAttempt c=allCasts.get(e.castFrameKey());check(keys.add(e.effectKey())&&reference(actors,e.actorId(),e.status()==EffectStatus.ACTIVE)&&e.startedTurnNumber()>0&&e.expiresAtTurnNumber()>e.startedTurnNumber()&&(e.status()!=EffectStatus.ACTIVE||e.expiresAtTurnNumber()<=e.startedTurnNumber()+actors.size())&&c!=null&&Objects.equals(c.effectKey(),e.effectKey())&&c.actorId().equals(e.actorId())&&e.status()!=null&&((e.status()==EffectStatus.ACTIVE)==(e.endReason()==null)));}
+            for(ShieldEffect e:b.shields()) {id(e.effectKey());CastAttempt c=allCasts.get(e.castFrameKey());check(keys.add(e.effectKey())&&reference(actors,e.actorId(),e.status()==EffectStatus.ACTIVE)&&e.startedTurnNumber()>0&&e.expiresAtTurnNumber()>e.startedTurnNumber()&&(e.status()!=EffectStatus.ACTIVE||e.expiresAtTurnNumber()<=e.startedTurnNumber()+Schema2CombatHandoffRules.rosterSizeAtTurn(b,e.startedTurnNumber()))&&c!=null&&Objects.equals(c.effectKey(),e.effectKey())&&c.actorId().equals(e.actorId())&&e.status()!=null&&((e.status()==EffectStatus.ACTIVE)==(e.endReason()==null)));}
             if(b.status()==Status.ENDED)check(b.concentrationHolders().isEmpty()&&b.shields().stream().noneMatch(e->e.status()==EffectStatus.ACTIVE)&&b.readyPreparations().stream().noneMatch(r->r.status()==ReadyStatus.ARMED||r.status()==ReadyStatus.PREPARING));
         } catch(NullPointerException|NoSuchElementException malformed) {throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID");}
     }
@@ -140,14 +143,17 @@ final class Schema2CombatStateValidator {
         for (Initiative entry : battle.initiative()) {
             UUID id = entry.characterId();
             Combatant actor = actors.get(id);
-            Initiative source = initiative.get(entry.rollSource());
+            Withdrawal withdrawnSource = initiative.containsKey(entry.rollSource()) ? null
+                    : Schema2CombatHandoffRules.previousWithdrawal(battle, entry.rollSource());
+            Initiative source = withdrawnSource == null ? initiative.get(entry.rollSource()) : withdrawnSource.initiative();
             if (actor == null || source == null || !source.characterId().equals(source.rollSource()) || source.d20() != entry.d20())
                 return false;
             if (!id.equals(source.characterId())) {
-                MonsterInstance member = monsters.get(id), leader = monsters.get(source.characterId());
+                MonsterInstance member = monsters.get(id);
+                MonsterInstance leader = withdrawnSource == null ? monsters.get(source.characterId()) : withdrawnSource.monster();
+                int sourceSide = withdrawnSource == null ? actors.get(source.characterId()).side() : withdrawnSource.side();
                 if (member == null || leader == null || !member.monster().equals(leader.monster())
-                        || entry.dexterityModifier() != source.dexterityModifier()
-                        || actor.side() != actors.get(source.characterId()).side()) return false;
+                        || entry.dexterityModifier() != source.dexterityModifier() || actor.side() != sourceSide) return false;
             }
             if (battle.surprised(id) && (actor.actionsRemaining() != 0 || actor.bonusActionsRemaining() != 0
                     || actor.reactionAvailable() || actor.movementSpentHalfFeet() != 0 || actor.movementBonus() != 0))
@@ -238,7 +244,7 @@ final class Schema2CombatStateValidator {
                 || attack.hit() != (attack.targetAtAimedPosition() && (selected == 20 || selected != 1 && total >= attack.finalArmorClass()))) return false;
         if (source.hitBonus() < MONSTER_ATTACK_MIN_BONUS || source.hitBonus() > MONSTER_ATTACK_MAX_BONUS
                 || (ranged == null ? !MONSTER_ATTACK_REACH_FEET.contains(source.reachFeet()) : source.reachFeet() != 0)) return false;
-        boolean settled = attack.hit() && attack.status() == AttackStatus.RESOLVED;
+        boolean settled = attack.hit() && attack.status() != AttackStatus.HIT_PENDING_DAMAGE;
         if (!settled) return source.damageComponents().isEmpty() && attack.damageAmount() == 0 && source.onHit() == null;
         var onHit = source.onHit();
         if (onHit != null && !validMonsterOnHit(onHit)) return false;
@@ -423,7 +429,7 @@ final class Schema2CombatStateValidator {
     }
 
     private static void validateMonstersAndBatches(Battle b,Set<UUID> actors,Map<UUID,Frame> frames,Set<UUID> keys) {
-        Set<UUID> monsters=new HashSet<>();for(MonsterInstance m:b.monsters()) {id(m.monsterId());check(actors.contains(m.monsterId())&&monsters.add(m.monsterId())&&m.monster()!=null&&m.monster().ruleType().equals("adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&m.dead()==(m.hitPoints()==0));Set<Object> actions=new HashSet<>();for(var u:m.actionUses())check(u.action()!=null&&actions.add(u.action())&&u.action().rule().equals(m.monster()));}
+        Set<UUID> monsters=new HashSet<>();for(MonsterInstance m:b.monsters()) {id(m.monsterId());check(actors.contains(m.monsterId())&&monsters.add(m.monsterId())&&m.monster()!=null&&m.monster().ruleType().equals("adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&Schema2MonsterRules.validHealth(m));Set<Object> actions=new HashSet<>();for(var u:m.actionUses())check(u.action()!=null&&actions.add(u.action())&&u.action().rule().equals(m.monster()));}
         Set<UUID> characters = new HashSet<>(actors);
         characters.removeAll(monsters);
         for (MonsterInstance monster : b.monsters()) check(Schema2TurnUndeadRules.validStatus(monster, characters));
@@ -464,8 +470,8 @@ final class Schema2CombatStateValidator {
     }
     static Battle expireTurnFacts(Battle b,List<CombatFact> facts) {
         UUID incoming=b.activeActor();List<ReadyPreparation> ready=new ArrayList<>();Set<UUID> expired=new HashSet<>();
-        for(ReadyPreparation r:b.readyPreparations()) {if(r.actorId().equals(incoming)&&r.expiresAtTurnNumber()<=b.turnNumber()&&Set.of(ReadyStatus.PREPARING,ReadyStatus.ARMED).contains(r.status())) {r=new ReadyPreparation(r.readyKey(),r.actorId(),r.declaredTurnNumber(),r.expiresAtTurnNumber(),r.input(),ReadyStatus.EXPIRED,r.heldCastFrameKey(),"TURN_STARTED");expired.add(r.readyKey());facts.add(new CombatFact("READY_EXPIRED",incoming,r.readyKey(),"TURN_STARTED"));}ready.add(r);}
-        List<ShieldEffect> shields=new ArrayList<>();for(ShieldEffect e:b.shields()) {if(e.actorId().equals(incoming)&&e.expiresAtTurnNumber()<=b.turnNumber()&&e.status()==EffectStatus.ACTIVE) {e=new ShieldEffect(e.effectKey(),e.castFrameKey(),e.actorId(),e.startedTurnNumber(),e.expiresAtTurnNumber(),EffectStatus.ENDED,"TURN_STARTED");facts.add(new CombatFact("SHIELD_ENDED",incoming,e.effectKey(),"TURN_STARTED"));}shields.add(e);}
+        for(ReadyPreparation r:b.readyPreparations()) {if(r.actorId().equals(incoming)&&r.declaredTurnNumber()<b.turnNumber()&&Set.of(ReadyStatus.PREPARING,ReadyStatus.ARMED).contains(r.status())) {r=new ReadyPreparation(r.readyKey(),r.actorId(),r.declaredTurnNumber(),r.expiresAtTurnNumber(),r.input(),ReadyStatus.EXPIRED,r.heldCastFrameKey(),"TURN_STARTED");expired.add(r.readyKey());facts.add(new CombatFact("READY_EXPIRED",incoming,r.readyKey(),"TURN_STARTED"));}ready.add(r);}
+        List<ShieldEffect> shields=new ArrayList<>();for(ShieldEffect e:b.shields()) {if(e.actorId().equals(incoming)&&e.startedTurnNumber()<b.turnNumber()&&e.status()==EffectStatus.ACTIVE) {e=new ShieldEffect(e.effectKey(),e.castFrameKey(),e.actorId(),e.startedTurnNumber(),e.expiresAtTurnNumber(),EffectStatus.ENDED,"TURN_STARTED");facts.add(new CombatFact("SHIELD_ENDED",incoming,e.effectKey(),"TURN_STARTED"));}shields.add(e);}
         return Schema2ActionFlowRules.rebuild(b,b.combatants(),b.flows(),ready,b.triggerFacts(),shields,b.concentrationHolders().stream().filter(h->h.kind()!=ConcentrationKind.READY_SPELL||!expired.contains(h.sourceKey())).toList(),b.version());
     }
     private static boolean validBless(UUID source,Integer value) {return (source==null)==(value==null)&&(value==null||value>=1&&value<=4);}

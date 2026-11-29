@@ -188,7 +188,7 @@ async function main() {
 
     await kind.selectOption('DROP_PRONE');
     await submitCombat();
-    await kind.selectOption('END_COMBAT');
+    await kind.selectOption('CONFIRM_CEASEFIRE');
     await submitCombat();
     assert.equal(battle().status, 'EXPLORATION');
     assert.equal(await kind.locator('option[value="DROP_PRONE"]').count(), 1);

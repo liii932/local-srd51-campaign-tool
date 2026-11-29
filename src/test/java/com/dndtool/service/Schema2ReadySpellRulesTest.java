@@ -46,6 +46,27 @@ class Schema2ReadySpellRulesTest {
         UUID weapon=arm(b);start();apply(readyCure());apply(Command.action(Kind.END_TURN,a));apply(Command.action(Kind.BEGIN_ATTACK,b));var damage=apply(Command.attack(b,a,weapon),10,1,1);
         assertEquals("CONCENTRATION_D20",damage.rolls().getLast().purpose());assertEquals(ReadyStatus.LOST,battle.readyPreparations().getFirst().status());assertEquals("CONCENTRATION_SAVE_FAILED",battle.readyPreparations().getFirst().endReason());assertTrue(battle.concentrationHolders().isEmpty());assertEquals(1,slots());assertNull(battle.activeFlow());assertTrue(battle.flows().stream().allMatch(f->f.readyReleases().isEmpty()));
     }
+    @Test void withdrawalDiscardsReadiedSpellWithoutRefundOrLeavingAConcentrationHolder() {
+        start();
+        var exit = new Position(0, 1);
+        apply(Command.setSceneExit(exit));
+        apply(readyCure());
+        apply(Command.move(a, List.of(exit)));
+        var result = apply(Command.action(Kind.WITHDRAW, a));
+
+        assertEquals(ReadyStatus.LOST, battle.readyPreparations().getFirst().status());
+        assertEquals("CREATURE_WITHDRAWN", battle.readyPreparations().getFirst().endReason());
+        assertTrue(battle.concentrationHolders().isEmpty());
+        assertTrue(result.facts().stream().anyMatch(fact -> fact.kind().equals("CONCENTRATION_ENDED")));
+        assertEquals(1, slots());
+        assertTrue(battle.flows().getFirst().casts().getFirst().healingDice().isEmpty());
+
+        roster.remove(a);
+        apply(Command.action(Kind.CONFIRM_CEASEFIRE, null));
+        assertEquals(Status.EXPLORATION, battle.status());
+        assertEquals(exit, battle.handoff().withdrawals().getFirst().position());
+    }
+
     @Test void untriggeredHeldSpellExpiresAtNextOwnTurnWithoutEffectOrRefund() {
         start();apply(readyCure());apply(Command.action(Kind.END_TURN,a));apply(Command.action(Kind.END_TURN,b));
         assertEquals(ReadyStatus.EXPIRED,battle.readyPreparations().getFirst().status());assertTrue(battle.concentrationHolders().isEmpty());assertEquals(1,slots());assertTrue(battle.flows().getFirst().casts().getFirst().healingDice().isEmpty());assertNull(battle.activeFlow());

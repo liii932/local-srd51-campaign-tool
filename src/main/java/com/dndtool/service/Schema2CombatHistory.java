@@ -48,7 +48,8 @@ public final class Schema2CombatHistory {
                     &&previous.combatId().equals(e.after().combatId())&&previous.campaignId().equals(e.after().campaignId())&&previous.combatRule().equals(e.after().combatRule()));
             List<UUID> dependencies=e.dependencies().stream().map(Dependency::characterId).toList();
             require(dependencies.equals(members.stream().filter(dependencies::contains).toList()));
-            if(!spatial) require(dependencies.equals(members) && !Schema2CombatRules.placementCommand(e.command()));
+            if (!spatial) require(dependencies.equals(members) && !Schema2CombatRules.placementCommand(e.command())
+                    && !Schema2CombatHandoffRules.handles(e.command().kind()));
             knownCharacters.addAll(dependencies);
             for (MonsterInstance monster : e.after().monsters()) {
                 RuleIdentity rule = knownMonsters.putIfAbsent(monster.monsterId(), monster.monster());
@@ -56,12 +57,15 @@ public final class Schema2CombatHistory {
             }
             List<UUID> currentMembers = spatial && Schema2CombatRules.placementCommand(e.command())
                     ? e.command().deployments().stream().map(Deployment::characterId).sorted(UUID_ORDER).toList()
-                    : dependencies;
+                    : e.command().kind() == Kind.WITHDRAW
+                        ? dependencies.stream().filter(id -> !id.equals(e.command().actorId())).toList() : dependencies;
             Set<UUID> expectedDependencies = new HashSet<>(currentMembers);
             if (previous != null) previous.combatants().stream().map(Combatant::characterId)
                     .filter(knownCharacters::contains).forEach(expectedDependencies::add);
             require(expectedDependencies.equals(new HashSet<>(dependencies)));
             validateState(e.after(),currentMembers,knownCharacters,knownMonsters);
+            require(Schema2CombatHandoffRules.transition(previous, e.after(), e.command(), e.operationId())
+                    .equals(e.after().handoff()));
             if (e.command().castInput()!=null) {
                 CastInput input=e.command().castInput();
                 require(input.targets().stream().allMatch(target -> dependencies.contains(target)
@@ -85,6 +89,7 @@ public final class Schema2CombatHistory {
             validateSpellBatchTransition(e);
             validateCantripResults(e);
             validateSneakAttackTransition(e);
+            validateKnockoutTransition(e);
             validateRangedAttackTransition(e);validateOpeningTransition(e);validateObservationTransition(e);validateAttackObservationTransition(e);
             Schema2TurnUndeadRules.validateTransition(e);
             require(e.resolution().rolls().size()<=512&&e.resolution().facts().size()<=512&&e.command().path().size()<=64&&e.command().deployments().size()<=MAX_COMBATANTS&&e.command().tieBreakOrder().size()<=MAX_COMBATANTS);
@@ -359,10 +364,10 @@ public final class Schema2CombatHistory {
         members.addAll(knownMonsters.keySet());
         uuid(b.combatId());uuid(b.campaignId());require(b.combatRule()!=null&&b.combatRule().ruleType().equals("adventure.combat")&&b.status()!=null&&b.round()>=1&&b.turnNumber()>=1&&b.version()>=0);
         require(b.combatants().stream().map(Combatant::characterId).toList().equals(currentMembers)
-                && (b.initiative().isEmpty() ? b.status()!=Status.ACTIVE && b.activeOrdinal()==0
+                && (b.initiative().isEmpty() ? Schema2CombatHandoffRules.canHaveEmptyInitiative(b)
                     : b.activeOrdinal()>=0 && b.activeOrdinal()<currentMembers.size() && b.initiative().size()==currentMembers.size()));
         Set<UUID> initiative=new HashSet<>();for(int i=0;i<b.initiative().size();i++) {Initiative n=b.initiative().get(i);require(initiative.add(n.characterId())&&currentMembers.contains(n.characterId())&&n.ordinal()==i&&n.d20()>=1&&n.d20()<=20&&n.dexterityModifier()>=-5&&n.dexterityModifier()<=10&&n.total()==n.d20()+n.dexterityModifier());}
-        require(Schema2CombatStateValidator.validOpeningState(b));
+        require(Schema2CombatStateValidator.validOpeningState(b) && Schema2CombatHandoffRules.validState(b));
         for(Combatant c:b.combatants()) {require(c.position()!=null&&c.side()>=0&&c.side()<=15&&c.movementSpentHalfFeet()>=0&&c.movementBonus()>=0&&Schema2CombatStateValidator.validActionBudgets(b,c));if(c.sequence()!=null) {AttackSequence s=c.sequence();uuid(s.sequenceKey());require(s.limit()>=1&&s.limit()<=20&&s.performed()>=0&&s.forfeited()>=0&&s.performed()+s.forfeited()<=s.limit()&&s.closed()==(s.performed()+s.forfeited()==s.limit()));}}
         require(b.ongoingEffects().size()<=128);Set<UUID> effectKeys=new HashSet<>();
         for(OngoingEffect effect:b.ongoingEffects()) {
@@ -526,9 +531,12 @@ public final class Schema2CombatHistory {
                         && old.initialHit() == attack.initialHit() && old.firstD20() == attack.firstD20()
                         && Objects.equals(old.secondD20(), attack.secondD20()) && old.selectedD20() == attack.selectedD20());
             }
-            if (attack.status() == AttackStatus.RESOLVED && (old == null || old.status() != AttackStatus.RESOLVED)) {
+            if (attack.status() != AttackStatus.HIT_PENDING_DAMAGE
+                    && (old == null || old.status() == AttackStatus.HIT_PENDING_DAMAGE)) {
                 for (var component : attack.monsterAttack().damageComponents()) for (int die : component.dice())
                     expectedRolls.add(new Roll("MONSTER_ATTACK_DAMAGE_" + component.damageType(), attack.actorId(), component.diceSides(), die));
+            }
+            if (attack.status() == AttackStatus.RESOLVED && (old == null || old.status() != AttackStatus.RESOLVED)) {
                 HealthChange damage = null;
                 if (event.dependencies().stream().anyMatch(dep -> dep.characterId().equals(attack.targetId()))) {
                     var applied = event.resolution().healthChanges().stream().filter(change -> change.frameKey().equals(attack.frameKey())
@@ -605,6 +613,25 @@ public final class Schema2CombatHistory {
 
     private static void validateTurnTransition(Event event) {
         Battle before = event.before(), after = event.after();
+        if (event.command().kind() == Kind.WITHDRAW) {
+            UUID departing = event.command().actorId();
+            require(before.status() == Status.ACTIVE && after.status() == Status.ACTIVE && before.activeFlow() == null
+                    && departing.equals(before.activeActor()) && before.handoff().arrivals().contains(departing)
+                    && before.handoff().exit().equals(member(before, departing).position())
+                    && after.initiative().equals(Schema2CombatHandoffRules.withoutInitiative(before, departing))
+                    && after.combatants().stream().map(Combatant::characterId).toList().equals(before.combatants().stream()
+                        .map(Combatant::characterId).filter(id -> !departing.equals(id)).toList())
+                    && event.resolution().facts().stream().filter(fact -> "CREATURE_WITHDRAWN".equals(fact.kind())).toList()
+                        .equals(List.of(new CombatFact("CREATURE_WITHDRAWN", departing, before.combatId(), null))));
+            if (after.initiative().isEmpty()) {
+                require(after.turnNumber() == before.turnNumber() && after.round() == before.round());
+            } else {
+                boolean wrapped = before.activeOrdinal() == before.initiative().size() - 1;
+                require(after.turnNumber() == before.turnNumber() + 1 && after.activeOrdinal() == (wrapped ? 0 : before.activeOrdinal())
+                        && after.round() == before.round() + (wrapped ? 1 : 0));
+            }
+            return;
+        }
         require(before.initiative().equals(after.initiative()));
         if (event.command().kind() == Kind.END_TURN) {
             require(before.status() == Status.ACTIVE && after.status() == Status.ACTIVE
@@ -619,7 +646,7 @@ public final class Schema2CombatHistory {
             require(before.turnNumber() == after.turnNumber() && before.activeOrdinal() == after.activeOrdinal()
                     && before.round() == after.round());
         }
-        if (event.command().kind() == Kind.END_COMBAT) {
+        if (Schema2CombatRules.endCombat(event.command().kind())) {
             require(before.status() == Status.ACTIVE && after.status() == Status.EXPLORATION);
             for (Combatant actor : after.combatants()) if (before.surprised(actor.characterId()))
                 require(actor.reactionAvailable());
@@ -839,7 +866,7 @@ public final class Schema2CombatHistory {
                         && evidence.turnNumber() == before.turnNumber() && after.turnNumber() == before.turnNumber()
                         && event.resolution().healthChanges().stream().noneMatch(change -> change.frameKey().equals(attack.frameKey()))
                         && after.monsters().stream().noneMatch(monster ->
-                                monster.monsterId().equals(evidence.nearbyEnemyId()) && monster.dead()));
+                                monster.monsterId().equals(evidence.nearbyEnemyId()) && monster.hitPoints() == 0));
             } else if (decision && attack.frameKey().equals(command.leafKey())) {
                 Flow active = before.activeFlow();
                 SneakAttackStatus expected = command.kind() == Kind.USE_SNEAK_ATTACK
@@ -849,12 +876,14 @@ public final class Schema2CombatHistory {
                         && old.actorId().equals(command.actorId()) && old.sneakAttack().status() == SneakAttackStatus.PENDING
                         && evidence.equals(new SneakAttackEvidence(expected, old.sneakAttack().turnNumber(),
                                 old.sneakAttack().nearbyEnemyId(), evidence.damageDice()))
+                        && attack.status() != AttackStatus.HIT_PENDING_DAMAGE
                         && attack.equals(old.withOutcome(old.finalArmorClass(), old.hit(), old.critical(),
-                                attack.damageDice(), attack.damageAmount(), AttackStatus.RESOLVED, null, null, evidence))
+                                attack.damageDice(), attack.damageAmount(), attack.status(), null, null, evidence, attack.knockout()))
                         && after.turnNumber() == before.turnNumber());
                 validateSneakAttackDamage(event, flow, attack);
                 answered = attack;
-            } else require(old.equals(attack));
+            } else if (old.status() == AttackStatus.DAMAGE_PENDING_OUTCOME) require(evidence.equals(old.sneakAttack()));
+            else require(old.equals(attack));
         }
         require(prior.isEmpty() && decision == (answered != null));
         if (!decision) require(event.resolution().rolls().stream().noneMatch(roll ->
@@ -888,18 +917,84 @@ public final class Schema2CombatHistory {
                 + extra.stream().mapToInt(Integer::intValue).sum());
         var changes = event.resolution().healthChanges();
         var monster = event.before().monsters().stream().filter(subject -> subject.monsterId().equals(target)).findFirst();
+        boolean pending = attack.status() == AttackStatus.DAMAGE_PENDING_OUTCOME;
         if (monster.isPresent()) {
             require(changes.isEmpty() && saves.isEmpty()
                     && (amount == 0 || amount == raw || amount == raw / 2 || amount == raw * 2 || amount == raw / 2 * 2)
                     && event.after().monsters().stream().anyMatch(subject -> subject.monsterId().equals(target)
-                            && subject.hitPoints() == Math.max(0, monster.get().hitPoints() - amount)));
+                            && (pending ? subject.equals(monster.get())
+                                    : subject.hitPoints() == Math.max(0, monster.get().hitPoints() - amount))));
         } else {
-            require(amount == raw && changes.size() == (amount > 0 ? 1 : 0));
+            require(amount == raw && changes.size() == (!pending && amount > 0 ? 1 : 0));
             for (HealthChange change : changes)
                 require(change.frameKey().equals(attack.frameKey()) && change.characterId().equals(target)
                         && change.damageAmount() == amount && change.critical() == attack.critical()
                         && change.resource() == null && !change.healing() && !change.timeAdvance() && !change.deathSave());
         }
+    }
+
+    private static void validateKnockoutTransition(Event event) {
+        var before = event.before();
+        var command = event.command();
+        var prior = new HashMap<UUID, AttackAttempt>();
+        if (before != null) for (Flow flow : before.flows()) for (AttackAttempt attack : flow.attacks())
+            if (attack.knockout() != null) prior.put(attack.frameKey(), attack);
+        Roll recovery = null;
+        boolean answered = false;
+        for (Flow flow : event.after().flows()) for (AttackAttempt attack : flow.attacks()) {
+            var evidence = attack.knockout();
+            if (evidence == null) continue;
+            var old = prior.remove(attack.frameKey());
+            List<HealthChange> damage = event.resolution().healthChanges().stream()
+                    .filter(change -> change.frameKey().equals(attack.frameKey())).toList();
+            if (old == null) {
+                require(before != null && evidence.disposition() == KnockoutDisposition.PENDING && damage.isEmpty());
+                if (attack.itemId() != null) {
+                    var dice = event.resolution().rolls().stream()
+                            .filter(roll -> roll.purpose().equals("DAMAGE") && roll.subjectId().equals(attack.actorId()))
+                            .map(Roll::value).toList();
+                    require(dice.equals(attack.damageDice()));
+                }
+                continue;
+            }
+            if (old.status() != AttackStatus.DAMAGE_PENDING_OUTCOME || old.equals(attack)) {
+                require(old.equals(attack));
+                continue;
+            }
+            require(!answered && Schema2KnockoutRules.decision(command.kind())
+                    && before.activeFlow() != null && before.activeFlow().flowKey().equals(command.flowKey())
+                    && before.activeFlow().leafFrameKey().equals(command.leafKey()) && flow.flowKey().equals(command.flowKey())
+                    && old.frameKey().equals(command.leafKey()) && old.actorId().equals(command.actorId())
+                    && before.turnNumber() == event.after().turnNumber());
+            var monster = attack.monsterAttack();
+            if (monster != null)
+                require(new MonsterAttackEvidence(monster.action(), monster.hitBonus(), monster.reachFeet(),
+                        monster.packTacticsAllies(), monster.damageComponents(), null).equals(old.monsterAttack()));
+            require(attack.equals(old.withOutcome(old.finalArmorClass(), old.hit(), old.critical(), old.damageDice(),
+                    old.damageAmount(), AttackStatus.RESOLVED, monster, old.spellAttack(), old.sneakAttack(), evidence)));
+            boolean knockedOut = command.kind() == Kind.KNOCK_OUT;
+            require(evidence.disposition() == (knockedOut ? KnockoutDisposition.KNOCKED_OUT : KnockoutDisposition.DECLINED));
+            if (knockedOut) recovery = new Roll(Schema2KnockoutRules.RECOVERY_ROLL, attack.targetId(), 4, evidence.recoveryD4());
+            if (event.dependencies().stream().anyMatch(dependency -> dependency.characterId().equals(attack.targetId()))) {
+                require(damage.size() == 1);
+                var change = damage.getFirst();
+                require(change.characterId().equals(attack.targetId()) && change.damageAmount() == old.damageAmount()
+                        && change.critical() == old.critical() && change.before().hitPoints() > 0
+                        && change.after().hitPoints() == 0 && change.after().health().stable() == knockedOut
+                        && Objects.equals(change.healthResult().recoveryD4(), evidence.recoveryD4()));
+            } else {
+                require(damage.isEmpty() && before.monsters().stream().anyMatch(m -> m.monsterId().equals(attack.targetId())
+                        && m.hitPoints() > 0 && m.hitPoints() <= old.damageAmount())
+                        && event.after().monsters().stream().anyMatch(m -> m.monsterId().equals(attack.targetId())
+                            && m.hitPoints() == 0 && m.stable() == knockedOut && m.dead() != knockedOut));
+            }
+            require(event.resolution().rolls().stream().noneMatch(roll -> Set.of("DAMAGE", "ATTACK_D20", "ATTACK_D20_SECOND",
+                    "BLESS_ATTACK", Schema2SneakAttackRules.DAMAGE_ROLL).contains(roll.purpose())));
+            answered = true;
+        }
+        require(prior.isEmpty() && answered == Schema2KnockoutRules.decision(command.kind()));
+        require(event.resolution().rolls().stream().filter(roll -> roll.purpose().equals(Schema2KnockoutRules.RECOVERY_ROLL)).toList()
+                .equals(recovery == null ? List.of() : List.of(recovery)));
     }
 
     private static void validateExtendedTransition(Event event) {
@@ -1124,6 +1219,11 @@ public final class Schema2CombatHistory {
         if(b.status()==Status.ENDED)require(holders.isEmpty()&&b.activeFlow()==null&&b.ongoingEffects().stream().allMatch(e->e.status()==EffectStatus.ENDED)&&b.shields().stream().allMatch(e->e.status()==EffectStatus.ENDED)&&b.readyPreparations().stream().noneMatch(r->r.status()==ReadyStatus.ARMED||r.status()==ReadyStatus.PREPARING)&&b.environmentZones().stream().allMatch(z->z.endedOperationId()!=null)&&b.suppressionCauses().stream().allMatch(c->c.releasedOperationId()!=null));
     }
     private static void validateCommand(Command c) {
+        if (Schema2CombatHandoffRules.handles(c.kind())) {
+            require(Schema2CombatHandoffRules.validCommand(c));
+            if (c.actorId() != null) uuid(c.actorId());
+            return;
+        }
         if (Schema2ChannelDivinityRules.handles(c.kind())) {
             uuid(c.actorId());
             require(Schema2ChannelDivinityRules.validCommand(c));
@@ -1136,6 +1236,11 @@ public final class Schema2CombatHistory {
             return;
         }
         require(c.observationCell() == null);
+        if (Schema2KnockoutRules.decision(c.kind())) {
+            require(Schema2KnockoutRules.validCommand(c));
+            uuid(c.actorId()); uuid(c.flowKey()); uuid(c.leafKey());
+            return;
+        }
         if (Schema2SneakAttackRules.decision(c.kind())) {
             require(Schema2SneakAttackRules.validCommand(c));
             uuid(c.actorId()); uuid(c.flowKey()); uuid(c.leafKey());
@@ -1237,7 +1342,7 @@ public final class Schema2CombatHistory {
         Set<UUID> ids=new HashSet<>(characters);require(state.monsters().size()+characters.size()<=MAX_COMBATANTS);
         for(var m:state.monsters()) {
             require(m.monsterId()!=null&&m.monsterId().version()==4&&m.monsterId().variant()==2&&ids.add(m.monsterId())
-                    &&validRule(m.monster(),"adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&m.dead()==(m.hitPoints()==0)&&m.actionUses().size()<=16);
+                    &&validRule(m.monster(),"adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&Schema2MonsterRules.validHealth(m)&&m.actionUses().size()<=16);
             require(Schema2TurnUndeadRules.validStatus(m, characters));
             Set<EntryIdentity> actions=new HashSet<>();for(var a:m.actionUses())require(validAction(a.action())&&a.action().rule().equals(m.monster())&&actions.add(a.action()));
         }
@@ -1307,7 +1412,8 @@ public final class Schema2CombatHistory {
             require(p.damageAmount()==damage&&p.absorbedTemporaryHitPoints()==Math.min(p.beforeTemporaryHitPoints(),damage)
                     &&p.afterTemporaryHitPoints()==p.beforeTemporaryHitPoints()-p.absorbedTemporaryHitPoints()
                     &&p.afterHitPoints()==Math.max(0,p.beforeHitPoints()-(damage-p.absorbedTemporaryHitPoints()))&&(!p.dead()||p.afterHitPoints()==0));
-            if(targets.get(i).kind()==CreatureKind.MONSTER)require(p.dead()==(p.afterHitPoints()==0));
+            if (targets.get(i).kind() == CreatureKind.MONSTER && p.damageAmount() > 0)
+                require(p.dead() == (p.afterHitPoints() == 0));
         }
         Set<Integer> obligations=new HashSet<>();
         for(var o:batch.concentrationObligations()) {
@@ -1356,7 +1462,8 @@ public final class Schema2CombatHistory {
     }
 
     private static long stateFactCount(Battle state) {
-        long count = 1L + state.combatants().size() + state.initiative().size() + state.triggerFacts().size()
+        long count = 1L + state.handoff().arrivals().size() + state.handoff().withdrawals().size()
+                + state.combatants().size() + state.initiative().size() + state.triggerFacts().size()
                 + state.shields().size() + state.concentrationHolders().size() + state.environmentZones().size()
                 + state.suppressionCauses().size() + state.monsterRests().size();
         count += state.meleeControl().grapples().size();
@@ -1377,6 +1484,7 @@ public final class Schema2CombatHistory {
             for (AttackAttempt attack : flow.attacks()) {
                 count += 1L + attack.damageDice().size();
                 if (attack.sneakAttack() != null) count += 1L + attack.sneakAttack().damageDice().size();
+                if (attack.knockout() != null) count++;
                 if (attack.rangedAttack() != null) count++;
                 if (attack.spellAttack()!=null) count += 1L + damageFactCount(attack.spellAttack().damage());
                 var monster = attack.monsterAttack();

@@ -14,11 +14,19 @@ final class Schema2CombatCharacterFacts {
     private Schema2CombatCharacterFacts() { }
 
     static RuleIdentity healthRule(ProductionSchema2Projection material) {
+        return healthSource(material).identity();
+    }
+
+    static boolean allowsMeleeKnockout(ProductionSchema2Projection material) {
+        return healthSource(material).definition().allowMeleeKnockout();
+    }
+
+    private static FinalHealth healthSource(ProductionSchema2Projection material) {
         var enabled = material.projection().rules().stream().filter(FinalHealth.class::isInstance)
                 .map(FinalHealth.class::cast).filter(FinalHealth::enabled).toList();
         if (enabled.size() != 1 || !enabled.getFirst().definition().algorithm().equals("SRD_2014_HEALTH_V1"))
             throw new IllegalArgumentException("S2_COMBAT_HEALTH_RULE");
-        return enabled.getFirst().identity();
+        return enabled.getFirst();
     }
 
     static Command command(ProductionSchema2Projection material, UUID combatId, UUID operationId,
@@ -120,8 +128,11 @@ final class Schema2CombatCharacterFacts {
             return resolved.state();
         }
         if (!command.kind().equals("COMBAT_DAMAGE_APPLIED")) throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
-        var damage = health.applyDamage(material, before, command.combatInput().damageAmount(), command.combatInput().critical());
-        if (!result.equals(new HealthResult(List.of(), null, null, damage.requestedAmount(), damage.appliedAmount())))
+        var input = command.combatInput();
+        Integer recovery = result.recoveryD4();
+        var damage = recovery == null ? health.applyDamage(material, before, input.damageAmount(), input.critical())
+                : health.applyKnockout(material, before, input.damageAmount(), input.critical(), recovery);
+        if (!result.equals(new HealthResult(List.of(), null, recovery, damage.requestedAmount(), damage.appliedAmount())))
             throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
         return dropAfterDamage(before,damage.state(),savedAfter,command);
     }

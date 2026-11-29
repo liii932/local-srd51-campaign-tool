@@ -1,23 +1,23 @@
 {
   "author_schema_version": 2,
   "module_key": "dm_runtime_house_rules",
-  "release_version": "36",
+  "release_version": "38",
   "package_display_name": "Current application — DM check variant",
   "role": "extension",
   "dependencies": [
     {
       "module_key": "srd51_runtime",
-      "supported_versions": ["17"]
+      "supported_versions": ["18"]
     },
     {
       "module_key": "srd51_characters",
-      "supported_versions": ["19"]
+      "supported_versions": ["20"]
     }
   ],
   "compatible_combinations": [
     {
-      "srd51_runtime": "17",
-      "srd51_characters": "19"
+      "srd51_runtime": "18",
+      "srd51_characters": "20"
     }
   ],
   "load_order_constraints": [],

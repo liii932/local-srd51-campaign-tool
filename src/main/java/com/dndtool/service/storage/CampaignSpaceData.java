@@ -37,10 +37,17 @@ public final class CampaignSpaceData {
     }
     /** Health, action uses and posture survive scene transfers. Position owns the grid cell. */
     public record Monster(UUID id, String name, RuleIdentity rule, int hitPoints, boolean dead, boolean prone,
-                          List<MonsterActionUse> actions, long version) {
+                          Long stableRecoverySecond, List<MonsterActionUse> actions, long version) {
         public Monster {
             uuid(id); CampaignJson.name(name); Objects.requireNonNull(rule); actions = List.copyOf(actions);
-            if (hitPoints < 0 || version < 0 || dead != (hitPoints == 0)) throw CampaignJson.bad("Invalid persistent monster");
+            boolean stable = stableRecoverySecond != null;
+            if (hitPoints < 0 || version < 0 || dead && stable || (hitPoints == 0) != (dead || stable)
+                    || stable && (!prone || stableRecoverySecond < 1 || stableRecoverySecond > MAX_SECOND))
+                throw CampaignJson.bad("Invalid persistent monster health");
+        }
+
+        Monster withRecovery(int hp, Long deadline) {
+            return new Monster(id, name, rule, hp, false, prone, deadline, actions, Math.incrementExact(version));
         }
     }
     public record State(Focus focus, List<Scene> scenes, List<Clock> clocks, List<Monster> monsters) {

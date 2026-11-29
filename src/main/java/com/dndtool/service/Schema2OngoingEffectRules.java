@@ -28,7 +28,8 @@ public final class Schema2OngoingEffectRules {
     /** A DM places a published, fixed environmental rule; this is never a spell cast or a slot substitute. */
     public static EnvironmentZone createZone(Map<UUID,Context> roster, Battle battle, UUID operationId, ZoneInput input) {
         uuid(operationId);
-        if(roster==null||roster.isEmpty()) throw invalid("S2_ENVIRONMENT_RULE_UNSUPPORTED");
+        if (roster == null || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
+            throw invalid("S2_ENVIRONMENT_RULE_UNSUPPORTED");
         if (input==null || input.rule()==null || input.center()==null) throw invalid("S2_ENVIRONMENT_COMMAND");
         if (battle.environmentZones().size()>=MAX_ZONES) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
         for(Context context:roster.values()) requireRule(context.material(),input.rule());
@@ -43,7 +44,8 @@ public final class Schema2OngoingEffectRules {
     }
 
     public static void requireCastingAllowed(Map<UUID,Context> roster, Battle battle, UUID actor) {
-        if(roster==null||roster.isEmpty()) throw invalid("S2_ENVIRONMENT_RULE_UNSUPPORTED");
+        if (roster == null || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
+            throw invalid("S2_ENVIRONMENT_RULE_UNSUPPORTED");
         for (EnvironmentZone zone:battle.environmentZones()) {
             for (Context context:roster.values()) requireRule(context.material(),zone.rule());
             if (zone.endedOperationId()==null && covers(zone,position(battle,actor))) throw invalid("S2_SPELL_ANTIMAGIC_ZONE");
@@ -96,7 +98,7 @@ public final class Schema2OngoingEffectRules {
     public static Battle withCauses(Battle battle,List<SuppressionCause> causes) {
         return new Battle(battle.combatId(),battle.campaignId(),battle.combatRule(),battle.status(),battle.round(),battle.turnNumber(),
                 battle.activeOrdinal(),battle.version(),battle.combatants(),battle.initiative(),battle.flows(),battle.ongoingEffects(),
-                battle.readyPreparations(),battle.triggerFacts(),battle.shields(),battle.concentrationHolders(),battle.environmentZones(),causes,battle.monsters(),battle.saveDamageBatches(),battle.monsterRests(),battle.meleeControl(),battle.observation());
+                battle.readyPreparations(),battle.triggerFacts(),battle.shields(),battle.concentrationHolders(),battle.environmentZones(),causes,battle.monsters(),battle.saveDamageBatches(),battle.monsterRests(),battle.meleeControl(),battle.observation(), battle.handoff());
     }
 
     public static boolean isSuppressed(Battle battle, UUID effectKey, UUID targetId) {
@@ -123,9 +125,13 @@ public final class Schema2OngoingEffectRules {
 
     /** Reading rejects a missing or stale relationship; it never repairs it or establishes a cause. */
     public static void validate(Map<UUID,Context> roster,Battle battle) {
-        if(roster==null||roster.isEmpty()) throw invalid("S2_ENVIRONMENT_RULE_UNSUPPORTED");
+        if (roster == null || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
+            throw invalid("S2_ENVIRONMENT_RULE_UNSUPPORTED");
         validateGraph(battle);
-        for(EnvironmentZone zone:battle.environmentZones()) for(Context context:roster.values()) requireRule(context.material(),zone.rule());
+        for (EnvironmentZone zone : battle.environmentZones()) {
+            if (roster.isEmpty()) requireRule(Schema2SceneRoster.material(roster), zone.rule());
+            else for (Context context : roster.values()) requireRule(context.material(), zone.rule());
+        }
     }
 
     /** Persistence validates relationships here; the service separately supplies every frozen rule reader. */

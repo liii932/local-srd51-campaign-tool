@@ -239,7 +239,8 @@ public final class CampaignDomainEngine {
         all.forEach((id, record) -> versions.put(id, record.history().current().version()));
         var request = new Schema2CombatRequest(operationId, combatId, campaign, Schema2RulesBinding.from(material),
                 members, previous == null ? -1 : previous.current().version(), versions, command, true);
-        var contexts = contexts(members, histories, versions, materials, sceneSecond, grid);
+        Map<UUID, Schema2CombatRules.Context> contexts = new Schema2SceneRoster(
+                contexts(members, histories, versions, materials, sceneSecond, grid), material, sceneSecond, grid);
         Battle beforeBattle = previous == null ? null : previous.current();
         Resolution resolution;
         if (Schema2CombatRules.placementCommand(command)) {
@@ -283,7 +284,7 @@ public final class CampaignDomainEngine {
                 histories.get(record.history().current().characterId()))).toList();
         try { Schema2CombatHistory.validate(combat); }
         catch (Schema2RuntimeFactsException invalid) { throw rejected(invalid.getMessage()); }
-        return new CombatResult(combat, updated, elapsedSeconds(resolution));
+        return new CombatResult(combat, updated, elapsedSeconds(resolution, command, beforeBattle, sceneSecond));
     }
 
     private void appendCombatChild(ProductionSchema2Projection material, UUID campaign, UUID operationId,
@@ -302,9 +303,15 @@ public final class CampaignDomainEngine {
         children.add(child);
     }
 
-    private static int elapsedSeconds(Resolution resolution) {
+    private static int elapsedSeconds(Resolution resolution, Schema2CombatState.Command command,
+            Battle before, long sceneSecond) {
         return resolution.healthChanges().stream().filter(HealthChange::timeAdvance)
-                .mapToInt(HealthChange::seconds).max().orElse(0);
+                .mapToInt(HealthChange::seconds).max().orElseGet(() -> switch (command.kind()) {
+                    case EXPLORATION_ADVANCE_TIME -> command.seconds();
+                    case STAND_UP -> before.status() == Status.EXPLORATION ? 6 : 0;
+                    case COMPLETE_MONSTER_REST -> Schema2MonsterRestRules.secondsRemaining(before, command, sceneSecond);
+                    default -> resolution.facts().stream().anyMatch(fact -> "ROUND_TIME_ADVANCED".equals(fact.kind())) ? 6 : 0;
+                });
     }
 
     private Map<UUID,CharacterRecord> records(ProductionSchema2Projection material, List<CharacterRecord> supplied) {
@@ -486,7 +493,7 @@ public final class CampaignDomainEngine {
             if (!closing && request.spaceOwned()) closeEvents++; // explicit departure before close
             if (!closing && request.spaceOwned() && (command.kind() == Kind.TURN_UNDEAD
                     || before != null && before.monsters().stream().anyMatch(monster -> monster.turned() != null))) closeEvents++;
-            if(!closing && command.kind()!=Kind.END_COMBAT && (before==null || before.status()==Schema2CombatState.Status.ACTIVE
+            if(!closing && !Schema2CombatRules.endCombat(command.kind()) && (before==null || before.status()==Schema2CombatState.Status.ACTIVE
                     || command.kind()==Kind.REENTER_COMBAT))closeEvents++;
             if(!closing && before!=null) {
                 closeEvents+=(int)before.monsterRests().stream().filter(r->r.status()==MonsterRestStatus.ACTIVE).count();
@@ -509,7 +516,7 @@ public final class CampaignDomainEngine {
             // still need their damage/healing and root exploration-time children before returning.
             Map<UUID,Integer> required=new HashMap<>();for(UUID id:histories.keySet())required.put(id,0);
             if(before!=null && before.activeFlow()!=null) {
-                for(var attack:before.activeFlow().attacks())if(attack.status()==AttackStatus.HIT_PENDING_DAMAGE)required.merge(attack.targetId(),1,Integer::sum);
+                for(var attack:before.activeFlow().attacks())if(attack.status()!=AttackStatus.RESOLVED)required.merge(attack.targetId(),1,Integer::sum);
                 for(var cast:before.activeFlow().casts())if(cast.status()==CastStatus.PENDING)for(UUID target:cast.targets())required.merge(target,1,Integer::sum);
                 if(before.status()==Schema2CombatState.Status.EXPLORATION)for(UUID id:histories.keySet())required.merge(id,1,Integer::sum);
             }

@@ -53,6 +53,13 @@ mvn '-Dtest=CampaignCheckEffectsTest' test
 
 石工知识的独立作者场景对照标准双倍、家规三倍和普通历史检定。应用侧用 `CampaignStonecunningIntegrationTest` 核验实际角色、检定后果、重试及完整文件重开。[运行场景](../rule-packages/srd51-runtime/scenarios/README.md#验证矮人石工知识)
 
+<a id="combat-handoff-verification"></a>
+### 击昏、撤出与停战交接验证
+
+运行 `Schema2KnockoutRulesTest`、`Schema2CombatHandoffRulesTest`、`CampaignCombatHandoffIntegrationTest` 和 `Schema2EquipmentHealthCompositionTest`。SQLite 用例分别部署三名和两名参战者，设置不同出口。从同一份待选命中分别选择普通伤害和击昏，重试、注入写入故障，再逐一比对完整文件、离场安置和掉落装备。独立作者入口使用同一候选 WAR 验证标准组合的 `melee-knockout` 和 `scene-withdrawal`。[作者场景](../rule-packages/srd51-runtime/scenarios/README.md)
+
+按[隔离浏览器流程](#玩家参与原型验证)分别启动一次性主持端和玩家入口，每次使用全新的私有临时根。运行 `node tools/storage/browser-combat-handoff.cjs --fresh-root "$storage_root" victory` 和使用另一临时根的 `loss`。在获准的玩家会话中实际选择动作。胜方与败方分别尝试从指定出口撤出，停战时场内人数不同，再由 DM 保存、结束、重开。核对每个实例的位置、生命状态与装备，以及退出者和未完成移动者在交接中的记录。
+
 ### 对抗检定验证
 
 用 `CampaignContestCheckIntegrationTest` 分别创建标准和家规 SQLite 战役。让发起方取得 16、应对方取得 15，标准包判发起方胜，家规保持现状。保存、结束、重开后，从历史取回双方原骰及原裁定，再发起一次对抗。另验平分、应对方胜、过期请求、幂等及写入失败的回滚。独立作者场景使用同一个 WAR 验证两种发行组合的分差字段、双方实际原骰和裁定。[作者场景](../rule-packages/srd51-runtime/scenarios/README.md#验证对抗检定)
@@ -87,7 +94,7 @@ python3 rule-packages/srd51-runtime/build-bundles.py --check
 ```bash
 candidates="$(mktemp -d)"
 python3 rule-packages/srd51-runtime/build-bundles.py --output-dir "$candidates" dm-runtime-check-variant
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.16.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.17.0.war \
   --module @srd51-runtime --module @srd51-characters --module @srd51-magic \
   --module "$candidates/dm-runtime-check-variant.zip" --case fixed-damage --case skill-check \
   rule-packages/srd51-runtime/scenarios/check-variant.json
@@ -250,7 +257,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    源的一致性及 DRAFT 作者向量。以下为 Bash 示例，Windows 使用对应候选路径及本机 Python。
 
    ```bash
-   war=target/dnd-tool-se-0.16.0.war
+   war=target/dnd-tool-se-0.17.0.war
    scenarios=rule-packages/srd51-runtime/scenarios
    python3 rule-packages/srd51-runtime/build-bundles.py --check
    python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" "$scenarios/standard.json"
@@ -261,8 +268,8 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    自定义规则另从 WAR 外提供一份受支持的准确候选 ZIP。可在仓库外复制随附 `check-variant` 原包的
    条目，将 `author-package.json` 的 `release_version` 改为 `"35"`，将 `rules.json` 中
    `vital_effect.dm_damage` 的 `modifier` 改为 `2`，更新包内 `README.md` 后将这些文件打包在 ZIP
-   根目录。包内条目名与清单声明的路径保持一致。保管重新打包后的 `dm_runtime_house_rules@35`
-   原字节及摘要。随附 `check-variant` 按 `@36`、固定伤害 `3` 的独立场景验证。自定义组合前三包
+   根目录。包内条目名与清单声明的路径保持一致。保管重新打包后的 `dm_runtime_house_rules@37`
+   原字节及摘要。随附 `check-variant` 按 `@38`、固定伤害 `3` 的独立场景验证。自定义组合前三包
    使用标准包，第四包使用这份外部候选。
 
    通过工作台的本机规则库执行外部原包上传（`POST /api/host/storage/rule-import`），从随附列表导入
@@ -411,7 +418,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 生产代码或打包资源变化后，从候选对应源码的根目录运行。使用 Python 3.11+ 和环境中的 JDK 21+（`java`、`javac`、`jdeps`）。
 
 ```bash
-python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.16.0.war
+python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.17.0.war
 ```
 
 保存命令、退出码及 JSON 输出，记录字节数、SHA-256、全部 ZIP 条目数、应用类和嵌套 JAR 数。
@@ -831,7 +838,7 @@ node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable
 
 ```bash
 mvn '-Dtest=CampaignSculptSpellsIntegrationTest,CampaignImprovedCriticalIntegrationTest,Schema2KnownCantripCombatTest,Schema2ReactionSpellRulesTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.16.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.17.0.war \
   --case wizard-evocation --case wizard-sculpt-spells --case wizard-shield-reaction \
   --case burning-hands --case known-combat-cantrips rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/wizard-store --sculpt-spells
@@ -887,7 +894,7 @@ WAR 须额外包含玩家与主持参与界面、局部 QR 编码器、玩家边
 
 ```bash
 mvn '-Dtest=CampaignChannelDivinityIntegrationTest,Schema2TurnUndeadRulesTest,Schema2SpellSaveDamageRequestDigestTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.16.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.17.0.war \
   --case cleric-preserve-life --case cleric-turn-undead rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/cleric-store --channel-divinity
 ```

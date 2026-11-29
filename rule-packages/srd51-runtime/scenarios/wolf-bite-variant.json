@@ -1,5 +1,5 @@
 {
-  "members": ["srd51_runtime@17", "srd51_characters@19", "srd51_magic@23", "dm_runtime_house_rules@35", "dm_runtime_wolf_variant@9"],
+  "members": ["srd51_runtime@18", "srd51_characters@20", "srd51_magic@24", "dm_runtime_house_rules@37", "dm_runtime_wolf_variant@10"],
   "driver": "BundledSrd51Scenarios",
   "cases": ["wolf-bite-variant"]
 }

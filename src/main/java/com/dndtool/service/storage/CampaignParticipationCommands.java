@@ -159,10 +159,22 @@ public final class CampaignParticipationCommands {
         var battle = current.current();
         boolean sharedScene = state.participation().shared(actor.memberId(), ShareKind.SCENE, battle.combatId());
         if (command.kind() == Schema2CombatState.Kind.SET_OBSERVATION_CELL
+                || command.kind() == Schema2CombatState.Kind.SET_SCENE_EXIT
+                || command.kind() == Schema2CombatState.Kind.CONFIRM_CEASEFIRE
+                || command.kind() == Schema2CombatState.Kind.WITHDRAW && !sharedScene
                 || (command.kind() == Schema2CombatState.Kind.HIDE || command.kind() == Schema2CombatState.Kind.CUNNING_HIDE
                     || command.kind() == Schema2CombatState.Kind.SEARCH) && !sharedScene)
             throw playerPermissionDenied();
         switch (command.kind()) {
+            case KNOCK_OUT, DECLINE_KNOCKOUT -> {
+                var flow = battle.activeFlow();
+                if (flow == null) throw playerPermissionDenied();
+                var leaf = flow.frames().stream().filter(f -> f.frameKey().equals(flow.leafFrameKey())).findFirst().orElseThrow();
+                var attack = CampaignCombatView.pendingKnockout(flow, leaf);
+                if (attack == null || !character.equals(attack.actorId())
+                        || !PlayerCampaignProjection.canViewKnockout(state, actor.memberId(), battle, attack))
+                    throw playerPermissionDenied();
+            }
             case DECLARE_COUNTERSPELL -> {
                 var cast = command.castInput();
                 if (cast == null || cast.targets().size() != 1) throw playerPermissionDenied();
@@ -227,7 +239,7 @@ public final class CampaignParticipationCommands {
             if (!permitted(state, character, required)) throw playerPermissionDenied();
         } else if (!Set.of(Schema2CombatState.Kind.END_TURN, Schema2CombatState.Kind.BEGIN_ATTACK,
                 Schema2CombatState.Kind.FORFEIT_ATTACKS, Schema2CombatState.Kind.ATTACK, Schema2CombatState.Kind.CAST,
-                Schema2CombatState.Kind.MOVE, Schema2CombatState.Kind.DASH, Schema2CombatState.Kind.DISENGAGE,
+                Schema2CombatState.Kind.MOVE, Schema2CombatState.Kind.WITHDRAW, Schema2CombatState.Kind.DASH, Schema2CombatState.Kind.DISENGAGE,
                 Schema2CombatState.Kind.DODGE, Schema2CombatState.Kind.HIDE, Schema2CombatState.Kind.SEARCH,
                 Schema2CombatState.Kind.DROP_PRONE, Schema2CombatState.Kind.STAND_UP,
                 Schema2CombatState.Kind.GRAPPLE, Schema2CombatState.Kind.SHOVE_PRONE, Schema2CombatState.Kind.SHOVE_PUSH,

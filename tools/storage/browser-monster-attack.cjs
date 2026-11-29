@@ -120,6 +120,12 @@ async function main() {
     assert.equal(actor(hound).reactionAvailable, true);
   }
   async function assertBite(hound, target, opportunity) {
+    const attackRolls = dice();
+    if (attack().status === 'DAMAGE_PENDING_OUTCOME') {
+      const normal = pending.getByRole('button', {name: '按通常伤害结算', exact: true});
+      await action('domain', () => normal.click());
+      assert.deepEqual(dice(), []);
+    }
     const result = attack();
     assert.equal(result.actorId, hound);
     assert.equal(result.targetId, target);
@@ -133,7 +139,7 @@ async function main() {
     assert.ok(result.firstD20 >= 1 && result.firstD20 <= 20);
     assert.equal(result.secondD20, null);
     const components = result.monsterAttack.damageComponents;
-    assert.deepEqual(dice(), [result.firstD20, ...components.flatMap(component => component.dice)]);
+    assert.deepEqual(attackRolls, [result.firstD20, ...components.flatMap(component => component.dice)]);
     const line = summary.locator('.monster-attack-result').filter({hasText: `d20=${result.firstD20}`});
     await line.waitFor();
     if (result.hit) {

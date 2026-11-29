@@ -36,7 +36,7 @@ final class Schema2TurnUndeadRules {
         for (MonsterInstance monster : battle.monsters().stream()
                 .sorted(Comparator.comparing(MonsterInstance::monsterId, Schema2CombatHistory.UUID_ORDER)).toList()) {
             UUID target = monster.monsterId();
-            if (monster.dead() || origin.distanceFeet(combatant(battle, target).position()) > RANGE_FEET
+            if (monster.hitPoints() == 0 || origin.distanceFeet(combatant(battle, target).position()) > RANGE_FEET
                     || Schema2MonsterRules.definition(roster, monster.monster()).statBlock().creatureType() != UNDEAD)
                 continue;
             // The finite scene models sight barriers and hiding. The spoken prayer is audible within range.
@@ -98,7 +98,7 @@ final class Schema2TurnUndeadRules {
 
     static boolean validStatus(MonsterInstance monster, Collection<UUID> characters) {
         TurnedEffect effect = monster.turned();
-        return effect == null || !monster.dead() && characters.contains(effect.casterId())
+        return effect == null || monster.hitPoints() > 0 && characters.contains(effect.casterId())
                 && effect.operationId() != null && effect.operationId().version() == 4 && effect.operationId().variant() == 2
                 && effect.startedAtSecond() >= 0 && effect.expiresAtSecond() == effect.startedAtSecond() + DURATION_SECONDS
                 && effect.expiresAtSecond() <= Schema2CharacterRestRules.MAX_MINUTE * 60;
@@ -123,7 +123,7 @@ final class Schema2TurnUndeadRules {
             UUID target = save.targetId();
             BatchCheck check = save.check();
             MonsterInstance old = previous.get(target);
-            if (old == null || old.dead() || last != null && Schema2CombatHistory.UUID_ORDER.compare(last, target) >= 0
+            if (old == null || old.hitPoints() == 0 || last != null && Schema2CombatHistory.UUID_ORDER.compare(last, target) >= 0
                     || combatant(before, caster).position().distanceFeet(combatant(before, target).position()) > RANGE_FEET
                     || !save.heardCaster() || save.sawCaster() != Schema2ObservationRules.visible(before, target, caster)
                     || check == null || !SAVE_PURPOSE.equals(check.purpose()) || !WISDOM.equals(check.abilityKey())
@@ -142,7 +142,8 @@ final class Schema2TurnUndeadRules {
 
         List<CombatFact> ended = event.resolution().facts().stream().filter(f -> ENDED.equals(f.kind())).toList();
         Set<CombatFact> expectedEnded = new HashSet<>();
-        boolean timeAdvanced = event.resolution().healthChanges().stream().anyMatch(HealthChange::timeAdvance);
+        boolean timeAdvanced = event.resolution().healthChanges().stream().anyMatch(HealthChange::timeAdvance)
+                || event.resolution().facts().stream().anyMatch(fact -> "ROUND_TIME_ADVANCED".equals(fact.kind()));
         for (MonsterInstance next : after.monsters()) {
             MonsterInstance old = previous.remove(next.monsterId());
             TurnedEffect beforeEffect = old == null ? null : old.turned();
@@ -246,7 +247,7 @@ final class Schema2TurnUndeadRules {
         for (Combatant other : battle.combatants())
             if (!other.characterId().equals(actor) && Schema2CombatRules.positionKnown(knownPositions, other.characterId()))
                 occupied.add(other.position());
-        SceneGrid grid = roster.values().iterator().next().sceneGrid();
+        SceneGrid grid = Schema2SceneRoster.grid(roster);
         Position source = combatant(battle, active(battle, actor).casterId()).position();
         return new Flight(grid, source, occupied, mover, speed, budget);
     }
