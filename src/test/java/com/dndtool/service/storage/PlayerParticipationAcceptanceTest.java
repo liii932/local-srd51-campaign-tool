@@ -359,7 +359,7 @@ class PlayerParticipationAcceptanceTest {
             assertAbsent(secondView, wolf, REVEALED_WOLF, hidden, HIDDEN_WOLF, namesake, fighter, FIGHTER);
 
             dice.add(1);
-            var miss = strike(f, first, fighter, wolf, false, 0, false, 11);
+            var miss = strike(f, first, fighter, wolf, false, 0, 11, AttackStatus.RESOLVED);
             assertTrue(dice.isEmpty());
             f.endTurn();
             assertEquals(hidden, f.battle().activeActor());
@@ -376,19 +376,65 @@ class PlayerParticipationAcceptanceTest {
             f.advanceTo(fighter);
 
             dice.add(12, 3);
-            var hit = strike(f, first, fighter, wolf, true, 5, false, 6);
+            var hit = strike(f, first, fighter, wolf, true, 5, 6, AttackStatus.RESOLVED);
             assertTrue(dice.isEmpty());
             f.endTurn();
             f.advanceTo(fighter);
 
+            f.clock.advanceSeconds(10);
             dice.add(12, 8);
-            var drop = strike(f, first, fighter, wolf, true, 10, true, 0);
+            var waitingStrike = strike(f, first, fighter, wolf, true, 10, 6, AttackStatus.DAMAGE_PENDING_OUTCOME);
             assertTrue(dice.isEmpty());
+            var pending = f.latestAttack();
+            assertEquals(new KnockoutEvidence(KnockoutDisposition.PENDING, null), pending.knockout());
+            assertEquals(List.of(new CampaignSpaceData.Die(20, 12), new CampaignSpaceData.Die(8, 8)),
+                    f.state().roots().getLast().rolls());
+            assertEquals(waitingStrike.receipt(), f.post(first, "receipt", receiptIdentity(waitingStrike.command())).body().get("receipt"));
+            assertStale(f, first, waitingStrike.command());
+            var waitingView = f.view(first);
+            assertTrue(labels(waitingView).contains("击昏并使目标稳定"));
+            assertAbsent(f.view(second), REVEALED_WOLF, HIDDEN_WOLF, "击昏并使目标稳定", "按通常伤害结算");
+
+            var choice = f.command(first, option(waitingView, "按通常伤害结算"));
+            var beforeChoice = f.storage.accessSnapshot();
+            var response = f.post(first, "command", choice).body();
+            var choiceReceipt = response.getAsJsonObject("receipt");
+            assertEquals(Set.of("state", "outcome", "requestId", "label", "knockoutResult"), choiceReceipt.keySet());
+            assertEquals("ACCEPTED", choiceReceipt.get("state").getAsString());
+            assertEquals("COMPLETED", choiceReceipt.get("outcome").getAsString());
+            var outcome = choiceReceipt.getAsJsonObject("knockoutResult");
+            assertEquals(Set.of("disposition", "target", "damage"), outcome.keySet());
+            assertEquals("DECLINED", outcome.get("disposition").getAsString());
+            assertEquals(REVEALED_WOLF, outcome.get("target").getAsString());
+            assertEquals(10, outcome.get("damage").getAsInt());
+            assertAbsent(choiceReceipt, wolf, namesake, hidden, HIDDEN_WOLF, "armorClass", "hitPoints");
+            assertWolfParticipant(response.getAsJsonObject("view"), "2, 1", false, "DEAD");
+            assertWolfParticipant(response.getAsJsonObject("view"), "1, 2", false);
+            var observerAfterChoice = f.view(second);
+            assertAbsent(observerAfterChoice, REVEALED_WOLF, HIDDEN_WOLF);
+            assertTrue(participants(observerAfterChoice).asList().stream()
+                    .noneMatch(row -> row.getAsJsonObject().has("condition")));
+
+            var root = assertOnePlayerCombatRoot(f, first, fighter, choice, beforeChoice);
+            assertTrue(root.rolls().isEmpty());
+            assertTrue(dice.isEmpty());
+            var resolved = f.latestAttack();
+            assertEquals(AttackStatus.RESOLVED, resolved.status());
+            assertEquals(new KnockoutEvidence(KnockoutDisposition.DECLINED, null), resolved.knockout());
+            assertEquals(pending.frameKey(), resolved.frameKey());
+            assertEquals(pending.targetId(), resolved.targetId());
+            assertEquals(pending.firstD20(), resolved.firstD20());
+            assertEquals(pending.damageDice(), resolved.damageDice());
+            assertEquals(pending.damageAmount(), resolved.damageAmount());
+            assertEquals(0, f.monster(wolf).hitPoints());
             assertTrue(f.monster(wolf).dead());
+            assertStale(f, first, choice);
+            var drop = new Strike(choice, choiceReceipt);
+
             var anonymous = f.gateway.read(null, null, true);
             var resumed = new Seat(f.gateway.post(anonymous.sessionToken(), csrf(anonymous), null, "resume", object(), first.device));
             var beforeLookup = f.storage.accessSnapshot();
-            for (var strike : List.of(miss, hit, drop)) {
+            for (var strike : List.of(miss, hit, waitingStrike, drop)) {
                 JsonObject query = receiptIdentity(strike.command());
                 assertEquals(strike.receipt(), f.post(resumed, "receipt", query).body().get("receipt"));
                 JsonObject otherReceipt = f.post(second, "receipt", query).body().getAsJsonObject("receipt");
@@ -412,10 +458,11 @@ class PlayerParticipationAcceptanceTest {
             var otherRestoredView = f.view(secondRestored);
             assertCardOwner(restoredView, fighter);
             assertCardOwner(otherRestoredView, observer);
-            assertWolfParticipant(restoredView, "2, 1", false);
+            assertWolfParticipant(restoredView, "2, 1", false, "DEAD");
             assertWolfParticipant(restoredView, "1, 2", false);
             assertAbsent(restoredView, wolf, hidden, HIDDEN_WOLF, namesake, observer, "哨兵", "monster.wolf");
             assertAbsent(otherRestoredView, wolf, REVEALED_WOLF, hidden, HIDDEN_WOLF, namesake, fighter, FIGHTER);
+            assertReceipt("UNVERIFIED", f.post(firstRestored, "receipt", receiptIdentity(waitingStrike.command())));
             assertReceipt("UNVERIFIED", f.post(firstRestored, "receipt", receiptIdentity(drop.command())));
         }
     }
@@ -556,6 +603,10 @@ class PlayerParticipationAcceptanceTest {
             f.endTurn();
             f.advanceTo(archer);
             assertPlayerShot(f, shooter, archer, skeleton, dice, 5, 6, true, 0);
+            var defenderView = f.view(defender);
+            assertAbsent(defenderView, skeleton, "可见骷髅", "未揭示骷髅", "越界骷髅");
+            assertTrue(participants(defenderView).asList().stream()
+                    .noneMatch(row -> row.getAsJsonObject().has("condition")));
             assertTrue(f.arrowIds(archer).isEmpty());
             f.endTurn();
             f.advanceTo(archer);
@@ -1690,7 +1741,7 @@ class PlayerParticipationAcceptanceTest {
         assertAbsent(receipt, skeleton, "可见骷髅", "armorClass", "hitPoints", "remaining");
         var monster = participants(body.getAsJsonObject("view")).asList().stream().map(JsonElement::getAsJsonObject)
                 .filter(row -> row.get("name").getAsString().equals("可见骷髅")).findFirst().orElseThrow();
-        assertEquals(Set.of("name", "position", "current"), monster.keySet());
+        assertMonsterParticipantFields(monster, dropped ? "DEAD" : null);
         var attack = f.latestAttack();
         assertEquals(skeleton, attack.targetId());
         assertEquals(13, attack.armorClass());
@@ -1760,7 +1811,7 @@ class PlayerParticipationAcceptanceTest {
     }
 
     private static Strike strike(Fixture f, Seat seat, UUID fighter, UUID wolf,
-            boolean hit, int damage, boolean dropped, int remaining) {
+            boolean hit, int damage, int remaining, AttackStatus status) {
         var begun = f.post(seat, "command", f.command(seat, f.option(seat, "开始攻击动作")));
         assertReceipt("ACCEPTED", begun);
         var begunView = begun.body().getAsJsonObject("view");
@@ -1772,38 +1823,48 @@ class PlayerParticipationAcceptanceTest {
         var before = f.storage.accessSnapshot();
         var response = f.post(seat, "command", command).body();
         var receipt = response.getAsJsonObject("receipt");
-        assertEquals(Set.of("state", "outcome", "requestId", "label", "attackResult"), receipt.keySet());
         assertEquals("ACCEPTED", receipt.get("state").getAsString());
-        assertEquals("COMPLETED", receipt.get("outcome").getAsString());
-        var expected = new JsonObject();
-        expected.addProperty("hit", hit);
-        expected.addProperty("damage", damage);
-        expected.addProperty("dropped", dropped);
-        assertEquals(expected, receipt.get("attackResult"));
-        assertEquals(Integer.toString(damage), receipt.getAsJsonObject("attackResult").get("damage").toString());
-        assertAbsent(receipt, wolf, REVEALED_WOLF, HIDDEN_WOLF);
+        if (status == AttackStatus.DAMAGE_PENDING_OUTCOME) {
+            assertEquals(Set.of("state", "outcome", "requestId", "label"), receipt.keySet());
+            assertEquals("WAITING", receipt.get("outcome").getAsString());
+        } else {
+            assertEquals(Set.of("state", "outcome", "requestId", "label", "attackResult"), receipt.keySet());
+            assertEquals("COMPLETED", receipt.get("outcome").getAsString());
+            var expected = new JsonObject();
+            expected.addProperty("hit", hit);
+            expected.addProperty("damage", damage);
+            expected.addProperty("dropped", false);
+            assertEquals(expected, receipt.get("attackResult"));
+            assertEquals(Integer.toString(damage), receipt.getAsJsonObject("attackResult").get("damage").toString());
+        }
+        assertAbsent(receipt, wolf, REVEALED_WOLF, HIDDEN_WOLF, "armorClass", "hitPoints");
         var view = response.getAsJsonObject("view");
         assertWolfParticipant(view, "2, 1", false);
         assertAbsent(view, wolf, HIDDEN_WOLF, "monster.wolf");
 
-        var after = f.storage.accessSnapshot();
-        assertEquals(before.revision() + 1, after.revision());
-        var roots = after.snapshot().domains().roots();
-        assertEquals(before.snapshot().domains().roots().size() + 1, roots.size());
-        var root = roots.getLast();
-        assertEquals(command.get("requestId").getAsString(), root.operationId().toString());
-        assertEquals(Actor.player(seat.member, fighter), root.actor());
-        long matchingRoots = roots.stream().filter(event -> event.operationId().equals(root.operationId())).count();
-        assertEquals(1, matchingRoots);
+        var root = assertOnePlayerCombatRoot(f, seat, fighter, command, before);
         var attack = f.battle().flows().getLast().attacks().getFirst();
         assertEquals(wolf, attack.targetId());
-        assertEquals(AttackStatus.RESOLVED, attack.status());
+        assertEquals(status, attack.status());
         assertEquals(hit, attack.hit());
         assertEquals(damage, attack.damageAmount());
         assertEquals(13, attack.armorClass());
         assertEquals(hit ? List.of(20, 8) : List.of(20), root.rolls().stream().map(CampaignSpaceData.Die::sides).toList());
         assertEquals(remaining, f.monster(wolf).hitPoints());
         return new Strike(command, receipt);
+    }
+
+    private static CampaignDomainData.Root assertOnePlayerCombatRoot(Fixture f, Seat seat, UUID actor,
+            JsonObject command, CampaignStorageService.AccessSnapshot before) {
+        var after = f.storage.accessSnapshot();
+        assertEquals(before.revision() + 1, after.revision());
+        var roots = after.snapshot().domains().roots();
+        assertEquals(before.snapshot().domains().roots().size() + 1, roots.size());
+        var root = roots.getLast();
+        assertEquals(command.get("requestId").getAsString(), root.operationId().toString());
+        assertEquals(Actor.player(seat.member, actor), root.actor());
+        assertEquals(1, roots.stream().filter(event -> event.operationId().equals(root.operationId())).count());
+        return root;
     }
 
     private static void assertHiddenMoveRejected(Fixture f, Seat seat, JsonObject view, String direction) {
@@ -1842,12 +1903,22 @@ class PlayerParticipationAcceptanceTest {
     }
 
     private static void assertWolfParticipant(JsonObject view, String position, boolean current) {
+        assertWolfParticipant(view, position, current, null);
+    }
+
+    private static void assertWolfParticipant(JsonObject view, String position, boolean current, String condition) {
         var wolf = participants(view).asList().stream().map(JsonElement::getAsJsonObject)
                 .filter(row -> REVEALED_WOLF.equals(row.get("name").getAsString()))
                 .filter(row -> position.equals(row.get("position").getAsString())).findFirst().orElseThrow();
-        assertEquals(Set.of("name", "position", "current"), wolf.keySet());
+        assertMonsterParticipantFields(wolf, condition);
         assertEquals(current, wolf.get("current").getAsBoolean());
         assertEquals(0, view.getAsJsonObject("shared").getAsJsonArray("cards").size());
+    }
+
+    private static void assertMonsterParticipantFields(JsonObject monster, String condition) {
+        assertEquals(condition == null ? Set.of("name", "position", "current")
+                : Set.of("name", "position", "current", "condition"), monster.keySet());
+        if (condition != null) assertEquals(condition, monster.get("condition").getAsString());
     }
 
     private static void assertCardOwner(JsonObject view, UUID character) {

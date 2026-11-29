@@ -1,3 +1,5 @@
+import com.dndtool.module.composition.ProductionRuleArtifact;
+import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CharacterCheckRules;
 import com.dndtool.service.Schema2CharacterEquipmentRules;
@@ -21,6 +23,7 @@ import com.dndtool.service.Schema2ObservationRules;
 import com.dndtool.service.Schema2PreparationIdentity;
 import com.dndtool.service.Schema2SpellRules;
 import com.dndtool.service.Schema2WizardSpellbookRules;
+import com.dndtool.service.storage.BundledCampaignRules;
 import com.dndtool.service.storage.CampaignData;
 import com.dndtool.service.storage.CampaignDomainCodec;
 import com.dndtool.service.storage.CampaignDomainCommands;
@@ -85,6 +88,7 @@ public final class BundledSrd51Scenarios {
 
     public static void main(String[] args) {
         ModuleScenario.run(args, Map.ofEntries(
+                scenario("standard-bundle-identity", BundledSrd51Scenarios::verifyStandardBundleIdentity),
                 scenario("class-templates", BundledSrd51Scenarios::verifyClassTemplates),
                 scenario("fighter-growth", BundledSrd51Scenarios::verifyFighterGrowth),
                 scenario("fighter-defense", BundledSrd51Scenarios::verifyFighterDefense),
@@ -142,6 +146,33 @@ public final class BundledSrd51Scenarios {
 
     private static Map.Entry<String, Consumer<CampaignRuleContext>> scenario(String id, Consumer<BundledSrd51Scenarios> check) {
         return Map.entry(id, rules -> check.accept(new BundledSrd51Scenarios(rules)));
+    }
+
+    private void verifyStandardBundleIdentity() {
+        var delivered = BundledCampaignRules.projection();
+        assertEquals(delivered.members(), rules.projection().members());
+        assertEquals(delivered.compositionSha256(), rules.projection().compositionSha256());
+
+        var originals = BundledCampaignRules.artifacts(BundledCampaignRules.STANDARD);
+        var core = originals.get(0);
+        var characters = originals.get(1);
+        var magic = originals.get(2);
+        var house = originals.get(3);
+        expectCompositionRejection("missing character dependency", "S2_DEPENDENCY_MISSING", List.of(core, magic, house));
+        expectCompositionRejection("magic before its character dependency", "S2_LOAD_ORDER", List.of(core, magic, characters, house));
+        expectCompositionRejection("duplicate house module", "S2_DUPLICATE_MODULE", List.of(core, characters, magic, house, house));
+    }
+
+    private static void expectCompositionRejection(String selection, String code, List<ProductionRuleArtifact> originals) {
+        try {
+            ProductionSchema2Projection.compose(originals);
+        } catch (Schema2Exception rejected) {
+            assertEquals(Stage.GRAPH, rejected.diagnostic().stage());
+            assertEquals(code, rejected.diagnostic().code());
+            System.out.printf("REJECT %s (%s)%n", selection, code);
+            return;
+        }
+        throw new AssertionError("Expected composition rejection for " + selection);
     }
 
     private void verifyClassTemplates() {
@@ -342,6 +373,7 @@ public final class BundledSrd51Scenarios {
 
         var roster = Map.of(rogue, new Schema2CombatRules.Context(material, plan, second), guard, opponent);
         verifyRogueDash(combat, roster, campaign, rogue, guard);
+        verifyRogueDashAndShortbow(combat, roster, campaign, rogue, guard);
         verifyRogueDisengageAndHide(combat, roster, campaign, rogue, guard);
     }
 
@@ -361,6 +393,37 @@ public final class BundledSrd51Scenarios {
         var moved = meleeStep(combat, roster, dashed, Schema2CombatState.Command.move(rogue, path), List.of());
         expectNumber(180, activeCombatant(moved).movementSpentHalfFeet());
         expectNumber(0, activeCombatant(moved).remainingMovementHalfFeet(combat.speed(roster, moved, rogue)));
+    }
+
+    private void verifyRogueDashAndShortbow(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> roster,
+            UUID campaign, UUID rogue, UUID guard) {
+        UUID bow = UUID.randomUUID(), arrow = UUID.randomUUID();
+        var archer = roster.get(rogue);
+        State withoutArrow = acquireAndEquip(archer.character(), bow, "shortbow", "BOTH_HANDS");
+        State supplied = new Schema2CharacterEquipmentRules().apply(archer.material(), withoutArrow,
+                equipmentCommand("ITEM_ACQUIRED", arrow, rules.rule("equipment.item", "item.arrow"), "CARRIED"), arrow);
+        for (boolean hasArrow : List.of(false, true)) {
+            UUID scene = UUID.randomUUID();
+            var archers = Map.of(rogue, new Schema2CombatRules.Context(archer.material(), archer.initial(),
+                    hasArrow ? supplied : withoutArrow), guard, roster.get(guard));
+            var opened = startBattle(combat, scene, campaign, archers, rogue, guard, new Position(1, 12), List.of(18, 9));
+            var dashed = turnAction(combat, scene, campaign, archers, opened, rogue, Kind.CUNNING_DASH);
+            var path = IntStream.rangeClosed(1, 7).mapToObj(y -> new Position(0, y)).toList();
+            var moved = meleeStep(combat, archers, dashed, Schema2CombatState.Command.move(rogue, path), List.of());
+            expectNumber(70, activeCombatant(moved).movementSpentHalfFeet());
+            assertCunningBudget(moved, 1);
+            var aiming = turnAction(combat, scene, campaign, archers, moved, rogue, Kind.BEGIN_ATTACK);
+            var shot = Schema2CombatState.Command.attack(rogue, guard, bow);
+            if (hasArrow) {
+                var missed = resolveCombatDice(combat, archers, aiming, shot, List.of(new Roll("ATTACK_D20", rogue, 20, 1)));
+                assertCunningBudget(missed.after(), 0);
+                expectNumber(1, missed.ammunitionUses().size());
+                assertEquals(arrow, missed.ammunitionUses().getFirst().itemId());
+            } else {
+                expectRejection("shooting without an arrow after Cunning Dash", "S2_COMBAT_AMMUNITION_UNAVAILABLE", () ->
+                        meleeStep(combat, archers, aiming, shot, List.of()));
+            }
+        }
     }
 
     private static void verifyRogueDisengageAndHide(Schema2CombatRules combat, Map<UUID, Schema2CombatRules.Context> roster,
@@ -2231,6 +2294,8 @@ public final class BundledSrd51Scenarios {
         expectNumber(10, activeCombatant(paused).movementSpentHalfFeet());
         assertTrue(paused.handoff().arrivals().isEmpty());
         expectRejection("withdrawing during an opportunity", "ACTION_FLOW_BUSY", () -> campaign.combat(withdraw));
+        var confirmCeasefire = Schema2CombatState.Command.action(Kind.CONFIRM_CEASEFIRE, null);
+        expectRejection("confirming ceasefire during an opportunity", "ACTION_FLOW_BUSY", () -> campaign.combat(confirmCeasefire));
         var flow = paused.activeFlow();
         var window = flow.windows().getLast();
         var opportunity = window.opportunities().getFirst();
@@ -2257,7 +2322,7 @@ public final class BundledSrd51Scenarios {
         assertEquals(null, returnedToAnchor.grid());
 
         long second = campaign.state.space().clock(CampaignSpaceData.Ref.scene(scene)).second();
-        campaign.combat(Schema2CombatState.Command.action(Kind.CONFIRM_CEASEFIRE, null));
+        campaign.combat(confirmCeasefire);
         var ceasefire = CampaignSpaceCommands.currentBattle(campaign.state).current();
         assertEquals(Schema2CombatState.Status.EXPLORATION, ceasefire.status());
         assertEquals("EXPLORATION", campaign.state.space().scene(scene).mode());
@@ -2452,8 +2517,9 @@ public final class BundledSrd51Scenarios {
         var allyPlan = rules.initialPlan(campaign, ally, Schema2PreparationIdentity.random(), "fighter", "custom_artisan");
         var allyContext = new Schema2CombatRules.Context(material, allyPlan, initial(allyPlan, "fighter"));
         var arrow = UUID.randomUUID();
-        State caster = new Schema2CharacterEquipmentRules().apply(material, evocationWizard(wizardPlan),
+        State restedCaster = new Schema2CharacterEquipmentRules().apply(material, evocationWizard(wizardPlan),
                 equipmentCommand("ITEM_ACQUIRED", arrow, rules.rule("equipment.item", "item.arrow"), "CARRIED"), arrow);
+        State caster = restedCaster;
         var skeleton = rules.rule("adventure.monster", "monster.skeleton");
         var slots = rules.rule("character.resource", "resource.wizard.slot1");
         var casting = rules.rule("character.wizard_spellcasting", "spellcasting.wizard");
@@ -2465,9 +2531,13 @@ public final class BundledSrd51Scenarios {
                 List.of(new MonsterDeployment(firstMonster, skeleton, new Position(2, 0), 1),
                         new MonsterDeployment(secondMonster, skeleton, new Position(3, 0), 1)),
                 List.of(wizard, ally, firstMonster, secondMonster));
-        var selections = List.of(List.<UUID>of(), List.of(firstMonster), List.of(ally, firstMonster));
+        var allyOnly = List.of(ally);
+        var selections = List.of(List.<UUID>of(), List.of(firstMonster), List.of(ally, firstMonster), allyOnly);
         for (var protectedTargets : selections) {
-            var roster = new HashMap<>(Map.of(wizard, new Schema2CombatRules.Context(material, wizardPlan, caster), ally, allyContext));
+            // Run the ally-only cast separately so the original three casts still exhaust their shared pool.
+            boolean separateCast = protectedTargets.equals(allyOnly);
+            State beforeCast = separateCast ? restedCaster : caster;
+            var roster = new HashMap<>(Map.of(wizard, new Schema2CombatRules.Context(material, wizardPlan, beforeCast), ally, allyContext));
             var battle = resolveOpening(combat, campaign, roster, start, List.of(20, 12, 7, 3)).after();
             assertEquals(wizard, battle.activeActor());
             var input = new CastInput(casting, burning, List.of(), null, 1, null, 0, protectedTargets);
@@ -2487,8 +2557,9 @@ public final class BundledSrd51Scenarios {
             assertEquals(slots, payment.resource());
             expectNumber(1, payment.resourceAmount());
             applyCharacterChanges(roster, released);
-            caster = roster.get(wizard).character();
-            expectNumber(2 - protectedTargets.size(), resource(caster, slots).current());
+            State afterCast = roster.get(wizard).character();
+            expectNumber(resource(beforeCast, slots).current() - 1, resource(afterCast, slots).current());
+            if (!separateCast) caster = afterCast;
 
             boolean ordinarilySaves = protectedTargets.size() == 1;
             int d20 = ordinarilySaves ? 18 : 3;
