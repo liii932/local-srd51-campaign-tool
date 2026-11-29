@@ -59,6 +59,7 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 物品与装备 | `item`、`manual-item`；`character-command` 的装备分支 | 简单物品归 `scenes_world`，保留来源、说明、数量和状态；装备实例归角色，`equipment_instance` 核验 | 自由卡保留背包、麻绳和火把模板、临时物品与归档。规则装备保留取得、穿脱、掉落和移除事实 | 核对所有者、版本、数量和护甲限制，战斗与施法组件读取同一装备。恢复直接装载实例及历史 |
 | 检定与健康 | `character-command`、`check-effects`、`manual-check`。角色基础规则、`CampaignCheckEffects`、`CampaignManualCommands` | 原骰与选骰或被动分数依据、DC、修正、成功状态、效果计划、HP/临时 HP/死亡及版本进入角色与根历史 | 自由卡支持属性、技能、豁免及 MANUAL，分支可按序调整自由卡 HP、授予模板或临时物品、定位并记录消息。DM 按冻结规则执行规则卡的主动或被动属性、技能及工具检定，每个分支可对一个合格规则角色使用冻结健康效果、变更一个已有简单物品的数量、定位并记录消息 | 两分支、目标和版本核对先于检定与任何取骰，选中分支后果和根/子历史共同提交。精确能力差异见下方[支持边界](#支持边界和设计修订) |
 | 地图、场景与焦点 | `node-create`、`node-link`、`position`、`focus-set`、`scene-*`、`space-move`、`travel`；`CampaignSpaceCommands` | `scenes_world` 的世界节点、唯一安置、场景、焦点和各空间钟 | 自建节点与路线取代固定酒馆地图。首次安置、沿路线旅行、逐格移动及进出场使用各自命令。DM 裁定场景允许直接定位已入场的规则角色或自由卡 | 错锚点、占位、版本与焦点代次、后台冻结、源空间计时和跨文件恢复。三维区域及跨空间被动因果待采用 |
+| 击昏与停战交接 | `combat-command`、玩家候选与主持工作台 | 攻击保存原伤害及攻击者选择，生命与装备由原实例持有，场景持有出口、抵达及撤出事实 | 待选择可恢复，退场交接到世界地点；停战冻结当时每个实例的格位、状态及物品 | [规则与验收](../../rules/schema-2-combat.md#combat-handoff) |
 | 战斗与动作 | `combat-command`、`CampaignDomainEngine`、`Schema2CombatRules` | `combat_scene` 保存场景当前事实和历史，`actions_frame` 为核验投影，角色 HP 和资源归角色 | 完整保存开场分组和原骰、逐人受惊、先攻、回合、攻击、移动、OA、Ready、窗口、父子帧与继续点 | 受惊者在首个本人回合结束后恢复反应，保存重开保留这一边界。窗口可在支付前后恢复，原骰和支付各一次，跨角色后果共同提交。[遭遇开场](../../rules/schema-2-combat.md#encounter-opening) |
 | 倒地姿态与爬行 | `combat-command/DROP_PRONE/MOVE/EXPLORATION_MOVE/STAND_UP/READY_MOVE`；战斗、探索与动作继续 owner | 场景以 `Combatant.prone` 计算起身和爬行，按半尺记录战斗花费，并保留逐格路径和探索速度预检。怪物姿态与战役空间聚合在同一事务内同步 | 完整文件保留姿态、已走前缀、反应支付及未决继续点。主动卧倒、起身与爬行为 B 类应用能力 | [有限倒地合同](../../rules/schema-2-prone.md)；ACTIVE/Ready 爬行及失能停止保持；探索卧倒零耗时，爬行按当前速度限额，移动/起身各六秒并保留旧战斗预算，逐格区域与末尾到期同事务；战斗交接/END 重开不清姿态，活着的倒地规则角色起身前不能离场。怪物姿态随实例转移，可在规则场景起身。战斗推倒由[近战控制](../../rules/schema-2-melee-control.md)产生 |
 | 施法与法术书 | 角色 `character-command` 法术书/准备/恢复；场景 `combat-command` 施法/反应 | 法术书归角色、`spellcasting_book` 投影；施法尝试、成本、目标和原骰归场景动作历史 | 两项零环与五项有环法术共用动作流，并按各自规则支付成本 | [已知戏法](../../rules/schema-2-cantrips.md)支持法师 Fire Bolt 与牧师 Sacred Flame。有环法术支持生命领域 Bless/Cure Wounds、单职业法师 Shield/Counterspell/Burning Hands。二级塑能学派在一环燃烧之手上可以保护至多两名其他可见生物。其余法师有环目录法术限学习/准备元数据，施放请求拒绝 |
@@ -74,8 +75,8 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 `RULE_BOUND_CAMPAIGN` format 3。
 
 应用交付五个规则 ZIP 作为导入候选，标准与家规组合各含四个准确成员。两者按序共用
-`srd51_runtime@17`、`srd51_characters@19`、`srd51_magic@23`，第四个成员分别为
-`dm_runtime_house_rules@35` 与 `dm_runtime_house_rules@36`。绑定保留成员顺序、准确版本与
+`srd51_runtime@18`、`srd51_characters@20`、`srd51_magic@24`，第四个成员分别为
+`dm_runtime_house_rules@37` 与 `dm_runtime_house_rules@38`。绑定保留成员顺序、准确版本与
 原始 ZIP 和逻辑摘要，以及组合、最终规则和字段链摘要。DM 可选择经本机接受并满足当前支持
 范围的外部组合。角色创建、候选、展示、实际结算和
 历史校验共同使用所选战役的冻结规则上下文。标准被动基数为 10，优劣势调整幅度为 5。检定变体分别使用 12 和 3，运动默认以感知结算，允许 DM 为本次技能检定选择其他属性。变体的石工知识采用三倍熟练，自定义工匠获得侏儒语，DM 定额钝击伤害为 3 HP。作者和消费者的对应关系见[规则包指南](../../../rule-packages/srd51-runtime/package-guide.md)。

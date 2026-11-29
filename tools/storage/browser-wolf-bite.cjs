@@ -201,7 +201,7 @@ async function main() {
     for (let attempt = 0; attempt < 30; attempt++) {
       if (!target || monster(target).hitPoints <= 18) {
         if (target) {
-          await combat('END_COMBAT');
+          await combat('CONFIRM_CEASEFIRE');
           await leaveScene([wolf, target, observer]);
         }
         target = await createMonster(`守林地狱犬 ${attempt + 1}`, 'monster.hell_hound');
@@ -227,7 +227,7 @@ async function main() {
     await page.setViewportSize({width: 390, height: 844});
     await fitViewport();
 
-    await combat('END_COMBAT');
+    await combat('CONFIRM_CEASEFIRE');
     await leaveScene([wolf, target, observer]);
     assert.deepEqual(position(target).space, {kind: 'WORLD', id: world});
     assert.equal(monster(target).prone, true);

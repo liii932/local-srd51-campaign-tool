@@ -172,8 +172,10 @@ final class Schema2SaveDamageRules {
                 }
                 afterHp=Math.toIntExact(after.hitPoints());afterTemp=after.health().temporaryHitPoints();dead=after.health().dead();
             } else {
-                var m=Schema2MonsterRules.instance(b,ref.creatureId());hp=m.hitPoints();temp=0;max=Schema2MonsterRules.definition(roster,m.monster()).statBlock().hitPoints();afterHp=Math.max(0,hp-amount);afterTemp=0;dead=afterHp==0;
-                var next=m.withHitPoints(afterHp);
+                var m=Schema2MonsterRules.instance(b,ref.creatureId());hp=m.hitPoints();temp=0;max=Schema2MonsterRules.definition(roster,m.monster()).statBlock().hitPoints();afterTemp=0;
+                var next = Schema2MonsterRules.afterDamage(m, amount);
+                afterHp = next.hitPoints();
+                dead = next.dead();
                 Schema2TurnUndeadRules.recordDamage(m,next,facts);
                 for(int j=0;j<monsters.size();j++)if(monsters.get(j).monsterId().equals(m.monsterId()))monsters.set(j,next);
             }

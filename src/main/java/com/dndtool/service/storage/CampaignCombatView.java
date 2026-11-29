@@ -36,6 +36,7 @@ final class CampaignCombatView {
     static List<SculptSpellChoice> sculptSpellChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
         if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return List.of();
         UUID actor = battle.activeActor();
+        if (actor == null) return List.of();
         var context = roster.get(actor);
         if (context == null || context.character().spellbook() == null) return List.of();
         var book = context.character().spellbook();
@@ -73,7 +74,7 @@ final class CampaignCombatView {
             if (position != null && scene.equals(position.space()))
                 roster.put(character.id(), new Schema2CombatRules.Context(material, character.initial(), character.history().current(), second, grid));
         }
-        return roster;
+        return Schema2CombatRules.sceneRoster(roster, material, second, grid);
     }
 
     static JsonObject turnBudget(Map<UUID, Schema2CombatRules.Context> roster, Battle battle, Combatant actor) {
@@ -93,6 +94,12 @@ final class CampaignCombatView {
                 .findFirst().orElseThrow();
     }
 
+    static AttackAttempt pendingKnockout(Flow flow, Frame leaf) {
+        if (leaf.stage() != Stage.KNOCKOUT_CHOICE) return null;
+        return flow.attacks().stream().filter(attack -> leaf.frameKey().equals(attack.frameKey()))
+                .findFirst().orElseThrow();
+    }
+
     static int weaponAttackTotal(AttackAttempt attack) {
         return attack.selectedD20() + attack.abilityModifier() + attack.proficiencyBonus()
                 + Objects.requireNonNullElse(attack.blessingD4(), 0);
@@ -100,6 +107,7 @@ final class CampaignCombatView {
 
     static List<UUID> weaponTargets(Battle battle) {
         UUID attackerId = battle.activeActor();
+        if (attackerId == null) return List.of();
         Combatant attacker = battle.combatants().stream().filter(actor -> actor.characterId().equals(attackerId))
                 .findFirst().orElseThrow();
         List<UUID> targets = new ArrayList<>();
@@ -120,8 +128,20 @@ final class CampaignCombatView {
         return actionAvailable(roster, battle, Kind.TURN_UNDEAD);
     }
 
+    static boolean withdrawAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+        UUID actor = battle.activeActor();
+        if (actor == null || battle.activeFlow() != null || !battle.handoff().arrivals().contains(actor)) return false;
+        try {
+            new Schema2CombatRules().preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster,
+                    battle, Command.action(Kind.WITHDRAW, actor));
+            return true;
+        } catch (IllegalArgumentException unavailable) {
+            return false;
+        }
+    }
+
     static Map<UUID, Integer> preserveLifeTargets(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
-        if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return Map.of();
+        if (battle.status() != Status.ACTIVE || battle.activeFlow() != null || battle.activeActor() == null) return Map.of();
         try {
             return Schema2ChannelDivinityRules.preserveLifeTargets(roster, battle, battle.activeActor());
         } catch (IllegalArgumentException unavailable) {
@@ -131,7 +151,7 @@ final class CampaignCombatView {
 
     private static boolean actionAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle, Kind kind) {
         UUID actor = battle.activeActor();
-        if (!roster.containsKey(actor) || battle.activeFlow() != null) return false;
+        if (actor == null || !roster.containsKey(actor) || battle.activeFlow() != null) return false;
         try {
             new Schema2CombatRules().preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster,
                     battle, Command.action(kind, actor));
@@ -156,6 +176,7 @@ final class CampaignCombatView {
     static boolean mayOfferCunningActions(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
         if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return false;
         UUID id = battle.activeActor();
+        if (id == null) return false;
         var context = roster.get(id);
         if (context == null) return false;
         var character = context.character();
@@ -172,6 +193,7 @@ final class CampaignCombatView {
             Set<UUID> audience) {
         if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return List.of();
         UUID caster = battle.activeActor();
+        if (caster == null) return List.of();
         var context = roster.get(caster);
         if (context == null || context.character().knownCantrips().isEmpty()) return List.of();
         var actors = battle.combatants();

@@ -69,6 +69,21 @@ public final class CampaignSpaceCommands {
         return CampaignDomainValidation.records(state).stream().filter(r -> focused(state, r.initial().characterId())).toList();
     }
     public static CampaignDomainData.State withSpace(CampaignDomainData.State state, CampaignSpaceData.State space, List<Position> positions) {
+        List<Monster> monsters = new ArrayList<>(space.monsters());
+        for (int i = 0; i < monsters.size(); i++) {
+            Monster monster = monsters.get(i);
+            if (monster.stableRecoverySecond() == null) continue;
+            Position old = position(state, monster.id());
+            Position next = positions.stream().filter(p -> p.characterId().equals(monster.id())).findFirst().orElse(null);
+            if (old == null || next == null)
+                throw new StorageException("SPACE_OBLIGATION_PENDING", "A recovering monster needs a time domain");
+            if (!old.space().equals(next.space())) {
+                long remaining = Math.subtractExact(monster.stableRecoverySecond(), state.space().clock(old.space()).second());
+                long deadline = Math.addExact(space.clock(next.space()).second(), remaining);
+                monsters.set(i, monster.withRecovery(0, deadline));
+            }
+        }
+        if (!monsters.equals(space.monsters())) space = ordered(space.focus(), space.scenes(), space.clocks(), monsters);
         return new CampaignDomainData.State(state.material(), state.characters(), state.combats(), state.nodes(), positions,
                 state.items(), state.roots(), state.manual(), state.participation(), space);
     }
@@ -76,13 +91,18 @@ public final class CampaignSpaceCommands {
         List<Clock> clocks = new ArrayList<>(space.clocks()); clocks.add(new Clock(Ref.world(id), 0, 0));
         return ordered(space.focus(), space.scenes(), clocks, space.monsters());
     }
-    public static CampaignSpaceData.State advance(CampaignSpaceData.State space, long seconds) {
+    static CampaignSpaceData.State advance(CampaignDomainData.State state, long seconds) {
+        CampaignSpaceData.State space = state.space();
         if (seconds < 0) throw CampaignJson.bad("Negative elapsed time");
         if (seconds == 0) return space;
         Ref focus = space.focus().space(); Clock previous = space.clock(focus);
         List<Clock> clocks = new ArrayList<>(space.clocks()); clocks.remove(previous);
-        clocks.add(new Clock(focus, Math.addExact(previous.second(), seconds), Math.addExact(previous.version(), 1)));
-        return ordered(space.focus(), space.scenes(), clocks, space.monsters());
+        var next = new Clock(focus, Math.addExact(previous.second(), seconds), Math.addExact(previous.version(), 1));
+        clocks.add(next);
+        List<Monster> monsters = space.monsters().stream().map(monster ->
+                monster.stableRecoverySecond() != null && monster.stableRecoverySecond() <= next.second()
+                        && focused(state, monster.id()) ? monster.withRecovery(1, null) : monster).toList();
+        return ordered(space.focus(), space.scenes(), clocks, monsters);
     }
     public static CampaignSpaceData.State focus(CampaignSpaceData.State space, Ref ref) {
         space.clock(ref);
@@ -213,7 +233,7 @@ public final class CampaignSpaceCommands {
                 var rule = CampaignDomainCodec.fromJson(input.get("monster"), com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity.class);
                 subject = operation; var deployment = new Schema2CombatState.MonsterDeployment(subject, rule, new Schema2CombatState.Position(0, 0), 0);
                 var instance = new CampaignDomainEngine().initialMonster(before.material().restore().projection(), deployment);
-                List<Monster> monsters = new ArrayList<>(before.space().monsters()); monsters.add(new Monster(subject, s(input, "name"), rule, instance.hitPoints(), instance.dead(), false, instance.actionUses(), 0));
+                List<Monster> monsters = new ArrayList<>(before.space().monsters()); monsters.add(new Monster(subject, s(input, "name"), rule, instance.hitPoints(), instance.dead(), false, null, instance.actionUses(), 0));
                 state = withSpace(before, ordered(before.space().focus(), before.space().scenes(), before.space().clocks(), monsters), replace(before.positions(), new Position(subject, current, null, 0, 0)));
             }
             default -> throw new StorageException("UNSUPPORTED_COMMAND", "Unsupported spatial command");
@@ -224,7 +244,7 @@ public final class CampaignSpaceCommands {
     private static CampaignDomainData.State elapsed(CampaignDomainData.State before, long minutes, UUID operation,
             IntUnaryOperator dice, Set<UUID> retainedOperations) {
         if (minutes == 0) return before;
-        var advanced = advance(before.space(), Math.multiplyExact(minutes, 60));
+        var advanced = advance(before, Math.multiplyExact(minutes, 60));
         List<CampaignDomainEngine.CharacterRecord> members = focusedRecords(before), changed = members;
         if (!members.isEmpty()) {
             UUID target = members.getFirst().initial().characterId(); var rest = members.getFirst().history().current().rest();
@@ -263,7 +283,8 @@ public final class CampaignSpaceCommands {
         for (Monster monster : after.space().monsters()) { Position p = position(after, monster.id()); if (p != null && p.space().equals(Ref.scene(scene))) {
             monsters.add(new Schema2CombatState.MonsterDeployment(monster.id(), monster.rule(), p.grid(), p.side()));
             if (previous == null || previous.current().monsters().stream().noneMatch(m -> m.monsterId().equals(monster.id()))) {
-                var instance = new Schema2CombatState.MonsterInstance(monster.id(), monster.rule(), monster.hitPoints(), monster.dead(), monster.actions());
+                var instance = new Schema2CombatState.MonsterInstance(monster.id(), monster.rule(), monster.hitPoints(),
+                        monster.dead(), monster.actions(), null, monster.stableRecoverySecond());
                 arrivals.put(monster.id(), new CampaignDomainEngine.MonsterArrival(instance, monster.prone()));
             }
         } }
@@ -282,6 +303,16 @@ public final class CampaignSpaceCommands {
             if (!old.grid().equals(combatant.position()) || old.side() != combatant.side()) positions = replace(positions, new Position(old.characterId(), old.space(), combatant.position(), combatant.side(), old.version() + 1));
         }
         Scene oldScene = before.space().scene(sceneId); String mode = switch (result.history().current().status()) { case ACTIVE -> "COMBAT"; case EXPLORATION -> "EXPLORATION"; case ENDED -> "CLOSED"; };
+        var event = result.history().events().getLast();
+        if (event.command().kind() == Schema2CombatState.Kind.WITHDRAW) {
+            var withdrawal = event.after().handoff().withdrawals().getLast();
+            Position old = position(before, withdrawal.actorId());
+            if (old == null || !old.space().equals(Ref.scene(sceneId)) || !old.grid().equals(withdrawal.position())
+                    || !event.operationId().equals(withdrawal.operationId()))
+                throw CampaignJson.bad("Withdrawal does not match the occupied exit");
+            positions = replace(positions, new Position(old.characterId(), Ref.world(oldScene.nodeId()), null,
+                    old.side(), Math.incrementExact(old.version())));
+        }
         CampaignSpaceData.State space = before.space(); if (!oldScene.mode().equals(mode)) space = scene(space, new Scene(oldScene.id(), oldScene.name(), oldScene.nodeId(), oldScene.width(), oldScene.height(), oldScene.resolution(), mode, oldScene.version() + 1));
         if (result.elapsedSeconds() > 0) {
             Clock clock = space.clock(Ref.scene(sceneId)); List<Clock> clocks = new ArrayList<>(space.clocks()); clocks.remove(clock); clocks.add(new Clock(clock.space(), Math.addExact(clock.second(), result.elapsedSeconds()), clock.version() + 1));
@@ -294,10 +325,11 @@ public final class CampaignSpaceCommands {
             Monster old = monsters.stream().filter(m -> m.id().equals(instance.monsterId())).findFirst().orElseThrow(() -> CampaignJson.bad("Unknown campaign monster"));
             boolean prone = combatants.get(instance.monsterId()).prone();
             if (old.hitPoints() != instance.hitPoints() || old.dead() != instance.dead()
-                    || old.prone() != prone || !old.actions().equals(instance.actionUses())) {
+                    || old.prone() != prone || !Objects.equals(old.stableRecoverySecond(), instance.stableRecoverySecond())
+                    || !old.actions().equals(instance.actionUses())) {
                 monsters.remove(old);
                 monsters.add(new Monster(old.id(), old.name(), old.rule(), instance.hitPoints(), instance.dead(),
-                        prone, instance.actionUses(), old.version() + 1));
+                        prone, instance.stableRecoverySecond(), instance.actionUses(), old.version() + 1));
             }
         }
         space = ordered(space.focus(), space.scenes(), space.clocks(), monsters);

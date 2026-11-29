@@ -122,6 +122,38 @@ class Schema2EncounterOpeningTest {
         assertEquals(1, actor(second).actionsRemaining());
     }
 
+    @Test void withdrawingSharedRollSourceRetainsOtherMonsterTurnsAndClearsOnlyLiveVisibility() {
+        UUID player = character("fighter"), leader = UUID.randomUUID(), follower = UUID.randomUUID();
+        var origin = new Position(1, 0);
+        var exit = new Position(1, 1);
+        var start = Command.start(List.of(at(player, 0, 0, 0)),
+                List.of(monster(leader, GOBLIN_MONSTER, 1, 0, 1), monster(follower, GOBLIN_MONSTER, 3, 0, 1)),
+                List.of(leader, follower, player)).withOpening(new OpeningInput(List.of(), List.of(group(leader, follower))));
+        apply(start, 1, 20);
+        apply(Command.setObservationCell(new ObservationCellInput(origin, true, false, Cover.NONE)));
+        apply(Command.setObservationCell(new ObservationCellInput(exit, true, false, Cover.NONE)));
+        apply(Command.setSceneExit(exit));
+        apply(Command.action(Kind.HIDE, leader), 20);
+        apply(Command.move(leader, List.of(exit)));
+        assertTrue(Schema2ObservationRules.hidden(battle, player, leader));
+        var hide = battle.observation().checks().getLast();
+        apply(Command.action(Kind.WITHDRAW, leader));
+
+        assertEquals(follower, battle.activeActor());
+        var next = initiative(follower);
+        assertEquals(leader, next.rollSource());
+        assertEquals(20, next.d20());
+        assertEquals(1, actor(follower).actionsRemaining());
+        var withdrawal = battle.handoff().withdrawals().getFirst();
+        assertEquals(leader, withdrawal.initiative().rollSource());
+        assertEquals(leader, withdrawal.monster().monsterId());
+        assertEquals(exit, withdrawal.position());
+        assertEquals(List.of(hide), battle.observation().checks());
+        assertTrue(battle.observation().pairs().stream().noneMatch(pair ->
+                pair.observerId().equals(leader) || pair.subjectId().equals(leader)));
+        reject(Command.action(Kind.DASH, leader), "S2_COMBAT_CHARACTER_NOT_FOUND");
+    }
+
     @Test void aSurprisedCharacterCannotUseFighterFeaturesOrVoluntarilyDropProne() {
         UUID fighter = character("fighter"), goblin = UUID.randomUUID();
         var start = Command.start(List.of(at(fighter, 0, 0, 0)), List.of(monster(goblin, GOBLIN_MONSTER, 1, 0, 1)),

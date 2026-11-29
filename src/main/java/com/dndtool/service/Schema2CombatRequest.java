@@ -23,7 +23,7 @@ public record Schema2CombatRequest(UUID operationId, UUID combatId, UUID campaig
         for (UUID id : Arrays.asList(operationId,combatId,campaignId)) uuid(id);
         if (operationId.equals(campaignId) || combatId.equals(campaignId) || rules==null || members==null || command==null
                 || operationId.equals(combatId) && (!spaceOwned || command.kind()!=Kind.OPEN_SCENE)
-                || !spaceOwned && (members.size()<2 || Schema2CombatRules.placementCommand(command))
+                || !spaceOwned && (members.size()<2 || Schema2CombatRules.placementCommand(command) || Schema2CombatHandoffRules.handles(command.kind()))
                 || members.size()>Schema2CombatHistory.MAX_CHARACTER_MEMBERS || expectedCharacterVersions==null)
             throw rejected("S2_COMBAT_REQUEST");
         members = members.stream().sorted(Comparator.comparing(Member::characterId, Schema2CombatHistory.UUID_ORDER)).toList();

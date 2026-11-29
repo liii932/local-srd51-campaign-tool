@@ -56,6 +56,15 @@ public final class PlayerCandidateFactory {
         factory.relationChoices(own, visible);
         if (battle.activeFlow() != null) {
             Flow flow = battle.activeFlow(); Frame leaf = flow.frames().stream().filter(f -> f.frameKey().equals(flow.leafFrameKey())).findFirst().orElseThrow();
+            var knockout = CampaignCombatView.pendingKnockout(flow, leaf);
+            if (knockout != null) {
+                UUID actor = knockout.actorId();
+                if (own.contains(actor) && PlayerCampaignProjection.canViewKnockout(domain, player, battle, knockout)) {
+                    factory.add(Command.knockout(Kind.KNOCK_OUT, actor, flow.flowKey(), leaf.frameKey()), "击昏并使目标稳定");
+                    factory.add(Command.knockout(Kind.DECLINE_KNOCKOUT, actor, flow.flowKey(), leaf.frameKey()), "按通常伤害结算");
+                }
+                return List.copyOf(result);
+            }
             AttackAttempt sneakAttack = CampaignCombatView.pendingSneakAttack(flow, leaf);
             if (sneakAttack != null) {
                 UUID actor = sneakAttack.actorId();
@@ -111,6 +120,8 @@ public final class PlayerCandidateFactory {
             if (!roster.containsKey(actor)) continue;
             if (battle.status() == Status.ACTIVE && actor.equals(battle.activeActor())) {
                 TURN_ACTIONS.forEach(kind -> factory.add(Command.action(kind, actor), label(kind)));
+                if (sharedScene && battle.handoff().arrivals().contains(actor))
+                    factory.add(Command.action(Kind.WITHDRAW, actor), "从场景出口撤出");
                 factory.preserveLife(actor, player);
                 boolean cunning = CampaignCombatView.mayOfferCunningActions(roster, battle);
                 if (cunning) {

@@ -110,7 +110,7 @@ public final class CampaignDomainCommands {
                 var changed = engine.executeSpaceCharacter(material, members, subject, command, operationId, dice, retainedOperations);
                 characters = new ArrayList<>(CampaignSpaceCommands.merge(characters, changed));
                 long elapsed = personalSecond(characters.get(characterIndex(characters, subject))) - personalSecond(target);
-                if (elapsed > 0) space = CampaignSpaceCommands.advance(space, elapsed);
+                if (elapsed > 0) space = CampaignSpaceCommands.advance(before, elapsed);
             }
             case "adjudicated-check" -> {
                 var result = CampaignAdjudicationCommands.resolve(snapshot, input, operationId, dice);
@@ -241,6 +241,11 @@ public final class CampaignDomainCommands {
         var ref = state.space().focus().space();
         var scene = knownBounds ? state.space().scene(ref.id()) : null;
         List<Schema2CombatState.Position> path = command.path();
+        if (command.kind() == Schema2CombatState.Kind.SET_SCENE_EXIT) {
+            if (path.size() != 1) throw CampaignJson.bad("An exit requires one scene cell");
+            CampaignSpaceCommands.checkCell(state.space().scene(ref.id()), path.getFirst());
+            return;
+        }
         if (command.kind() == Schema2CombatState.Kind.READY_MOVE && command.readyInput() != null)
             path = command.readyInput().path();
         if (command.kind() == Schema2CombatState.Kind.RELEASE_READY) {

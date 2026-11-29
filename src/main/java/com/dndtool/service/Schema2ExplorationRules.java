@@ -25,7 +25,9 @@ public final class Schema2ExplorationRules {
 
     /** No fabricated turns: an unstable zero-HP character must receive care or enter a real turn order. */
     public static void requireTimeSafe(Map<UUID,Context> roster,int seconds) {
-        if(seconds<1||seconds>60||roster.isEmpty()) throw invalid("S2_EXPLORATION_TIME_INPUT");
+        if (seconds < 1 || seconds > 60 || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
+            throw invalid("S2_EXPLORATION_TIME_INPUT");
+        if (roster.isEmpty()) requireSceneTime(Schema2SceneRoster.second(roster), seconds);
         Long now=null;
         for(Context context:roster.values()) {
             var state=context.character();long value=context.sceneSecond();
@@ -108,8 +110,9 @@ public final class Schema2ExplorationRules {
             effects.add(effect);
         }
         var holders=battle.concentrationHolders().stream().filter(h->h.kind()!=ConcentrationKind.BLESS_EFFECT||!ended.contains(h.sourceKey())).toList();
-        return new Battle(battle.combatId(),battle.campaignId(),battle.combatRule(),battle.status(),battle.round(),battle.turnNumber(),
+        Battle expired = new Battle(battle.combatId(),battle.campaignId(),battle.combatRule(),battle.status(),battle.round(),battle.turnNumber(),
                 battle.activeOrdinal(),battle.version(),battle.combatants(),battle.initiative(),battle.flows(),effects,battle.readyPreparations(),
-                battle.triggerFacts(),battle.shields(),holders,battle.environmentZones(),battle.suppressionCauses(),battle.monsters(),battle.saveDamageBatches(),battle.monsterRests(),battle.meleeControl(),battle.observation());
+                battle.triggerFacts(),battle.shields(),holders,battle.environmentZones(),battle.suppressionCauses(),battle.monsters(),battle.saveDamageBatches(),battle.monsterRests(),battle.meleeControl(),battle.observation(), battle.handoff());
+        return Schema2MonsterRules.recoverStable(expired, second, facts);
     }
 }

@@ -149,7 +149,7 @@ FIXED 成长授予；相同属性按完整来源去重后只加一次 PB，不�
 所有 DEX 结束后才取得全体目标的同一 APPLY cut：先确定全部 packet 和健康计划，再
 应用全部健康变化。任何一个目标失能引起的效果结束，都不能倒改另一个目标本次减免。
 角色 temp HP、HP、死亡／稳定、倒地和掉物由原健康／装备 owner 产生真实因果子事件；
-怪物采用本切片明确的零 HP 死亡政策，不伪造 PC 死亡豁免。
+吐息使怪物降至零 HP 时结算死亡。先前因[近战击昏](schema-2-combat.md#combat-handoff)而稳定的零 HP 怪物承受正伤害时同样结算死亡。
 
 packet 保存 target ordinal、共享 roll、唯一 save、pre HP/temp/max HP、防御证明、实际
 damage、temp 吸收及 post HP/temp/dead；实际伤害不等于 HP delta。只消耗 temp HP

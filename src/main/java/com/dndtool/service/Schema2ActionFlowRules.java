@@ -24,7 +24,7 @@ final class Schema2ActionFlowRules {
     private final Schema2CharacterEquipmentRules equipment=new Schema2CharacterEquipmentRules();
     private final Schema2CharacterHealthRules health=new Schema2CharacterHealthRules();
     Schema2ActionFlowRules(Schema2CombatRules combat) { this.combat=combat; }
-    static boolean continuation(Kind k) { return Schema2SneakAttackRules.decision(k)||Set.of(Kind.PASS_REACTION,Kind.DECLARE_OPPORTUNITY_ATTACK,Kind.DECLARE_SHIELD,Kind.DECLARE_COUNTERSPELL,Kind.RELEASE_READY,Kind.ADVANCE_WINDOW,Kind.CONTINUE_FLOW,Kind.CONTINUE_MOVEMENT).contains(k); }
+    static boolean continuation(Kind k) { return Schema2SneakAttackRules.decision(k)||Schema2KnockoutRules.decision(k)||Set.of(Kind.PASS_REACTION,Kind.DECLARE_OPPORTUNITY_ATTACK,Kind.DECLARE_SHIELD,Kind.DECLARE_COUNTERSPELL,Kind.RELEASE_READY,Kind.ADVANCE_WINDOW,Kind.CONTINUE_FLOW,Kind.CONTINUE_MOVEMENT).contains(k); }
     static boolean handles(Kind k) { return continuation(k)||Set.of(Kind.ATTACK,Kind.MONSTER_ATTACK,Kind.MOVE,Kind.CAST,Kind.READY_ATTACK,Kind.READY_MOVE,Kind.READY_SPELL).contains(k); }
     void prepare(Map<UUID,Context> roster,Battle b,Command c,Set<UUID> knownPositions) {
         require(c.actorId()!=null && c.deployments().isEmpty() && c.tieBreakOrder().isEmpty() && c.zoneInput()==null && c.zoneKey()==null && c.healthInput()==null && c.seconds()==0 && c.monsterDeployments().isEmpty() && c.breathInput()==null && c.monsterRestInput()==null,"S2_COMBAT_COMMAND");
@@ -61,6 +61,26 @@ final class Schema2ActionFlowRules {
                 }
             }
             Frame leaf=frame(f,c.leafKey());
+            if (Schema2KnockoutRules.decision(c.kind())) {
+                require(Schema2KnockoutRules.validCommand(c), "S2_COMBAT_COMMAND");
+                require(leaf.stage() == Stage.KNOCKOUT_CHOICE && leaf.kind() == FrameKind.ATTACK
+                        && leaf.status() == FrameStatus.WAITING_CHOICE, "ACTION_FLOW_STAGE_INVALID");
+                require(ownerActor(f, leaf).equals(c.actorId()), "ACTION_FLOW_TARGET_MISMATCH");
+                AttackAttempt attack = f.attacks().stream().filter(a -> a.frameKey().equals(leaf.frameKey()))
+                        .findFirst().orElseThrow();
+                require(Schema2KnockoutRules.validEvidence(f, leaf, attack)
+                        && Schema2KnockoutRules.offer(roster, b, attack), "ACTION_FLOW_FROZEN_DATA_INVALID");
+                if (attack.monsterAttack() != null) {
+                    var profile = Schema2MonsterRules.attack(roster, b, attack.actorId(), attack.monsterAttack().action(),
+                            attack.opportunityAttack());
+                    require(!profile.ranged(), "ACTION_FLOW_FROZEN_DATA_INVALID");
+                    prepareMonsterOnHit(roster, b, attack.targetId(), profile.onHit());
+                } else require(!retainedWeapon(roster, attack).ranged(), "ACTION_FLOW_FROZEN_DATA_INVALID");
+                prepareTargetHealth(roster, b, attack.targetId());
+                Schema2KnockoutRules.requireRecoveryCapacity(roster, attack.targetId());
+                requireCapacity(roster, b, c, knownPositions);
+                return;
+            }
             if (Schema2SneakAttackRules.decision(c.kind())) {
                 require(leaf.stage() == Stage.SNEAK_ATTACK_CHOICE && leaf.kind() == FrameKind.ATTACK
                         && leaf.status() == FrameStatus.WAITING_CHOICE, "ACTION_FLOW_STAGE_INVALID");
@@ -73,7 +93,8 @@ final class Schema2ActionFlowRules {
                 requireCapacity(roster, b, c, knownPositions);
                 return;
             }
-            require(leaf.stage() != Stage.SNEAK_ATTACK_CHOICE, "ACTION_FLOW_STAGE_INVALID");
+            require(leaf.stage() != Stage.SNEAK_ATTACK_CHOICE && leaf.stage() != Stage.KNOCKOUT_CHOICE,
+                    "ACTION_FLOW_STAGE_INVALID");
             Window w=window(f,c.windowKey());
             require(Objects.equals(leaf.windowKey(),w.windowKey()),"ACTION_FLOW_TARGET_MISMATCH");
             if(c.kind()==Kind.CONTINUE_FLOW||c.kind()==Kind.CONTINUE_MOVEMENT) {
@@ -228,6 +249,8 @@ final class Schema2ActionFlowRules {
         if (weapon.ranged()) Schema2CombatRules.ammunition(context, weapon);
         if (aim.targetAtPosition()) {
             prepareTargetHealth(roster,b,target);
+            if (weaponCouldKnockOut(roster, b, source, target, weapon))
+                Schema2KnockoutRules.requireRecoveryCapacity(roster, target);
             if(roster.containsKey(target))equipment.derive(roster.get(target).material(),roster.get(target).character());
         }
     }
@@ -242,6 +265,8 @@ final class Schema2ActionFlowRules {
         requireAttackDistance(attacker.position().distanceFeet(aim.position()), profile.reachFeet(), profile.normalRangeFeet(), profile.longRangeFeet());
         if (aim.targetAtPosition()) {
             prepareTargetHealth(roster, battle, target);
+            if (monsterCouldKnockOut(roster, battle, target, profile))
+                Schema2KnockoutRules.requireRecoveryCapacity(roster, target);
             Context context = roster.get(target);
             if (context != null) equipment.derive(context.material(), context.character());
             prepareMonsterOnHit(roster, battle, target, profile.onHit());
@@ -297,7 +322,7 @@ final class Schema2ActionFlowRules {
         // Every potentially reacting monster needs a complete reach and attack reader before any path prefix.
         for (MonsterInstance monster : b.monsters()) {
             Combatant candidate = actor(b, monster.monsterId());
-            if (!a.disengaged() && !monster.dead() && monster.turned() == null && candidate.side() != a.side() && candidate.reactionAvailable()) {
+            if (!a.disengaged() && monster.hitPoints() > 0 && monster.turned() == null && candidate.side() != a.side() && candidate.reactionAvailable()) {
                 for (MonsterActionEntry entry : Schema2MonsterRules.opportunityAttacks(roster, monster))
                     prepareMonsterOnHit(roster, b, source, entry.actionProfile().attackProfile().onHit());
             }
@@ -389,7 +414,7 @@ final class Schema2ActionFlowRules {
     private void requireCharacterCapacity(Map<UUID,Context> roster,Battle b,Command command) {
         Map<UUID,Integer> needed=new HashMap<>();for(UUID actor:roster.keySet())needed.put(actor,0);
         Flow active=b.activeFlow();if(active!=null) {
-            for(AttackAttempt attack:active.attacks())if(attack.status()==AttackStatus.HIT_PENDING_DAMAGE)needed.merge(attack.targetId(),1,Integer::sum);
+            for(AttackAttempt attack:active.attacks())if(attack.status()!=AttackStatus.RESOLVED)needed.merge(attack.targetId(),1,Integer::sum);
             for(CastAttempt cast:active.casts())if(cast.status()==CastStatus.PENDING&&cast.readyKey()==null
                     && (cast.slotLevel()==0 ? !spellAttackStarted(active,cast.frameKey())
                             : isAlgorithm(roster,cast.actorId(),cast.spell(),Schema2SpellRules.CURE_WOUNDS)))
@@ -449,7 +474,7 @@ final class Schema2ActionFlowRules {
         if(command.kind()==Kind.RELEASE_READY) {ReadyPreparation r=ready(b,command.readyKey());if(r.input().responseKind()==ReadyResponseKind.SPELL)input=r.input().spell();}
         if(input!=null&&isBless(roster,command.actorId(),input.spell()))addProspectiveBless(effects,proof,command.actorId(),input.spell(),input.targets(),roster);
         if(command.kind()==Kind.DECLARE_SHIELD)shields.add(new ShieldEffect(key(proof,"shield"),proof,command.actorId(),b.turnNumber(),b.turnNumber()+b.combatants().size(),EffectStatus.ACTIVE,null));
-        Battle base=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),effects,b.readyPreparations(),b.triggerFacts(),shields,b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation());
+        Battle base=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),effects,b.readyPreparations(),b.triggerFacts(),shields,b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());
         var initial=Schema2OngoingEffectRules.reconcile(base,proof,0);base=Schema2OngoingEffectRules.withCauses(base,initial.causes());int bound=initial.causes().size();
         record Route(UUID actor,List<Position> path,DragPlan drag,int cursor) { }
         List<Route> routes=new ArrayList<>();for(Flow f:b.flows())if(f.status()==FlowStatus.ACTIVE)for(Movement m:f.movements())if(m.status()==MovementStatus.PENDING)routes.add(new Route(m.actorId(),m.path(),m.drag(),m.cursor()));
@@ -473,16 +498,19 @@ final class Schema2ActionFlowRules {
     int mandatorySuffix(Map<UUID,Context> roster,Battle b,Command command) {
         return mandatorySuffix(roster,b,command,true);
     }
-    private int mandatorySuffix(Map<UUID,Context> roster,Battle b,Command command,boolean includeSneakAttackChoice) {
+    private int mandatorySuffix(Map<UUID,Context> roster,Battle b,Command command,boolean includeAttackChoices) {
         Flow flow=b==null?null:b.activeFlow();int result=0;
         if(flow!=null) {
             for(Window w:flow.windows())if(w.status()!=WindowStatus.CONSUMED)result+=1+(int)w.opportunities().stream().filter(o->o.status()==OpportunityStatus.PENDING).count();
             for(Frame frame:flow.frames())if(frame.status()!=FrameStatus.TERMINAL&&frame.kind()!=FrameKind.REACTION_SELECTION) {
                 if(frame.kind()==FrameKind.ATTACK) {
                     AttackAttempt attack=flow.attacks().stream().filter(v->v.frameKey().equals(frame.frameKey())).findFirst().orElseThrow();
-                    if (includeSneakAttackChoice && attack.status() == AttackStatus.HIT_PENDING_DAMAGE
+                    if (includeAttackChoices && attack.status() == AttackStatus.HIT_PENDING_DAMAGE
                             && attack.itemId() != null && !(attack.disadvantage() && !attack.advantage())
                             && Schema2SneakAttackRules.available(b, roster.get(attack.actorId()), retainedWeapon(roster, attack)))
+                        result++;
+                    if (includeAttackChoices && (attack.status() == AttackStatus.DAMAGE_PENDING_OUTCOME
+                            || attack.status() == AttackStatus.HIT_PENDING_DAMAGE && attackCouldKnockOut(roster, b, attack)))
                         result++;
                     if(frame.stage()!=Stage.READY_TRIGGER_AFTER)
                         result+=readyCost(roster,b,TriggerKind.ATTACK_COMPLETED,attack.actorId(),null);
@@ -513,7 +541,15 @@ final class Schema2ActionFlowRules {
             if(targetAtAim(b,command.actorId(),command.targetId()))result+=windowCost(shieldCandidates(roster,b,command.targetId()));
             result+=readyCost(roster,b,TriggerKind.ATTACK_COMPLETED,command.actorId(),null);
             if(command.kind()==Kind.MONSTER_ATTACK)result+=readyCost(roster,b,TriggerKind.MONSTER_ACTION_COMPLETED,command.actorId(),null);
-            else if (includeSneakAttackChoice && prospectiveSneakAttack(roster,b,command.actorId(),command.itemId())) result++;
+            else if (includeAttackChoices && prospectiveSneakAttack(roster,b,command.actorId(),command.itemId())) result++;
+            if (includeAttackChoices && targetAtAim(b, command.actorId(), command.targetId())) {
+                boolean canKnockOut = command.kind() == Kind.ATTACK
+                        ? weaponCouldKnockOut(roster, b, command.actorId(), command.targetId(),
+                                combat.weapon(roster.get(command.actorId()), command.itemId()))
+                        : monsterCouldKnockOut(roster, b, command.targetId(),
+                                Schema2MonsterRules.attack(roster, b, command.actorId(), command.monsterAttackInput().action(), false));
+                if (canKnockOut) result++;
+            }
         }
         else if(command.kind()==Kind.CAST||command.kind()==Kind.READY_SPELL) {
             result+=windowCost(counterCandidates(roster,b,command.actorId()))+readyCost(roster,b,TriggerKind.CAST_COMPLETED,command.actorId(),null);
@@ -524,18 +560,64 @@ final class Schema2ActionFlowRules {
         }
         else if(command.kind()==Kind.DECLARE_OPPORTUNITY_ATTACK) {
             Window w=window(flow,command.windowKey());result+=windowCost(shieldCandidates(roster,b,w.trigger().subjectId()))+readyCost(roster,b,TriggerKind.ATTACK_COMPLETED,command.actorId(),null);
-            if (includeSneakAttackChoice && command.itemId() != null
-                    && prospectiveSneakAttack(roster,b,command.actorId(),command.itemId())) result++;
+            if (includeAttackChoices) {
+                if (command.itemId() != null && prospectiveSneakAttack(roster,b,command.actorId(),command.itemId())) result++;
+                UUID target = w.trigger().subjectId();
+                boolean canKnockOut = command.monsterAttackInput() == null
+                        ? weaponCouldKnockOut(roster, b, command.actorId(), target,
+                                combat.meleeWeapon(roster.get(command.actorId()), command.itemId()))
+                        : monsterCouldKnockOut(roster, b, target,
+                                Schema2MonsterRules.attack(roster, b, command.actorId(), command.monsterAttackInput().action(), true));
+                if (canKnockOut) result++;
+            }
         } else if(command.kind()==Kind.DECLARE_SHIELD||command.kind()==Kind.DECLARE_COUNTERSPELL)result+=windowCost(counterCandidates(roster,b,command.actorId()))+readyCost(roster,b,TriggerKind.CAST_COMPLETED,command.actorId(),null);
         else if(command.kind()==Kind.RELEASE_READY) {
             ReadyPreparation r=ready(b,command.readyKey());if(r.input().responseKind()==ReadyResponseKind.MOVE)result+=movementFrontier(roster,b,null,null,r.actorId(),r.input().path(),null,0);
             if(r.input().responseKind()==ReadyResponseKind.ATTACK) {
                 if(targetAtAim(b,r.actorId(),r.input().targetId()))result+=windowCost(shieldCandidates(roster,b,r.input().targetId()));
                 result+=readyCost(roster,b,TriggerKind.ATTACK_COMPLETED,r.actorId(),null);
-                if (includeSneakAttackChoice && prospectiveSneakAttack(roster,b,r.actorId(),r.input().itemId())) result++;
+                if (includeAttackChoices) {
+                    if (prospectiveSneakAttack(roster,b,r.actorId(),r.input().itemId())) result++;
+                    if (weaponCouldKnockOut(roster, b, r.actorId(), r.input().targetId(),
+                            combat.meleeWeapon(roster.get(r.actorId()), r.input().itemId()))) result++;
+                }
             }
         }
         return result;
+    }
+    private boolean attackCouldKnockOut(Map<UUID, Context> roster, Battle battle, AttackAttempt attack) {
+        if (!Schema2KnockoutRules.melee(attack)) return false;
+        if (attack.monsterAttack() != null)
+            return monsterCouldKnockOut(roster, battle, attack.targetId(), Schema2MonsterRules.attack(roster, battle,
+                    attack.actorId(), attack.monsterAttack().action(), attack.opportunityAttack()));
+        return weaponCouldKnockOut(roster, battle, attack.actorId(), attack.targetId(), retainedWeapon(roster, attack));
+    }
+    private static boolean weaponCouldKnockOut(Map<UUID, Context> roster, Battle battle, UUID source, UUID target,
+            WeaponAttackDefinition weapon) {
+        if (!Schema2KnockoutRules.possible(roster, battle, target, !weapon.ranged())) return false;
+        Context attacker = roster.get(source);
+        int sneak = Schema2SneakAttackRules.available(battle, attacker, weapon) ? 2 * Schema2SneakAttackRules.DAMAGE_DIE : 0;
+        int raw = Math.max(0, 2 * weapon.diceCount() * weapon.diceSides() + weaponAbility(attacker.character(), weapon) + sneak);
+        return Schema2KnockoutRules.dropsToZero(roster, battle, target,
+                Schema2MonsterRules.effectiveDamage(roster, battle, target, weapon.damageType(), true, raw));
+    }
+    private static boolean monsterCouldKnockOut(Map<UUID, Context> roster, Battle battle, UUID target,
+            MonsterAttackProfile profile) {
+        if (!Schema2KnockoutRules.possible(roster, battle, target, !profile.ranged())) return false;
+        int damage = 0;
+        for (var part : profile.damage()) {
+            int raw = Math.max(0, 2 * part.diceCount() * part.diceSides() + part.modifier());
+            damage += Schema2MonsterRules.effectiveDamage(roster, battle, target, part.damageType(), true, raw);
+        }
+        return Schema2KnockoutRules.dropsToZero(roster, battle, target, damage);
+    }
+    private static int weaponAbility(State attacker, WeaponAttackDefinition profile) {
+        int strength = mod(attacker, "ability.strength"), dexterity = mod(attacker, "ability.dexterity");
+        return switch (profile.abilityPolicy()) {
+            case STRENGTH -> strength;
+            case FINESSE -> Math.max(strength, dexterity);
+            case DEXTERITY -> dexterity;
+        };
     }
     private boolean prospectiveSneakAttack(Map<UUID, Context> roster, Battle battle, UUID actor, UUID item) {
         Context source = roster.get(actor);
@@ -621,7 +703,7 @@ final class Schema2ActionFlowRules {
         final List<Frame> frames=new ArrayList<>();final List<Window> windows=new ArrayList<>();final List<Movement> moves=new ArrayList<>();final List<AttackAttempt> attacks=new ArrayList<>();final List<CastAttempt> casts=new ArrayList<>();final List<SavingThrowAttempt> saves=new ArrayList<>();final List<ReadyRelease> releases=new ArrayList<>();final List<AbilityCheckAttempt> checks=new ArrayList<>();
         UUID flowKey,root,leaf;FlowStatus flowStatus;int serial,boundarySerial;
         Work(UUID operation,Map<UUID,Context> contexts,Battle before,Roller dice) {
-            this.operation=operation;this.roster=new HashMap<>(contexts);this.b=before;this.dice=dice;f=before.activeFlow();
+            this.operation=operation;this.roster=Schema2SceneRoster.mutableCopy(contexts);this.b=before;this.dice=dice;f=before.activeFlow();
             if(f!=null) {flowKey=f.flowKey();root=f.rootFrameKey();leaf=f.leafFrameKey();flowStatus=f.status();frames.addAll(f.frames());windows.addAll(f.windows());moves.addAll(f.movements());attacks.addAll(f.attacks());casts.addAll(f.casts());saves.addAll(f.savingThrows());releases.addAll(f.readyReleases());checks.addAll(f.abilityChecks());}
         }
         UUID next(String role) {return key(operation,role+"-"+serial++);}
@@ -679,12 +761,7 @@ final class Schema2ActionFlowRules {
         void beginAttack(UUID subject,UUID target,UUID item,UUID parent,Invocation invocation,boolean oa,boolean readied) {
             Context source=roster.get(subject);
             WeaponAttackDefinition profile = oa || readied ? combat.meleeWeapon(source, item) : combat.weapon(source, item);
-            int strength = mod(source.character(), "ability.strength"), dexterity = mod(source.character(), "ability.dexterity");
-            int ability = switch (profile.abilityPolicy()) {
-                case STRENGTH -> strength;
-                case FINESSE -> Math.max(strength, dexterity);
-                case DEXTERITY -> dexterity;
-            };
+            int ability = weaponAbility(source.character(), profile);
             EquipmentItem instance=source.character().equipment().stream().filter(i->i.itemId().equals(item)).findFirst().orElseThrow();
             RuleIdentity proficiency=source.material().projection().rules().stream().filter(FinalItem.class::isInstance).map(FinalItem.class::cast).filter(v->v.enabled()&&v.identity().equals(instance.item())).findFirst().orElseThrow().definition().proficiency();
             int pb=source.character().proficiencies().stream().anyMatch(v->v.target().equals(proficiency))?source.character().proficiencyBonus():0;
@@ -840,14 +917,32 @@ final class Schema2ActionFlowRules {
                     onHit = profile.onHit();
                 }
             }
-            if(amount>0) applyDamage(id,a.targetId(),amount,critical);
-            if (monster != null) {
-                var onHitResult = onHit == null ? null : resolveMonsterOnHit(a.targetId(), onHit);
+            if (monster != null)
                 monster = new MonsterAttackEvidence(monster.action(), monster.hitBonus(), monster.reachFeet(),
-                        monster.packTacticsAllies(), components, onHitResult);
+                        monster.packTacticsAllies(), components, null);
+            var rolled = a.withOutcome(ac, hit, critical, damage, amount, AttackStatus.RESOLVED, monster, spellAttack, sneakAttack);
+            if (Schema2KnockoutRules.offer(roster, b, rolled)) {
+                attack(rolled.withOutcome(ac, hit, critical, damage, amount, AttackStatus.DAMAGE_PENDING_OUTCOME,
+                        monster, spellAttack, sneakAttack, new KnockoutEvidence(KnockoutDisposition.PENDING, null)));
+                stage(id, FrameStatus.WAITING_CHOICE, Stage.KNOCKOUT_CHOICE, null, null);
+                leaf = id;
+            } else completeAttack(rolled, onHit);
+        }
+        private void completeAttack(AttackAttempt attack, MonsterOnHitSave onHit) {
+            UUID id = attack.frameKey();
+            Integer recoveryD4 = attack.knockout() == null ? null : attack.knockout().recoveryD4();
+            if (attack.damageAmount() > 0)
+                applyDamage(id, attack.targetId(), attack.damageAmount(), attack.critical(), recoveryD4);
+            if (onHit != null) {
+                var monster = attack.monsterAttack();
+                var result = resolveMonsterOnHit(attack.targetId(), onHit);
+                monster = new MonsterAttackEvidence(monster.action(), monster.hitBonus(), monster.reachFeet(),
+                        monster.packTacticsAllies(), monster.damageComponents(), result);
+                attack = attack.withOutcome(attack.finalArmorClass(), attack.hit(), attack.critical(), attack.damageDice(),
+                        attack.damageAmount(), AttackStatus.RESOLVED, monster, attack.spellAttack(), attack.sneakAttack());
             }
-            attack(a.withOutcome(ac,hit,critical,damage,amount,AttackStatus.RESOLVED,monster,spellAttack,sneakAttack));
-            if (a.sequenceKey() != null && a.rangedAttack() == null) spendAttackOrdinal(a.actorId());
+            attack(attack);
+            if (attack.sequenceKey() != null && attack.rangedAttack() == null) spendAttackOrdinal(attack.actorId());
             afterAttack(id, null);
         }
         private AttackDamageComponent cantripDamage(UUID actor, UUID target, SpellDefinition spell, boolean critical,
@@ -863,17 +958,23 @@ final class Schema2ActionFlowRules {
                     Schema2SaveDamageRules.damage(raw,false,defenses),defenses);
         }
 
-        private void applyDamage(UUID frame, UUID target, int amount, boolean critical) {
+        private void applyDamage(UUID frame, UUID target, int amount, boolean critical, Integer recoveryD4) {
             Context destination = roster.get(target);
             if (destination == null) {
-                b=Schema2MonsterRules.damage(b,target,amount,facts);
+                if (recoveryD4 == null) b = Schema2MonsterRules.damage(b, target, amount, facts);
+                else {
+                    long now = Schema2SceneRoster.second(roster);
+                    b = Schema2MonsterRules.knockOut(b, target,
+                            now + (long) recoveryD4 * Schema2KnockoutRules.RECOVERY_SECONDS_PER_HOUR, facts);
+                }
                 if (targetHp(target)==0) interruptMovement(target);
             } else {
-                var result=health.applyDamage(destination.material(),destination.character(),amount,critical);
+                var result = recoveryD4 == null ? health.applyDamage(destination.material(), destination.character(), amount, critical)
+                        : health.applyKnockout(destination.material(), destination.character(), amount, critical, recoveryD4);
                 State after=result.state().hitPoints()==0 ? Schema2CombatEquipmentFacts.drop(result.state(),b.combatId(),
                         Schema2ActionFlowRules.actor(b,target).position()) : result.state();
                 change(new HealthChange(target,destination.character(),after,frame,amount,critical,
-                        new HealthResult(List.of(),null,null,amount,result.appliedAmount()),false));
+                        new HealthResult(List.of(),null,recoveryD4,amount,result.appliedAmount()),false));
                 afterDamage(frame,target,amount);
             }
             if(targetHp(target)==0) actor(Schema2ActionFlowRules.actor(b,target).incapacitated());
@@ -961,7 +1062,7 @@ final class Schema2ActionFlowRules {
                     stopMovement(id,"SUFFIX_UNAVAILABLE");return;
                 }
                 if (!Schema2TurnUndeadRules.stepAllowed(b, movingActor, actor.position(), next,
-                        roster.values().iterator().next().sceneGrid())) {
+                        Schema2SceneRoster.grid(roster))) {
                     stopMovement(id,"SUFFIX_UNAVAILABLE");return;
                 }
                 UUID carried=m.drag()==null?null:m.drag().targetId();
@@ -1078,7 +1179,7 @@ final class Schema2ActionFlowRules {
             var save = Schema2SavingThrowRules.resolve(basis,0,SACRED_FLAME_DEX,target,8+modifier+proficiency,dice);
             var damage = save.success() ? null : cantripDamage(actorId,target,source.spell(),false,"SACRED_FLAME_DAMAGE");
             if (damage != null && damage.effectiveDamage() > 0)
-                applyDamage(cast.frameKey(),target,damage.effectiveDamage(),false);
+                applyDamage(cast.frameKey(),target,damage.effectiveDamage(),false,null);
             cast(new CastAttempt(cast.frameKey(),actorId,cast.castingRule(),cast.spell(),cast.targets(),null,0,null,
                     List.of(),0,0,0,null,CastStatus.RESOLVED,null,null,null,new SacredFlameOutcome(save,damage)));
             reconcileBoundary();
@@ -1170,6 +1271,18 @@ final class Schema2ActionFlowRules {
             windows.add(new Window(window,owner,windows.size(),boundary,WindowStatus.OPEN,ordered,trigger));stage(owner,FrameStatus.WAITING_WINDOW,stage,window,null);frames.add(new Frame(selection,owner,FrameKind.REACTION_SELECTION,first.opportunityKey(),Invocation.CONTINUATION,FrameStatus.PENDING,stage,window,first.opportunityKey()));leaf=selection;facts.add(new CombatFact(kind.name(),trigger.subjectId(),trigger.triggerKey(),null));return true;
         }
         void decide(Command command) {
+            if (Schema2KnockoutRules.decision(command.kind())) {
+                AttackAttempt rolled = attack(command.leafKey());
+                boolean knockOut = command.kind() == Kind.KNOCK_OUT;
+                Integer recovery = knockOut ? dice.draw(Schema2KnockoutRules.RECOVERY_ROLL, rolled.targetId(), 4) : null;
+                var evidence = new KnockoutEvidence(knockOut ? KnockoutDisposition.KNOCKED_OUT : KnockoutDisposition.DECLINED, recovery);
+                var onHit = rolled.monsterAttack() == null ? null : Schema2MonsterRules.attack(roster, b, rolled.actorId(),
+                        rolled.monsterAttack().action(), rolled.opportunityAttack()).onHit();
+                completeAttack(rolled.withOutcome(rolled.finalArmorClass(), rolled.hit(), rolled.critical(), rolled.damageDice(),
+                        rolled.damageAmount(), AttackStatus.RESOLVED, rolled.monsterAttack(), rolled.spellAttack(),
+                        rolled.sneakAttack(), evidence), onHit);
+                return;
+            }
             if (Schema2SneakAttackRules.decision(command.kind())) {
                 AttackAttempt attack = attack(command.leafKey());
                 stage(attack.frameKey(),FrameStatus.RUNNABLE,Stage.ATTACK_HIT_BEFORE_DAMAGE,null,null);
@@ -1300,7 +1413,7 @@ final class Schema2ActionFlowRules {
     private static void active(State state) {require(state!=null&&state.hitPoints()>0&&!state.health().dead(),"S2_COMBAT_ACTOR_INACTIVE");}
     private static int mod(State state,String ability) {return Math.floorDiv(state.abilities().get(ability)-10,2);}
     static Battle rebuild(Battle b,List<Combatant> actors,List<Flow> flows,List<ReadyPreparation> ready,List<TriggerFact> triggers,List<ShieldEffect> shields,List<ConcentrationHolder> holders,long version) {
-        return new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),version,actors,b.initiative(),flows,b.ongoingEffects(),ready,triggers,shields,holders,b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation());
+        return new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),version,actors,b.initiative(),flows,b.ongoingEffects(),ready,triggers,shields,holders,b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());
     }
     private static Position checkpoint(Position origin,List<Position> path,int cursor) {
         return cursor==0?origin:path.get(cursor-1);

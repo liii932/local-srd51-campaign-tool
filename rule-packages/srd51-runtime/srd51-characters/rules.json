@@ -678,9 +678,10 @@
       "rule_key": "health.srd2014"
     },
     "display_name": "Hit points and death saves",
-    "description": "Registered HP, temporary HP, damage and bounded death-save mechanisms.",
+    "description": "Hit points, temporary hit points, death saves and the attacker's choice to knock a creature unconscious when a melee hit reduces it to zero hit points.",
     "source_page": 98,
-    "algorithm": "SRD_2014_HEALTH_V1"
+    "algorithm": "SRD_2014_HEALTH_V1",
+    "allow_melee_knockout": true
   },
   {
     "identity": {

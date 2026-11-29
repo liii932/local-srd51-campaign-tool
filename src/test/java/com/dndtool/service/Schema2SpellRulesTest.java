@@ -71,6 +71,22 @@ class Schema2SpellRulesTest {
         assertNull(battle.activeFlow());assertTrue(result.rolls().isEmpty());assertEquals(List.of(a,b),flow.casts().getFirst().targets());
         var effect=battle.ongoingEffects().getFirst();assertEquals(60,effect.expiresAtSecond()-effect.startedAtSecond());assertEquals(EffectStatus.ACTIVE,effect.status());
     }
+    @Test void withdrawalKeepsExistingSceneConcentrationObligationUntilExplicitlyEnded() {
+        start();
+        var exit = new Position(0, 1);
+        apply(Command.setSceneExit(exit));
+        apply(bless(a, a, b));
+        apply(Command.move(a, List.of(exit)));
+        var withdraw = Command.action(Kind.WITHDRAW, a);
+        rejected(withdraw, "S2_SCENE_OBLIGATIONS_PENDING");
+        assertEquals(exit, battle.handoff().exit());
+        assertEquals(List.of(a), battle.handoff().arrivals());
+        apply(Command.action(Kind.END_CONCENTRATION, a));
+        apply(withdraw);
+        assertEquals(b, battle.activeActor());
+        assertEquals(EffectStatus.ENDED, battle.ongoingEffects().getFirst().status());
+    }
+
     @Test void selfCureUsesActualWisdomPlusDiscipleOfLifeAndSequentialCharacterVersions() {
         Context c=roster.get(a);roster.put(a,withState(c,withHealth(c.character(),1,HealthState.INITIAL)));start();
         var result=apply(cure(a,a),4);

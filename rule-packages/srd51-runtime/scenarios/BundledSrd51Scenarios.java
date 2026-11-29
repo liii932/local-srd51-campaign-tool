@@ -119,6 +119,9 @@ public final class BundledSrd51Scenarios {
                 scenario("dwarf-speed-author-edit", BundledSrd51Scenarios::verifyDwarfSpeedAuthorEdit),
                 scenario("heavy-armor-policy-author-edit", BundledSrd51Scenarios::verifyHeavyArmorPolicyAuthorEdit),
                 scenario("weapon-damage", BundledSrd51Scenarios::verifyWeaponDamage),
+                scenario("melee-knockout", suite -> suite.verifyMeleeKnockout(true)),
+                scenario("melee-knockout-disabled", suite -> suite.verifyMeleeKnockout(false)),
+                scenario("scene-withdrawal", BundledSrd51Scenarios::verifySceneWithdrawal),
                 scenario("ranged-weapons", suite -> suite.verifyRangedWeapons(false)),
                 scenario("ranged-weapons-variant", suite -> suite.verifyRangedWeapons(true)),
                 scenario("monster-melee", suite -> suite.verifyMonsterMelee(false)),
@@ -2127,6 +2130,167 @@ public final class BundledSrd51Scenarios {
         var command = Schema2CombatState.Command.action(kind, actor);
         return combat.resolve(combat.preflight(UUID.randomUUID(), combatId, campaign, roster, battle, command),
                 sides -> { throw new AssertionError(kind + " drew a die"); }).after();
+    }
+
+    private void verifyMeleeKnockout(boolean enabled) {
+        var health = (FinalHealth) find("adventure.health", "health.srd2014");
+        expectNumber(98, health.definition().sourcePage());
+        assertEquals(enabled, health.definition().allowMeleeKnockout());
+        var ordinary = verifyZeroHitPoints(enabled ? Kind.DECLINE_KNOCKOUT : null, false);
+        if (enabled) {
+            var knockout = verifyZeroHitPoints(Kind.KNOCK_OUT, false);
+            assertEquals(ordinary, knockout);
+        }
+        verifyZeroHitPoints(null, true);
+    }
+
+    private List<CampaignSpaceData.Die> verifyZeroHitPoints(Kind disposition, boolean ranged) {
+        var campaign = checkParty("Goblin pass", List.of("Fighter"));
+        UUID attacker = campaign.state.characters().getFirst().id();
+        String weaponKey = ranged ? "item.shortbow" : "item.longsword";
+        UUID weapon = campaign.equipment(attacker, equipmentCommand("ITEM_ACQUIRED", UUID.randomUUID(),
+                rules.rule("equipment.item", weaponKey), "CARRIED"));
+        if (ranged)
+            campaign.equipment(attacker, equipmentCommand("ITEM_ACQUIRED", UUID.randomUUID(),
+                    rules.rule("equipment.item", "item.arrow"), "CARRIED"));
+        campaign.equipment(attacker, equipmentCommand("ITEM_EQUIPPED", weapon, null, ranged ? "BOTH_HANDS" : "MAIN_HAND"));
+
+        var create = fields("name", "Goblin");
+        create.add("monster", CampaignDomainCodec.toJson(rules.rule("adventure.monster", "monster.goblin")));
+        UUID target = campaign.apply("monster-create", create).subjectId();
+        UUID scene = enterRuleScene(campaign, "Goblin pass", List.of(
+                new Deployment(attacker, new Position(0, 0), 0),
+                new Deployment(target, new Position(ranged ? 3 : 1, 0), 1)));
+        startSceneCombat(campaign, attacker, target);
+        campaign.combat(Schema2CombatState.Command.action(Kind.BEGIN_ATTACK, attacker));
+        campaign.combat(Schema2CombatState.Command.attack(attacker, target, weapon),
+                new CampaignSpaceData.Die(20, 19), new CampaignSpaceData.Die(ranged ? 6 : 8, 6));
+        var history = CampaignSpaceCommands.currentBattle(campaign.state);
+        var strike = history.current().flows().getLast().attacks().getFirst();
+        expectNumber(19, strike.firstD20());
+        assertEquals(List.of(6), strike.damageDice());
+        expectNumber(ranged ? 7 : 8, strike.damageAmount());
+        assertTrue(strike.hit() && !strike.critical());
+        var rolls = history.events().getLast().resolution().rolls().stream()
+                .map(roll -> new CampaignSpaceData.Die(roll.sides(), roll.value())).toList();
+
+        if (disposition != null) {
+            var pending = history.current().activeFlow();
+            assertEquals(Schema2CombatState.AttackStatus.DAMAGE_PENDING_OUTCOME, strike.status());
+            assertEquals(Schema2CombatState.KnockoutDisposition.PENDING, strike.knockout().disposition());
+            expectNumber(7, history.current().monsters().getFirst().hitPoints());
+            assertTrue(history.events().getLast().resolution().healthChanges().isEmpty());
+            var choice = Schema2CombatState.Command.knockout(disposition, attacker, pending.flowKey(), pending.leafFrameKey());
+            if (disposition == Kind.KNOCK_OUT) campaign.combat(choice, new CampaignSpaceData.Die(4, 2));
+            else campaign.combat(choice);
+        } else {
+            assertEquals(null, history.current().activeFlow());
+            assertEquals(null, strike.knockout());
+        }
+
+        var after = CampaignSpaceCommands.currentBattle(campaign.state).current();
+        var settled = after.flows().getLast().attacks().getFirst();
+        assertEquals(strike.frameKey(), settled.frameKey());
+        expectNumber(strike.selectedD20(), settled.selectedD20());
+        assertEquals(strike.damageDice(), settled.damageDice());
+        assertEquals(Schema2CombatState.AttackStatus.RESOLVED, settled.status());
+        boolean stable = disposition == Kind.KNOCK_OUT;
+        if (disposition != null)
+            assertEquals(stable ? Schema2CombatState.KnockoutDisposition.KNOCKED_OUT : Schema2CombatState.KnockoutDisposition.DECLINED,
+                    settled.knockout().disposition());
+        assertEquals(null, after.activeFlow());
+        var monster = campaign.state.space().monsters().stream().filter(row -> row.id().equals(target)).findFirst().orElseThrow();
+        expectNumber(0, monster.hitPoints());
+        assertEquals(!stable, monster.dead());
+        assertTrue(monster.prone());
+        assertEquals(stable ? 7200L : null, monster.stableRecoverySecond());
+        assertEquals(CampaignSpaceData.Ref.scene(scene), CampaignSpaceCommands.position(campaign.state, target).space());
+        return rolls;
+    }
+
+    private void verifySceneWithdrawal() {
+        var campaign = checkParty("Crossing", List.of("Scout", "Sentry"));
+        UUID anchor = campaign.state.nodes().getFirst().id();
+        UUID scout = campaign.state.characters().getFirst().id(), sentry = campaign.state.characters().getLast().id();
+        UUID sword = campaign.equipment(sentry, equipmentCommand("ITEM_ACQUIRED", UUID.randomUUID(),
+                rules.rule("equipment.item", "item.longsword"), "CARRIED"));
+        campaign.equipment(sentry, equipmentCommand("ITEM_EQUIPPED", sword, null, "MAIN_HAND"));
+        var initial = new Position(0, 0);
+        var sentryCell = new Position(0, 1);
+        var first = new Position(1, 0);
+        var exit = new Position(2, 0);
+        UUID scene = enterRuleScene(campaign, "Crossing", List.of(
+                new Deployment(scout, initial, 0), new Deployment(sentry, sentryCell, 1)));
+        startSceneCombat(campaign, scout, sentry);
+        campaign.combat(Schema2CombatState.Command.setSceneExit(exit));
+        var withdraw = Schema2CombatState.Command.action(Kind.WITHDRAW, scout);
+        expectRejection("withdrawing before reaching the exit", "S2_COMBAT_EXIT_NOT_REACHED", () -> campaign.combat(withdraw));
+        campaign.combat(Schema2CombatState.Command.move(scout, List.of(first, exit)));
+        var paused = CampaignSpaceCommands.currentBattle(campaign.state).current();
+        assertEquals(first, activeCombatant(paused).position());
+        expectNumber(10, activeCombatant(paused).movementSpentHalfFeet());
+        assertTrue(paused.handoff().arrivals().isEmpty());
+        expectRejection("withdrawing during an opportunity", "ACTION_FLOW_BUSY", () -> campaign.combat(withdraw));
+        var flow = paused.activeFlow();
+        var window = flow.windows().getLast();
+        var opportunity = window.opportunities().getFirst();
+        assertEquals(sentry, opportunity.actorId());
+        assertEquals(List.of(sword), opportunity.allowedItems());
+        campaign.combat(Schema2CombatState.Command.reaction(Kind.PASS_REACTION, sentry, null, flow.flowKey(),
+                flow.leafFrameKey(), window.windowKey(), opportunity.opportunityKey()));
+        var returned = CampaignSpaceCommands.currentBattle(campaign.state).current().activeFlow();
+        campaign.combat(Schema2CombatState.Command.continuation(scout, returned.flowKey(),
+                returned.leafFrameKey(), window.windowKey()));
+        var atExit = CampaignSpaceCommands.currentBattle(campaign.state).current();
+        assertEquals(exit, activeCombatant(atExit).position());
+        expectNumber(20, activeCombatant(atExit).movementSpentHalfFeet());
+        assertEquals(List.of(scout), atExit.handoff().arrivals());
+
+        campaign.combat(withdraw);
+        var retreat = CampaignSpaceCommands.currentBattle(campaign.state).current();
+        assertEquals(Schema2CombatState.Status.ACTIVE, retreat.status());
+        assertEquals(sentry, retreat.activeActor());
+        assertEquals(scout, retreat.handoff().withdrawals().getFirst().actorId());
+        assertEquals(exit, retreat.handoff().withdrawals().getFirst().position());
+        var returnedToAnchor = CampaignSpaceCommands.position(campaign.state, scout);
+        assertEquals(CampaignSpaceData.Ref.world(anchor), returnedToAnchor.space());
+        assertEquals(null, returnedToAnchor.grid());
+
+        long second = campaign.state.space().clock(CampaignSpaceData.Ref.scene(scene)).second();
+        campaign.combat(Schema2CombatState.Command.action(Kind.CONFIRM_CEASEFIRE, null));
+        var ceasefire = CampaignSpaceCommands.currentBattle(campaign.state).current();
+        assertEquals(Schema2CombatState.Status.EXPLORATION, ceasefire.status());
+        assertEquals("EXPLORATION", campaign.state.space().scene(scene).mode());
+        assertEquals(CampaignSpaceData.Ref.scene(scene), CampaignSpaceCommands.position(campaign.state, sentry).space());
+        assertEquals(sentryCell, CampaignSpaceCommands.position(campaign.state, sentry).grid());
+        assertEquals(retreat.handoff().withdrawals(), ceasefire.handoff().withdrawals());
+        expectNumber(second + 6, campaign.state.space().clock(CampaignSpaceData.Ref.scene(scene)).second());
+    }
+
+    private static UUID enterRuleScene(CheckParty campaign, String name, List<Deployment> subjects) {
+        UUID world = campaign.state.nodes().getFirst().id();
+        UUID scene = campaign.apply("scene-create", fields("name", name, "nodeId", world.toString(), "width", "5",
+                "height", "5", "resolution", "RULES")).subjectId();
+        var enter = fields("sceneId", scene.toString());
+        var placements = new JsonArray();
+        for (var subject : subjects) {
+            UUID id = subject.characterId();
+            long version = CampaignSpaceCommands.position(campaign.state, id).version();
+            placements.add(fields("id", id.toString(), "version", Long.toString(version),
+                    "x", Integer.toString(subject.position().x()), "y", Integer.toString(subject.position().y()),
+                    "side", Integer.toString(subject.side())));
+        }
+        enter.add("subjects", placements);
+        campaign.apply("scene-enter", enter);
+        return scene;
+    }
+
+    private static void startSceneCombat(CheckParty campaign, UUID first, UUID second) {
+        var battle = CampaignSpaceCommands.currentBattle(campaign.state).current();
+        var initiative = battle.combatants().stream().map(actor -> new CampaignSpaceData.Die(20,
+                actor.characterId().equals(first) ? 20 : 5)).toArray(CampaignSpaceData.Die[]::new);
+        campaign.combat(Schema2CombatState.Command.reenter(first, List.of(first, second)), initiative);
+        assertEquals(first, CampaignSpaceCommands.currentBattle(campaign.state).current().activeActor());
     }
 
     private void verifyRangedWeapons(boolean extendedRange) {

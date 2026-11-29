@@ -8,6 +8,32 @@ import static com.dndtool.module.composition.Schema2CompositionKernel.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Schema2EquipmentHealthCompositionTest {
+    @Test void meleeKnockoutPolicyIsRequiredTypedAndRetainedInTheHealthSource() {
+        for (boolean allowed : List.of(false, true)) {
+            var files = Schema2EquipmentHealthFixtures.packages();
+            Schema2GrantFixtures.edit(files, 0, "rules.json", rows ->
+                    row(rows, "adventure.health").addProperty("allow_melee_knockout", allowed));
+            var material = ProductionSchema2Projection.compose(Schema2GrantFixtures.artifacts(files));
+            var restored = ProductionSchema2Projection.restore(material.members(), material.projection().rules(),
+                    material.projection().entries(), material.projection().chains());
+            var health = restored.projection().rules().stream().filter(FinalHealth.class::isInstance)
+                    .map(FinalHealth.class::cast).findFirst().orElseThrow();
+            assertEquals(allowed, health.definition().allowMeleeKnockout());
+            var policy = restored.projection().chains().stream().filter(chain -> chain.target().equals(health.identity())
+                    && chain.field() == Field.ALLOW_MELEE_KNOCKOUT).findFirst().orElseThrow();
+            assertEquals(new BooleanValue(allowed), policy.steps().getLast().after().value());
+        }
+        for (var invalid : List.of(JsonNull.INSTANCE, new JsonPrimitive("true"), new JsonPrimitive(1))) {
+            var files = Schema2EquipmentHealthFixtures.packages();
+            Schema2GrantFixtures.edit(files, 0, "rules.json", rows -> {
+                var health = row(rows, "adventure.health");
+                if (invalid.isJsonNull()) health.remove("allow_melee_knockout");
+                else health.add("allow_melee_knockout", invalid);
+            });
+            assertThrows(Schema2Exception.class, () -> Schema2GrantFixtures.artifacts(files));
+        }
+    }
+
     @Test void negativeDefinitionAndSetFieldTokensRemainSignedThroughStoredRestoration() {
         for (int value : List.of(-1000, -10, -1, 0, 1000)) {
             var files = Schema2EquipmentHealthFixtures.packages();

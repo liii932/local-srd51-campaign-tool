@@ -99,11 +99,11 @@ runtime 的作者源在 `rule-packages/srd51-runtime/`，资源在
 
 | 包 | 角色与直接依赖 |
 |---|---|
-| `srd51_runtime@17` | base，语言、工具、熟练、角色来源、步行速度与休息等基础 |
-| `srd51_characters@19` | extension，直接依赖 `srd51_runtime@17`，声明牧师二级授予、法术位与共享引导神力，短弓、箭、武器熟练与攻击配置，游荡者专精、偷袭、灵巧动作，以及战士 Defense、Second Wind、Action Surge、Extra Attack 和勇士 Improved Critical |
-| `srd51_magic@23` | extension，直接依赖前两包，含骷髅短剑和短弓、地精弯刀和短弓、灵巧逃脱，以及法师和牧师的戏法来源、法术参数与二级塑能学派的法术塑形 |
-| `dm_runtime_house_rules@35` | 标准组合的第四成员，extension，直接依赖 `srd51_runtime@17` |
-| `dm_runtime_house_rules@36` | 家规组合的第四成员，extension，直接依赖 `srd51_runtime@17` 与 `srd51_characters@19` |
+| `srd51_runtime@18` | base，语言、工具、熟练、角色来源、步行速度与休息等基础 |
+| `srd51_characters@20` | extension，直接依赖 `srd51_runtime@18`，声明牧师二级授予、法术位与共享引导神力，短弓、箭、武器熟练与攻击配置，游荡者专精、偷袭、灵巧动作，以及战士 Defense、Second Wind、Action Surge、Extra Attack 和勇士 Improved Critical |
+| `srd51_magic@24` | extension，直接依赖前两包，含骷髅短剑和短弓、地精弯刀和短弓、灵巧逃脱，以及法师和牧师的戏法来源、法术参数与二级塑能学派的法术塑形 |
+| `dm_runtime_house_rules@37` | 标准组合的第四成员，extension，直接依赖 `srd51_runtime@18` |
+| `dm_runtime_house_rules@38` | 家规组合的第四成员，extension，直接依赖 `srd51_runtime@18` 与 `srd51_characters@20` |
 
 变体允许运动等技能临时搭配其他属性，并把运动的默认属性改为感知。
 同一变体把石工知识从双倍熟练改为三倍、固定直接伤害从 6 改为 3、工匠背景固定语言从矮人语改为侏儒语。说明见[变体指南](../rule-packages/srd51-runtime/dm-runtime-check-variant/package-guide.md)。
@@ -118,7 +118,7 @@ runtime 的作者源在 `rule-packages/srd51-runtime/`，资源在
 或局部键合并外部内容。新建与文件打开按绑定的原包重组。标准组合使用应用随附字节，自定义组合使用本机接受的原包。打开时逐项比对全部冻结材料。
 最多两份上下文缓存以完整不可变材料为键，损坏规则行或链不能借相同摘要绕过校验。
 改变成员、版本或规则解释必须新建战役，不在历史上热改规则。
-冻结材料使用解释标识 `DND_CAMPAIGN_SCHEMA_2_V10`；读取时拒绝不匹配的解释标识和缺失字段。
+冻结材料使用解释标识 `DND_CAMPAIGN_SCHEMA_2_V11`；读取时拒绝不匹配的解释标识和缺失字段。
 数据来源、许可、确定性构建和完整限制见[包指南](../rule-packages/srd51-runtime/package-guide.md)。
 
 Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 2 级、Wizard 到 5 级。`character-create` 默认用
@@ -126,6 +126,8 @@ Fighter 支持到职业 6 级、Rogue 到 2 级、Life-domain cleric 到 2 级�
 侍僧背景另选精灵语和侏儒语；创建时按本战役目录重验这些选择并保存准确种族来源与授予。
 在矮人模板下，可选 `subraceKey: "subrace.hill_dwarf"`。请求同时提供对应的 `raceKey`。省略亚种时使用普通种族模板。服务器核对父种族和启用的亚种来源，完整保存选取的身份。山丘矮人的[强韧贡献](rules/schema-2-character-statistics.md#山丘矮人强韧)由战役冻结材料供建卡、升级和重开共用。
 在 DM 工作台打开“检定”，把结算方式设为“被动检定”，可直接读取属性、技能或工具的被动分数，或预设成功与失败后果。标准组合基础分为 10、优势或劣势调整幅度为 5，随附变体分别为 12、3。角色卡和战役记录显示实际分数、DC 与成败。保存、结束并打开同一文件后，可以继续使用同一组合执行新的被动或掷骰检定。[规则与示例](rules/schema-2-character-foundations.md#被动检定)
+
+战斗中的击昏选择和撤出共用 `combat-command` 的版本、原始骰流和幂等收据。成功撤出一次更新参战名单与实例安置，交接记录固定离场格和操作身份。同场其他实例保留各自位置。稳定怪物的恢复期限随所处空间计时，跨空间携带剩余时间。DM 确认停战后可从战斗记录复查交接发生时的状态和装备。完整文件也保留正在等待攻击者选择的那次命中。[裁定与交接](rules/schema-2-combat.md#combat-handoff)
 
 规则场景中的[近战控制](rules/schema-2-melee-control.md)连接攻击次数、目标选技能、手位与双位置移动。保存文件可保留防守选择或反应停点，原场景继续使用相同规则组合。
 

@@ -957,11 +957,66 @@
     const result = `${title} · ${attack.critical ? '重击' : '命中'} · ${damage.join(' · ')} · 有效伤害合计 ${attack.damageAmount}`;
     return evidence.onHit ? `${result} · ${onHitSaveResult(evidence.onHit)}` : result;
   }
+  const cellLabel = position => `(${position.x}, ${position.y})`;
+  function knockoutResult(attack) {
+    const {actorId, targetId, damageAmount, knockout} = attack;
+    const target = personName(targetId);
+    if (knockout.disposition === 'PENDING') return `${personName(actorId)} 对 ${target} 造成 ${damageAmount} 点近战伤害，等待决定结算方式`;
+    return knockout.disposition === 'KNOCKED_OUT'
+      ? `${personName(actorId)} 击昏 ${target} · 生命值 0 · 昏迷且稳定`
+      : `${personName(actorId)} 对 ${target} 按通常规则结算 ${damageAmount} 点近战伤害`;
+  }
+  function handoffHealth(hp, maximum, condition) {
+    if (hp == null) return '—';
+    const {dead, stable, temporaryHitPoints} = condition;
+    const status = dead ? '已死亡' : hp > 0 ? '存活' : stable ? '昏迷且稳定' : '昏迷 · 未稳定';
+    return `${hp}${maximum == null ? '' : ' / ' + maximum} · ${status}${temporaryHitPoints ? ' · 临时生命值 ' + temporaryHitPoints : ''}`;
+  }
+  function encounterWithdrawals(history, event = null) {
+    const events = event ? history.events.slice(0, history.events.indexOf(event) + 1) : history.events;
+    const opening = events.findLastIndex(entry => ['START', 'REENTER_COMBAT'].includes(entry.command.kind));
+    const operations = new Set(events.slice(opening + 1).filter(entry => entry.command.kind === 'WITHDRAW').map(entry => entry.operationId));
+    return (event?.resolution.after || history.current).handoff.withdrawals.filter(entry => operations.has(entry.operationId));
+  }
+  function ceasefireRows(event, state) {
+    const rootIndex = state.roots.findIndex(root => root.operationId === event.operationId);
+    const root = state.roots[rootIndex];
+    const characterOperations = new Set(state.roots.slice(0, rootIndex + 1).flatMap(entry => entry.characterOperations));
+    const battle = event.resolution.after;
+    const history = state.combats.find(entry => entry.current.combatId === battle.combatId);
+    const withdrawals = new Map(encounterWithdrawals(history, event).map(entry => [entry.actorId, entry]));
+    const participants = new Set([...battle.combatants.map(actor => actor.characterId), ...withdrawals.keys()]);
+    const placed = new Map(root.space.afterPositions.map(placement => [placement.characterId, placement]));
+    return [...participants].map(id => {
+      const withdrawal = withdrawals.get(id), placement = placed.get(id);
+      const monster = root.space.after.monsters.find(entry => entry.id === id);
+      const character = state.characters.find(entry => entry.id === id);
+      const events = character?.history.events;
+      const health = events?.findLast(entry => characterOperations.has(entry.operationId))?.after || events?.[0]?.before || character?.state;
+      const location = placement?.grid ? cellLabel(placement.grid) : placement ? spaceName(placement.space) : '未定位';
+      const equipment = health?.equipment.map(item => {
+        const ground = item.location === 'GROUND' ? ' ' + cellLabel({x: item.groundX, y: item.groundY}) : '';
+        return `${ruleName(item.item)} · ${locationName(item.location)}${ground}`;
+      }).join('、');
+      return [personName(id), withdrawal ? `已撤出 · 最后场景格 ${cellLabel(withdrawal.position)}` : '留在场景',
+        location, monster ? handoffHealth(monster.hitPoints, null, {dead: monster.dead, stable: !monster.dead})
+          : handoffHealth(health?.hitPoints, health?.maximumHitPoints, health?.health), equipment || '—'];
+    });
+  }
   function combatAudit(event) {
     const before = event.before, after = event.resolution.after;
     const previous = before?.meleeControl, current = after.meleeControl;
     const details = [];
     const opening = ['START', 'REENTER_COMBAT'].includes(event.command.kind);
+    if (event.command.kind === 'SET_SCENE_EXIT') details.push(`指定场景撤出格 ${cellLabel(after.handoff.exit)}`);
+    if (event.command.kind === 'CONFIRM_CEASEFIRE') {
+      details.push('确认停战，恢复探索');
+      for (const row of ceasefireRows(event, domain())) details.push(row.join(' · '));
+    }
+    for (const withdrawal of after.handoff?.withdrawals || []) {
+      if (withdrawal.operationId === event.operationId)
+        details.push(`${personName(withdrawal.actorId)} 从 ${cellLabel(withdrawal.position)} 撤出战斗`);
+    }
     for (const check of after.observation.checks) {
       if (check.operationId === event.operationId || check.openingOperationId === event.operationId)
         details.push(observationResult(check));
@@ -982,8 +1037,9 @@
     }
     for (const flow of after.flows) {
       const earlier = before?.flows.find(old => old.flowKey === flow.flowKey);
-      for (const attack of flow.attacks.filter(attack => attack.monsterAttack || attack.rangedAttack || attack.spellAttack || attack.sneakAttack)) {
+      for (const attack of flow.attacks.filter(attack => attack.monsterAttack || attack.rangedAttack || attack.spellAttack || attack.sneakAttack || attack.knockout)) {
         const prior = earlier?.attacks.find(previous => previous.frameKey === attack.frameKey);
+        if (attack.knockout && attack.knockout.disposition !== prior?.knockout?.disposition) details.push(knockoutResult(attack));
         if (prior?.status === attack.status && prior?.sneakAttack?.status === attack.sneakAttack?.status) continue;
         if (attack.sneakAttack) details.push(sneakAttackResult(attack));
         if (attack.spellAttack) details.push(cantripAttackResult(attack, flow.casts.find(c => c.frameKey === attack.spellAttack.castFrameKey)));
@@ -1159,6 +1215,15 @@
       const executing = battle.combatId === activeBattle?.combatId;
       text(box, 'h3', `${spaceName({kind: 'SCENE', id: battle.combatId})} · ${battleStatus(battle.status)} · ${executing ? '焦点' : '后台'}`);
       if (active && executing && battle.status === 'ACTIVE') text(box, 'p', `第 ${battle.round} 轮 · 当前 ${personName(active)}`);
+      if (battle.status !== 'ENDED' && battle.handoff?.exit) text(box, 'p', `场景撤出格 ${cellLabel(battle.handoff.exit)}`, 'combat-exit');
+      if (battle.status === 'ACTIVE') for (const withdrawal of encounterWithdrawals(history))
+        text(box, 'p', `${personName(withdrawal.actorId)} 从 ${cellLabel(withdrawal.position)} 撤出战斗`, 'creature-withdrawn');
+      const ceasefire = history.events.findLast(event => event.command.kind === 'CONFIRM_CEASEFIRE');
+      if (ceasefire && battle.status !== 'ACTIVE') {
+        const handoff = text(box, 'section', '', 'combat-handoff');
+        text(handoff, 'h4', '停战记录 · 恢复探索');
+        table(handoff, ['参与者', '去向', '停战时的位置', '停战时的生命状态', '停战时的装备'], ceasefireRows(ceasefire, state));
+      }
       if (battle.status === 'ACTIVE') {
         const order = text(box, 'details', '', 'opening-initiative');
         order.dataset.combatId = battle.combatId;
@@ -1184,8 +1249,11 @@
       for (const zone of battle.environmentZones || []) if (!zone.endedOperationId) text(box, 'p', `环境区域：${ruleName(zone.rule)} · 中心 ${zone.center.x}, ${zone.center.y}`);
       for (const monster of battle.monsters) {
         const name = personName(monster.monsterId), type = ruleName(monster.monster);
-        text(box, 'p', `${name === type ? name : `${name} · ${type}`} · 生命值 ${monster.hitPoints}${monster.dead ? ' · 已死亡' : monster.turned ? ' · 被驱散' : ''}`);
+        const health = monster.dead ? '已死亡' : monster.hitPoints === 0 ? '昏迷且稳定' : monster.turned ? '被驱散' : '';
+        text(box, 'p', `${name === type ? name : `${name} · ${type}`} · 生命值 ${monster.hitPoints}${health ? ' · ' + health : ''}`);
       }
+      const knockout = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.knockout && attack.knockout.disposition !== 'PENDING');
+      if (knockout) text(box, 'p', knockoutResult(knockout), 'knockout-result');
       const monsterAttack = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.monsterAttack);
       if (monsterAttack) text(box, 'p', monsterAttackResult(monsterAttack), 'monster-attack-result');
       const shot = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.rangedAttack && !attack.monsterAttack);
@@ -1240,6 +1308,19 @@
       for (const flow of (battle.flows || []).filter(flow => flow.status === 'ACTIVE')) {
         const panel = document.createElement('article'); panel.className = 'card';
         const leaf = flow.frames.find(frame => frame.frameKey === flow.leafFrameKey);
+        if (leaf?.stage === 'KNOCKOUT_CHOICE') {
+          const attack = flow.attacks.find(attempt => attempt.frameKey === leaf.frameKey);
+          text(panel, 'h4', `${personName(attack.actorId)} 的击昏决定`);
+          text(panel, 'p', `本次 ${attack.damageAmount} 点近战伤害会使 ${personName(attack.targetId)} 降至 0 生命值。`);
+          if (executing) {
+            const row = text(panel, 'div', '', 'actions');
+            const choice = {...baseCombat('KNOCK_OUT', attack.actorId), flowKey: flow.flowKey, leafKey: leaf.frameKey};
+            pendingButton(row, '击昏并使目标稳定', battle, choice);
+            pendingButton(row, '按通常伤害结算', battle, {...choice, kind: 'DECLINE_KNOCKOUT'});
+          } else text(panel, 'p', '后台冻结。切换执行焦点后再继续。');
+          pending.append(panel);
+          continue;
+        }
         if (leaf?.stage === 'SNEAK_ATTACK_CHOICE') {
           const attack = flow.attacks.find(attempt => attempt.frameKey === leaf.frameKey);
           text(panel, 'h4', `${personName(attack.actorId)} 的偷袭决定`);
@@ -1494,21 +1575,25 @@
     const activeActor = battle?.initiative[battle.activeOrdinal]?.characterId;
     const surprised = history?.turnBudgets?.[activeActor]?.surprised;
     const activeSelected = form.elements.actorId.value === activeActor;
-    const exploration = ['DROP_PRONE', 'STAND_UP', 'EXPLORATION_MOVE', 'EXPLORATION_ADVANCE_TIME', 'END_CONCENTRATION', 'REENTER_COMBAT'];
+    const dmCombatActions = ['SET_SCENE_EXIT', 'CONFIRM_CEASEFIRE'];
+    const exploration = ['DROP_PRONE', 'STAND_UP', 'EXPLORATION_MOVE', 'EXPLORATION_ADVANCE_TIME', 'END_CONCENTRATION', 'REENTER_COMBAT', 'SET_SCENE_EXIT'];
     const actions = battle?.status === 'EXPLORATION' ? exploration : battle?.status === 'ACTIVE'
       ? [...combatActions.keys()].filter(kind => !kind.startsWith('EXPLORATION_') && kind !== 'REENTER_COMBAT'
+        && (activeActor || dmCombatActions.includes(kind))
+        && (kind !== 'WITHDRAW' || activeSelected && history?.withdrawAvailable)
         && (kind !== 'ACTION_SURGE' || battleHistory(battle.combatId)?.actionSurgeAvailable)
         && (kind !== 'TURN_UNDEAD' || activeSelected && history?.turnUndeadAvailable)
         && (kind !== 'PRESERVE_LIFE' || activeSelected && Object.keys(history?.preserveLifeTargets || {}).length)
         && (!kind.startsWith('CUNNING_') || battleHistory(battle.combatId)?.cunningActions?.includes(kind))
-        && (!kind.startsWith('NIMBLE_') || nimble) && (!surprised || ['END_TURN', 'END_COMBAT', 'END_CONCENTRATION'].includes(kind))) : [];
+        && (!kind.startsWith('NIMBLE_') || nimble) && (!surprised || ['END_TURN', 'END_CONCENTRATION', ...dmCombatActions].includes(kind))) : [];
     options(form.elements.kind, actions, kind => combatActions.get(kind));
     form.elements.kind.disabled = actions.length === 0;
     const kind = form.elements.kind.value;
     refreshPreserveLife(battle, history, kind === 'PRESERVE_LIFE');
     if (battle?.status === 'EXPLORATION') {
       const occupants = battle.combatants.filter(actor => roster().some(character => character.id === actor.characterId)
-        || (kind === 'STAND_UP' && actor.prone && battle.monsters.some(monster => monster.monsterId === actor.characterId && !monster.dead)));
+        || battle.monsters.some(monster => monster.monsterId === actor.characterId
+          && (kind === 'EXPLORATION_ADVANCE_TIME' || kind === 'STAND_UP' && actor.prone && monster.hitPoints > 0)));
       options(form.elements.actorId, occupants.map(actor => actor.characterId), personName);
     }
     refreshOpeningForm(battle, kind);
@@ -1532,6 +1617,9 @@
       : !battle ? '请先安排参与者并开始战斗。' : battle.status === 'ENDED' ? '此场景已关闭，可以开始新的战斗。'
       : surprised && kind === 'END_TURN' ? '当前行动者受惊。结束其首个回合后，即可在本轮余下的时间使用反应。'
       : kind === 'REENTER_COMBAT' ? (battle.combatants.length < 2 ? '请先安排至少两名参与者进入场景。' : '按场景名册开始战斗，由规则判定受惊并掷先攻。')
+      : kind === 'SET_SCENE_EXIT' ? '指定一格作为场景出口。生物须先用移动到达该格，再从出口撤出。'
+      : kind === 'WITHDRAW' ? '当前行动者将从撤出格离开战斗，回到此场景所在的世界地点。'
+      : kind === 'CONFIRM_CEASEFIRE' ? '确认交战已经停止，按各参与者此时的位置和生命状态恢复探索。'
       : kind === 'BEGIN_ATTACK' ? '消耗一次动作，按已取得的能力开始攻击序列。每次攻击可使用武器，或改为擒抱或推撞。'
       : kind === 'ATTACK' ? '选择目标和持用的武器。每击使用一次攻击额度，短弓须双手持用且每次射击消耗一支携带的箭。'
       : ['HIDE', 'NIMBLE_HIDE', 'CUNNING_HIDE'].includes(kind) ? '在允许躲藏的格位掷一次隐匿，分别与敌人的被动察觉比较。'
@@ -1553,8 +1641,11 @@
       : battle.status === 'EXPLORATION' ? '当前为探索状态，可按角色状态卧倒、移动、起身、推进时间，或重新进入战斗。'
       : '按当前回合选择行动；移动时填写目的格，出现反应时先处理上方提示。';
     const movement = ['MOVE', 'EXPLORATION_MOVE'].includes(kind) || drag;
-    const visibleFields = {targetId: kind === 'ATTACK' || replacement, itemId: kind === 'ATTACK', hand: kind === 'GRAPPLE',
-      grappleKey: drag || escape, escapeSkill: escape, x: movement, y: movement, path: movement, dragPath: drag,
+    const scene = domain()?.space.scenes.find(entry => entry.id === battle?.combatId);
+    form.elements.x.max = String((scene?.width ?? 201) - 1);
+    form.elements.y.max = String((scene?.height ?? 201) - 1);
+    const visibleFields = {actorId: !dmCombatActions.includes(kind), targetId: kind === 'ATTACK' || replacement, itemId: kind === 'ATTACK', hand: kind === 'GRAPPLE',
+      grappleKey: drag || escape, escapeSkill: escape, x: movement || kind === 'SET_SCENE_EXIT', y: movement || kind === 'SET_SCENE_EXIT', path: movement, dragPath: drag,
       seconds: kind === 'EXPLORATION_ADVANCE_TIME'};
     for (const [name, visible] of Object.entries(visibleFields)) {
       const input = form.elements[name];
@@ -2312,7 +2403,7 @@
     event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)), battle = battleFor(values.combatId);
     if (!battle) { message('请先开始战斗。'); return; }
     const drag = values.kind === 'DRAG_GRAPPLE';
-    const value = baseCombat(drag ? 'MOVE' : values.kind, values.actorId);
+    const value = baseCombat(drag ? 'MOVE' : values.kind, values.actorId || null);
     if (values.kind === 'PRESERVE_LIFE') {
       const allocations = healingAllocations(battleHistory(values.combatId)?.preserveLifeLimit);
       if (!allocations) { message('请重新核对目标及治疗点数。'); return; }
@@ -2330,6 +2421,7 @@
         hand: values.kind === 'GRAPPLE' ? values.hand : null, destination: values.kind === 'SHOVE_PUSH' ? shoveDestination(actor, target) : null});
     }
     if (values.kind === 'ESCAPE_GRAPPLE') value.meleeInput = meleeInput({grappleKey: values.grappleKey, skill: values.escapeSkill});
+    if (values.kind === 'SET_SCENE_EXIT') value.path = [{type: 'scene.Position', x: values.x, y: values.y}];
     if (['MOVE', 'EXPLORATION_MOVE'].includes(value.kind)) {
       try {
         const cells = values.path.trim() ? readGridPath(values.path) : [{x: values.x, y: values.y}];

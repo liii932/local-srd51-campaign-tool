@@ -139,6 +139,14 @@ async function main() {
     async function playerCommand(label, page = attacker) {
       return (await clickPlayerCommand(page, page.getByRole('button', {name: label}), label)).receipt;
     }
+    async function normalMonsterDamage(receipt) {
+      if (receipt.attackResult) return {result: receipt.attackResult, operations: 1};
+      assert.equal(receipt.outcome, 'WAITING');
+      const {knockoutResult: outcome} = await playerCommand(/^按通常伤害结算/);
+      assert.equal(outcome?.disposition, 'DECLINED');
+      await attacker.locator('#player-receipt').filter({hasText: `按通常规则结算 ${outcome.damage} 点近战伤害`}).waitFor();
+      return {result: {hit: true, damage: outcome.damage, dropped: true}, operations: 2};
+    }
     async function postPlayer(page, action, input, connectionId, csrf = null) {
       csrf ??= (await readPlayer(page)).session.csrf;
       return page.evaluate(async ({action, input, connectionId, csrf}) => {
@@ -827,7 +835,7 @@ async function main() {
       await host.locator('.preserve-life-result').filter({hasText: `${allyName} 恢复 1`}).waitFor();
 
       async function restAndReturn() {
-        await combat('END_COMBAT');
+        await combat('CONFIRM_CEASEFIRE');
         if (battle().monsters.some(entry => entry.turned)) {
           await field('domain-combat', 'kind').selectOption('EXPLORATION_ADVANCE_TIME');
           await field('domain-combat', 'actorId').selectOption(cleric);
@@ -1424,7 +1432,7 @@ async function main() {
       let attempts = 0;
       // Use real dice. Retry a full setup if this contest leaves both players alert or only the last entrant surprised.
       while (!victim && attempts++ < 16) {
-        await kind.selectOption('END_COMBAT');
+        await kind.selectOption('CONFIRM_CEASEFIRE');
         state = await domainAction(combat);
         await kind.selectOption('REENTER_COMBAT');
         await openingOptions.locator('summary').click();
@@ -1719,7 +1727,7 @@ async function main() {
       while (active() !== fighters[0]) await endTurn();
       assert.equal((await playerBudget()).actionsRemaining, 1);
       await playerCommand(/开始攻击动作/);
-      await playerCommand(new RegExp('攻击 ' + secondWolfName));
+      await normalMonsterDamage(await playerCommand(new RegExp('攻击 ' + secondWolfName)));
       assert.equal((await playerBudget()).bonusActionsRemaining, 1);
       await playerCommand(/回气（附赠动作）/);
       assert.deepEqual(await playerBudget(), {actionsRemaining: 0, bonusActionsRemaining: 0, reactionAvailable: true, movementRemainingHalfFeet: 60, surprised: false});
@@ -1737,12 +1745,12 @@ async function main() {
       assert.equal((await readPlayer(observer)).view.pending.own, false);
       assert.ok(!(await readPlayer(observer)).view.candidates.some(c => c.label.includes('借机攻击')));
       await hostAction('save', () => host.locator('#storage-save').click());
-      const reaction = await playerCommand(/^借机攻击/);
-      assert.deepEqual(Object.keys(reaction.attackResult).sort(), ['damage', 'dropped', 'hit']);
+      const {result: reaction} = await normalMonsterDamage(await playerCommand(/^借机攻击/));
+      assert.deepEqual(Object.keys(reaction).sort(), ['damage', 'dropped', 'hit']);
       assert.equal((await playerBudget()).reactionAvailable, false);
       await hostAction('domain', () => host.getByRole('button', {name: '继续结算行动', exact: true}).click());
       state = await readHost();
-      const steps = reaction.attackResult.dropped ? 1 : 3;
+      const steps = reaction.dropped ? 1 : 3;
       assert.equal(move().cursor, steps);
       assert.equal(actor(wolf).movementSpentHalfFeet, steps * 10);
       assert.deepEqual(actor(wolf).position, {x: steps === 1 ? 2 : 4, y: 0});
@@ -1750,7 +1758,7 @@ async function main() {
       await hostAction('end', () => host.locator('#storage-end').click());
       assert.equal((await readHost()).storage.state, 'IDLE');
       assert.deepEqual(errors, []);
-      console.log(JSON.stringify({result: 'PASSED', playerSessions: seats.length, steps, reaction: reaction.attackResult}));
+      console.log(JSON.stringify({result: 'PASSED', playerSessions: seats.length, steps, reaction}));
       return;
     }
     let outcome;
@@ -1759,13 +1767,14 @@ async function main() {
       await playerCommand(/开始攻击动作/);
       const before = (await readHost()).campaign.domain;
       const beforeHp = before.space.monsters.find(m => m.id === wolf).hitPoints;
-      const receipt = await playerCommand(new RegExp('攻击 ' + wolfName));
-      outcome = receipt.attackResult;
+      const {result, operations} = await normalMonsterDamage(await playerCommand(new RegExp('攻击 ' + wolfName)));
+      outcome = result;
       assert.deepEqual(Object.keys(outcome).sort(), ['damage', 'dropped', 'hit']);
-      await attacker.locator('#player-receipt').filter({hasText: `上次攻击${outcome.hit ? '命中' : '未命中'}，造成 ${outcome.damage} 点伤害，${outcome.dropped ? '击倒了目标' : '未击倒目标'}`}).waitFor();
+      if (operations === 1)
+        await attacker.locator('#player-receipt').filter({hasText: `上次攻击${outcome.hit ? '命中' : '未命中'}，造成 ${outcome.damage} 点伤害，${outcome.dropped ? '击倒了目标' : '未击倒目标'}`}).waitFor();
       state = await readHost();
       const after = state.campaign.domain;
-      assert.equal(after.roots.length, before.roots.length + 1);
+      assert.equal(after.roots.length, before.roots.length + operations);
       assert.equal(after.roots.at(-1).actor.memberId, members[0]);
       assert.equal(after.space.monsters.find(m => m.id === wolf).hitPoints, Math.max(0, beforeHp - outcome.damage));
       await waitForHistoryCount(host, after.roots.length);

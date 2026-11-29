@@ -160,7 +160,7 @@ async function main() {
     await summary.filter({hasText: `d10=${roll.value} + 战士等级 1`}).waitFor();
     await combat('END_TURN');
     assert.equal(active(), guard);
-    await combat('END_COMBAT');
+    await combat('CONFIRM_CEASEFIRE');
     assert.equal(battle().status, 'EXPLORATION');
     assert.equal(resource().current, 0);
     await action('end', () => form('storage-end').click());

@@ -19,15 +19,23 @@ application that supports the saved mechanisms.
 
 | Module | Role | Exact direct dependencies | Content |
 | --- | --- | --- | --- |
-| `srd51_runtime` version `17` | base | none | Language/tool catalogs, bounded race/background sources, proficiencies, skill candidate sets, base walking speed, racial heavy-armor speed policy and rests |
-| `srd51_characters` version `19` | extension | `srd51_runtime=17` | Dwarf Stonecunning, Hill Dwarf Dwarven Toughness, Fighter, Rogue, Cleric and Wizard growth, Cleric Channel Divinity, resources, equipment, shared heavy-armor movement penalty, rolled, passive, group and opposed checks, Rogue Expertise, Sneak Attack and Cunning Action, health, melee and ranged weapon attacks, Fighter Defense, Second Wind, Action Surge and Extra Attack, and Champion Improved Critical |
-| `srd51_magic` version `23` | extension | `srd51_runtime=17`, `srd51_characters=19` | Selected spells, Life-domain/Wizard profiles, Arcane Recovery, Sculpt Spells and selected monsters, including Skeleton |
-| `dm_runtime_house_rules` version `35` | extension | `srd51_runtime=17` | Explicit DM antimagic area and fixed direct vital effects |
+| `srd51_runtime` version `18` | base | none | Language/tool catalogs, bounded race/background sources, proficiencies, skill candidate sets, base walking speed, racial heavy-armor speed policy and rests |
+| `srd51_characters` version `20` | extension | `srd51_runtime=18` | Dwarf Stonecunning, Hill Dwarf Dwarven Toughness, Fighter, Rogue, Cleric and Wizard growth, Cleric Channel Divinity, resources, equipment, shared heavy-armor movement penalty, rolled, passive, group and opposed checks, Rogue Expertise, Sneak Attack and Cunning Action, health, melee and ranged weapon attacks, Fighter Defense, Second Wind, Action Surge and Extra Attack, and Champion Improved Critical |
+| `srd51_magic` version `24` | extension | `srd51_runtime=18`, `srd51_characters=20` | Selected spells, Life-domain/Wizard profiles, Arcane Recovery, Sculpt Spells and selected monsters, including Skeleton |
+| `dm_runtime_house_rules` version `37` | extension | `srd51_runtime=18` | Explicit DM antimagic area and fixed direct vital effects |
 
 The standard combination uses the order above. The check variant keeps the
-first three members and selects `dm_runtime_house_rules` version `36` as its
+first three members and selects `dm_runtime_house_rules` version `38` as its
 fourth member. Each reference retains its complete module and rule identity.
 Resolve references in the campaign's frozen `CampaignRuleContext`.
+
+## Melee damage at zero hit points
+
+The health definition declares the boolean `allow_melee_knockout`. The standard
+package enables it. When a melee attack reduces a creature with positive HP to
+zero, the attacker may leave the target unconscious and stable. The decision
+uses the damage already rolled. A ranged attack applies ordinary damage.
+The health record retains the recovery deadline. Held character items drop at the occupied scene cell.
 
 ## Executable scope
 

@@ -23,6 +23,19 @@ class PlayerProjectionAndCandidatesTest {
     private final PlayerCandidateFactory choices = new PlayerCandidateFactory();
     private final PlayerCampaignProjection projection = new PlayerCampaignProjection();
 
+    @Test void playersCannotDesignateAnExitOrConfirmCeasefireInAnOwnedSharedScene() {
+        var fixture = new ObservationFixture();
+        var access = fixture.access(true, false, null);
+        var actor = Actor.player(fixture.player, fixture.first);
+        for (Command command : List.of(Command.setSceneExit(new Position(0, 0)), Command.action(Kind.CONFIRM_CEASEFIRE, null))) {
+            var input = new JsonObject();
+            input.add("command", CampaignDomainCodec.toJson(command));
+            assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class, () ->
+                    CampaignParticipationCommands.requireExecutionPermission(access.snapshot().domains(), "combat-command",
+                            input, actor)).code());
+        }
+    }
+
     @Test void sharedSceneKeepsPositionsAndDirectTargetsRelativeToTheActingObserver() {
         var fixture = new ObservationFixture();
         var unshared = fixture.access(false, false, null);
@@ -620,7 +633,7 @@ class PlayerProjectionAndCandidatesTest {
             var space = new CampaignSpaceData.State(new CampaignSpaceData.Focus(sceneRef, 1),
                     List.of(new CampaignSpaceData.Scene(scene, "观察试验场", node, 10, 10, "RULES", "COMBAT", 1)),
                     List.of(new CampaignSpaceData.Clock(sceneRef, 0, 0)),
-                    List.of(new CampaignSpaceData.Monster(monster, "移动怪物", monsterRule, 7, false, false, List.of(), 0)));
+                    List.of(new CampaignSpaceData.Monster(monster, "移动怪物", monsterRule, 7, false, false, null, List.of(), 0)));
             var domain = new CampaignDomainData.State(material, roster, List.of(new Schema2CombatHistory.History(battle, List.of(), List.of())),
                     List.of(new CampaignDomainData.Node(node, "营地", List.of())), positions, List.of(), List.of(),
                     CampaignManualData.State.empty(), participation, space);

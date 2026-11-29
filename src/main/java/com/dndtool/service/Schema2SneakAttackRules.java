@@ -63,7 +63,8 @@ final class Schema2SneakAttackRules {
         Set<ActorTurn> pendingTurns = new HashSet<>();
         for (Flow flow : battle.flows()) {
             List<Frame> choices = flow.frames().stream().filter(frame -> frame.stage() == Stage.SNEAK_ATTACK_CHOICE
-                    || frame.kind() == FrameKind.ATTACK && frame.status() == FrameStatus.WAITING_CHOICE).toList();
+                    || frame.kind() == FrameKind.ATTACK && frame.status() == FrameStatus.WAITING_CHOICE
+                            && frame.stage() != Stage.KNOCKOUT_CHOICE).toList();
             int pending = 0;
             for (AttackAttempt attack : flow.attacks()) {
                 SneakAttackEvidence evidence = attack.sneakAttack();
@@ -96,7 +97,7 @@ final class Schema2SneakAttackRules {
                                 enemyId.equals(enemy.characterId()) && nearbyEnemy(enemy, target, attack.actorId())))
                             return false;
                     }
-                } else if (attack.status() != AttackStatus.RESOLVED || attack.damageDice().isEmpty()) return false;
+                } else if (attack.status() == AttackStatus.HIT_PENDING_DAMAGE || attack.damageDice().isEmpty()) return false;
 
                 if (evidence.status() == SneakAttackStatus.USED) {
                     if (!usedTurns.add(new ActorTurn(attack.actorId(), evidence.turnNumber()))

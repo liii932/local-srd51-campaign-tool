@@ -221,7 +221,8 @@
     "display_name": "health.srd2014",
     "description": "Fixed closed mechanism.",
     "source_page": 98,
-    "algorithm": "SRD_2014_HEALTH_V1"
+    "algorithm": "SRD_2014_HEALTH_V1",
+    "allow_melee_knockout": false
   },
   {
     "identity": {

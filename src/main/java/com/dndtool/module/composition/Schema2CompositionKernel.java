@@ -97,6 +97,7 @@ public final class Schema2CompositionKernel {
         FIRST_LEVEL_BONUS("first_level_bonus"), PER_ADDITIONAL_LEVEL_BONUS("per_additional_level_bonus"),
         SKILL("skill"), PROFICIENCY_MULTIPLIER("proficiency_multiplier"),
         ALLOW_ALTERNATE_SKILL_ABILITY("allow_alternate_skill_ability"), PASSIVE_BASE_SCORE("passive_base_score"),
+        ALLOW_MELEE_KNOCKOUT("allow_melee_knockout"),
         PASSIVE_ADVANTAGE_ADJUSTMENT("passive_advantage_adjustment"), GROUP_SUCCESS_THRESHOLD("group_success_threshold"),
         CONTEST_MINIMUM_WINNING_MARGIN("contest_minimum_winning_margin"),
         DICE_COUNT("dice_count"), DICE_SIDES("dice_sides"), MODIFIER("modifier"), DAMAGE_TYPE("damage_type"), ITEM("item"), ABILITY_POLICY("ability_policy"), REACH_FEET("reach_feet"), WALK_SPEED_FEET("walk_speed_feet"),
@@ -200,7 +201,7 @@ public final class Schema2CompositionKernel {
             EquipmentKind kind, int armorClass, int strengthMinimum, boolean stealthDisadvantage, int hands,
             RuleIdentity proficiency, RuleIdentity stealthSkill, String algorithm, String authorNote) implements Definition { }
     public record HealthDefinition(RuleIdentity identity, String displayName, String description, int sourcePage,
-            String algorithm, String authorNote) implements Definition { }
+            String algorithm, boolean allowMeleeKnockout, String authorNote) implements Definition { }
     public record VitalEffectDefinition(RuleIdentity identity, String displayName, String description, int sourcePage,
             VitalEffectKind kind, int diceCount, int diceSides, int modifier, DamageType damageType,
             String algorithm, String authorNote) implements Definition { }
@@ -1462,6 +1463,8 @@ public final class Schema2CompositionKernel {
         if (identity.ruleType().equals("equipment.item")) {
             required.addAll(Set.of("kind", "armor_class", "strength_minimum", "stealth_disadvantage", "hands"));
             optional.addAll(Set.of("stealth_skill", "proficiency"));
+        } else if (identity.ruleType().equals("adventure.health")) {
+            required.add("allow_melee_knockout");
         } else if (identity.ruleType().equals("equipment.weapon_attack")) {
             required.addAll(Set.of("item", "ability_policy", "dice_count", "dice_sides", "damage_type"));
             String algorithm = mechanismAlgorithm(identity.ruleType(),
@@ -1576,7 +1579,8 @@ public final class Schema2CompositionKernel {
                     ranged ? typedReference(row.get("ammunition"), "equipment.item", source.child("ammunition")) : null,
                     algorithm, note);
         }
-        if (identity.ruleType().equals("adventure.health")) return new HealthDefinition(identity, name, description, page, algorithm, note);
+        if (identity.ruleType().equals("adventure.health")) return new HealthDefinition(identity, name, description,
+                page, algorithm, booleanAtom(row.get("allow_melee_knockout"), source.child("allow_melee_knockout")), note);
         if (identity.ruleType().equals("equipment.item")) {
             EquipmentKind kind = enumValue(EquipmentKind.class, row.get("kind"), source.child("kind"));
             int ac = integer(row.get("armor_class"), 0, 20, source.child("armor_class"));
@@ -1990,7 +1994,7 @@ public final class Schema2CompositionKernel {
                     ? enumValue(EquipmentKind.class, value, source.child("value")).name() : enumValue(VitalEffectKind.class, value, source.child("value")).name());
             case ARMOR_CLASS -> new IntegerValue(integer(value, 0, 20, source.child("value")));
             case STRENGTH_MINIMUM -> new IntegerValue(integer(value, 0, 30, source.child("value")));
-            case STEALTH_DISADVANTAGE, ALLOW_ALTERNATE_SKILL_ABILITY -> new BooleanValue(booleanAtom(value, source.child("value")));
+            case STEALTH_DISADVANTAGE, ALLOW_ALTERNATE_SKILL_ABILITY, ALLOW_MELEE_KNOCKOUT -> new BooleanValue(booleanAtom(value, source.child("value")));
             case PASSIVE_BASE_SCORE -> new IntegerValue(integer(value, MIN_PASSIVE_BASE_SCORE, MAX_PASSIVE_BASE_SCORE, source.child("value")));
             case PASSIVE_ADVANTAGE_ADJUSTMENT -> new IntegerValue(integer(value, MIN_PASSIVE_ADVANTAGE_ADJUSTMENT,
                     MAX_PASSIVE_ADVANTAGE_ADJUSTMENT, source.child("value")));
@@ -3043,7 +3047,9 @@ public final class Schema2CompositionKernel {
                 Field.ALGORITHM, Field.ALLOW_ALTERNATE_SKILL_ABILITY, Field.PASSIVE_BASE_SCORE,
                 Field.PASSIVE_ADVANTAGE_ADJUSTMENT, Field.GROUP_SUCCESS_THRESHOLD,
                 Field.CONTEST_MINIMUM_WINNING_MARGIN, Field.AUTHOR_NOTE);
-        if (type.equals("adventure.rest") || type.equals("adventure.health") || type.equals("adventure.combat")) return List.of(Field.DISPLAY_NAME, Field.DESCRIPTION, Field.SOURCE_PAGE, Field.ALGORITHM, Field.AUTHOR_NOTE);
+        if (type.equals("adventure.health")) return List.of(Field.DISPLAY_NAME, Field.DESCRIPTION, Field.SOURCE_PAGE,
+                Field.ALGORITHM, Field.ALLOW_MELEE_KNOCKOUT, Field.AUTHOR_NOTE);
+        if (type.equals("adventure.rest") || type.equals("adventure.combat")) return List.of(Field.DISPLAY_NAME, Field.DESCRIPTION, Field.SOURCE_PAGE, Field.ALGORITHM, Field.AUTHOR_NOTE);
         if (sourceType(type)) return type.equals("character.subrace")
                 ? List.of(Field.DISPLAY_NAME, Field.DESCRIPTION, Field.SOURCE_PAGE, Field.PARENT_RACE, Field.AUTHOR_NOTE)
                 : List.of(Field.DISPLAY_NAME, Field.DESCRIPTION, Field.SOURCE_PAGE, Field.AUTHOR_NOTE);
@@ -3338,6 +3344,7 @@ public final class Schema2CompositionKernel {
             result.put("algorithm", stonecunning.algorithm());
         } else if (value instanceof HealthDefinition health) {
             result.put("description", health.description()); result.put("source_page", health.sourcePage()); result.put("algorithm", health.algorithm());
+            result.put("allow_melee_knockout", health.allowMeleeKnockout());
         } else if (value instanceof VitalEffectDefinition effect) {
             result.put("description", effect.description()); result.put("source_page", effect.sourcePage()); result.put("algorithm", effect.algorithm());
             result.put("kind", effect.kind().name()); result.put("dice_count", effect.diceCount()); result.put("dice_sides", effect.diceSides()); result.put("modifier", effect.modifier());

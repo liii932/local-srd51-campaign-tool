@@ -590,7 +590,9 @@ public final class Schema2CharacterRuntime {
                     require(event.kind().equals("COMBAT_TIME_ADVANCED") || before.rest().equals(after.rest())); HealthResult result = event.healthResult();
                     require((event.kind().equals("DEATH_SAVE_RESOLVED") || event.kind().equals("COMBAT_DEATH_SAVE_RESOLVED")) ? result.deathD20() != null
                             && (event.kind().equals("COMBAT_DEATH_SAVE_RESOLVED") ? result.dice().size() <= 1 && result.dice().stream().allMatch(d -> d <= 4) : result.dice().isEmpty())
-                            : result.deathD20() == null && result.recoveryD4() == null);
+                            : result.deathD20() == null && (result.recoveryD4() == null
+                                || event.kind().equals("COMBAT_DAMAGE_APPLIED") && result.dice().isEmpty()
+                                && before.hitPoints() > 0 && after.hitPoints() == 0 && after.health().stable()));
                 }
             } else if (checkKind(event.kind())) {
                 require(event.hitDieRoll() == null && before.rest().active() == null && before.equals(withVersion(after, before.version())));

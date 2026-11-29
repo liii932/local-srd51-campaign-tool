@@ -1,6 +1,7 @@
 package com.dndtool.service.storage;
 
 import com.dndtool.service.CampaignDomainEngine;
+import com.dndtool.service.Schema2CombatState;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static com.dndtool.service.storage.CampaignDomainData.*;
@@ -163,6 +164,8 @@ public final class CampaignDomainValidation {
             for (var event : history.events()) {
                 var cell = event.command().observationCell();
                 if (cell != null) CampaignSpaceCommands.checkCell(scene, cell.position());
+                if (event.command().kind() == Schema2CombatState.Kind.SET_SCENE_EXIT)
+                    event.command().path().forEach(exit -> CampaignSpaceCommands.checkCell(scene, exit));
             }
             String mode = switch (battle.status()) { case ACTIVE -> "COMBAT"; case EXPLORATION -> "EXPLORATION"; case ENDED -> "CLOSED"; };
             if (!scene.resolution().equals("RULES") || !scene.mode().equals(mode)) throw CampaignJson.bad("Scene and combat mode disagree");
@@ -181,6 +184,7 @@ public final class CampaignDomainValidation {
                         .orElseThrow(() -> CampaignJson.bad("Missing battle monster posture"));
                 if (!canonical.rule().equals(m.monster()) || canonical.hitPoints() != m.hitPoints()
                         || canonical.dead() != m.dead() || canonical.prone() != actor.prone()
+                        || !Objects.equals(canonical.stableRecoverySecond(), m.stableRecoverySecond())
                         || !canonical.actions().equals(m.actionUses()))
                     throw CampaignJson.bad("Monster facts differ from their campaign owner");
             }
@@ -191,6 +195,11 @@ public final class CampaignDomainValidation {
             var value = c.history().current(); long now = value.rest().minute() * 60 + value.rest().second();
             long due = value.health().stableRecoveryMinute() * 60 + value.health().stableRecoverySecond();
             if (due <= now || Math.addExact(state.space().clock(p.space()).second(), due - now) > CampaignSpaceData.MAX_SECOND) throw CampaignJson.bad("Invalid derived spatial health deadline");
+        }
+        for (var monster : state.space().monsters()) if (monster.stableRecoverySecond() != null) {
+            Position position = CampaignSpaceCommands.position(state, monster.id());
+            if (position == null || monster.stableRecoverySecond() <= state.space().clock(position.space()).second())
+                throw CampaignJson.bad("Invalid monster recovery deadline in its current space");
         }
         CampaignParticipationCommands.validateCurrent(state);
     }

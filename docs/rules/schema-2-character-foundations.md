@@ -32,7 +32,7 @@
 | --- | --- | --- |
 | `adventure.check` | `check.*` | `SRD_2014_ABILITY_CHECK_V1`；检定见第 77 页，可选属性搭配和被动检定见第 78 页，每个组合至多启用一个检定定义 |
 | `equipment.item` | `item.*` | `SRD_2014_EQUIPMENT_V1`；原文页 62—73；普通护甲、盾、工具和武器的实例与准备状态 |
-| `adventure.health` | `health.*` | `SRD_2014_HEALTH_V1`；原文页 98；至多一个启用定义 |
+| `adventure.health` | `health.*` | `SRD_2014_HEALTH_V1`，原文页 98，至多一个启用定义。必需布尔字段 `allow_melee_knockout` 控制[近战击昏选择](schema-2-combat.md#combat-handoff) |
 | `adventure.vital_effect` | `vital_effect.*` | `DIRECT_VITAL_EFFECT_V1`；原文页 96—99；明确声明的单目标环境伤害、治疗或临时 HP |
 
 上述定义保留共同名称、说明、出处和作者注释。完整身份始终是 `(module_key, rule_type, rule_key)`。

@@ -345,7 +345,7 @@ public final class Schema2MeleeControlRules {
         return new Battle(b.combatId(), b.campaignId(), b.combatRule(), b.status(), b.round(), b.turnNumber(),
                 b.activeOrdinal(), b.version(), b.combatants(), b.initiative(), b.flows(), b.ongoingEffects(),
                 b.readyPreparations(), b.triggerFacts(), b.shields(), b.concentrationHolders(), b.environmentZones(),
-                b.suppressionCauses(), b.monsters(), b.saveDamageBatches(), b.monsterRests(), control, b.observation());
+                b.suppressionCauses(), b.monsters(), b.saveDamageBatches(), b.monsterRests(), control, b.observation(), b.handoff());
     }
 
     static Battle reconcile(Battle battle, Map<UUID, Context> roster, List<HealthChange> changes,

@@ -93,7 +93,8 @@ final class Schema2CheckTestFixture {
         definitions.add(item(ITEM_SHIELD, "SHIELD", 2, 0, false, 1, SHIELD_PROFICIENCY));
         definitions.add(item(ITEM_WEAPON, "WEAPON", 0, 0, false, 1, WEAPON));
         definitions.add(item(ITEM_TWO_HANDED, "WEAPON", 0, 0, false, 2, WEAPON));
-        var health = definition(HEALTH, 98); health.addProperty("algorithm", "SRD_2014_HEALTH_V1"); definitions.add(health);
+        var health = definition(HEALTH, 98); health.addProperty("algorithm", "SRD_2014_HEALTH_V1");
+        health.addProperty("allow_melee_knockout", false); definitions.add(health);
         definitions.add(vital(DAMAGE, "DAMAGE", 0, 0, 6)); definitions.add(vital(MASSIVE_DAMAGE, "DAMAGE", 0, 0, 30));
         definitions.add(vital(HEALING, "HEALING", 2, 4, 1)); definitions.add(vital(TEMPORARY, "TEMP_HP", 0, 0, 5));
         definitions.add(vital(ZERO_DAMAGE, "DAMAGE", 1, 6, -10));
