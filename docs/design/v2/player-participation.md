@@ -21,6 +21,10 @@
 | HTTP 边界 | `PlayerBoundaryFilter` 是全局首个 Filter，TLS 入口仅允许玩家固定路径；`HostBoundaryFilter` 不变。当前配置接受明确私有/链路本地/loopback IPv4，HTTPS 固定 8443；IPv6/DNS 地址尚未采用 |
 | 完整文件 | `domains.participation` 与 `roots.actor`、裁定事实随当前完整模型保存并严格校验。旧文件缺少必需字段时拒绝，不补造身份或历史。`core_player_control` 只保存本次运行的安全状态，不进入文件 |
 
+玩家席位与主持工作台共用同一纸面控制台视觉语言：浅色纸底、单一赭红强调、方角细边框、system-ui 14px 与统一滚动条。
+桌面为左提案、中行动与共享故事、右本人角色三个独立滚动栏，状态条与页脚常驻；窄屏降为顺序堆叠。
+加入与等候状态占据同一控制台主体。呈现层不改变服务端裁剪、候选、收据或暂停合同。
+
 当前直接候选包含本人回合的攻击动作、近战和短弓射击、单格八方向移动、疾走/撤离/闪避/起身、结束
 回合和专注；本人已知的 Fire Bolt、Sacred Flame，已登记的 Cure Wounds、Bless、Burning Hands，以及当前准确叶子的 PASS、
 借机攻击、Shield、Counterspell、释放已有 Ready 和继续结算。探索装备/单次资源消耗须有
