@@ -64,8 +64,35 @@ public final class CampaignJson {
     public static byte[] canonical(JsonElement value) {
         StringBuilder b = new StringBuilder(); append(b, value);
         byte[] bytes = b.toString().getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_BYTES) throw bad("JSON size exceeds budget");
+        requireByteBudget(bytes.length);
         return bytes;
+    }
+
+    static void requireByteBudget(long bytes) {
+        if (bytes > MAX_BYTES) throw bad("JSON size exceeds budget");
+    }
+
+    /** Object ordering has no effect on canonical UTF-8 size. */
+    static long canonicalSize(JsonElement value) {
+        if (value.isJsonNull()) return 4;
+        if (value.isJsonObject()) {
+            JsonObject object = value.getAsJsonObject();
+            long bytes = 2L + Math.max(0, object.size() - 1);
+            for (var field : object.entrySet()) {
+                bytes += stringSize(field.getKey()) + 1 + canonicalSize(field.getValue());
+            }
+            return bytes;
+        }
+        if (value.isJsonArray()) {
+            JsonArray array = value.getAsJsonArray();
+            long bytes = 2L + Math.max(0, array.size() - 1);
+            for (JsonElement element : array) bytes += canonicalSize(element);
+            return bytes;
+        }
+        JsonPrimitive primitive = value.getAsJsonPrimitive();
+        if (primitive.isString()) return stringSize(primitive.getAsString());
+        if (primitive.isBoolean()) return primitive.getAsBoolean() ? 4 : 5;
+        return primitive.toString().getBytes(StandardCharsets.UTF_8).length;
     }
 
     private static void append(StringBuilder b, JsonElement value) {
@@ -91,9 +118,24 @@ public final class CampaignJson {
     private static void string(StringBuilder b, String s) {
         validString(s); b.append('"');
         for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i); if (c == '"' || c == '\\') b.append('\\'); b.append(c);
+            char c = s.charAt(i); if (escaped(c)) b.append('\\'); b.append(c);
         }
         b.append('"');
+    }
+
+    private static boolean escaped(int codePoint) { return codePoint == '"' || codePoint == '\\'; }
+
+    private static long stringSize(String value) {
+        long bytes = 2;
+        for (int i = 0; i < value.length();) {
+            int codePoint = validCodePoint(value, i);
+            if (codePoint <= 0x7f) bytes += escaped(codePoint) ? 2 : 1;
+            else if (codePoint <= 0x7ff) bytes += 2;
+            else if (codePoint <= 0xffff) bytes += 3;
+            else bytes += 4;
+            i += Character.charCount(codePoint);
+        }
+        return bytes;
     }
 
     public static void fields(JsonObject o, String... names) {
@@ -133,11 +175,15 @@ public final class CampaignJson {
     }
     public static void validString(String value) {
         for (int i = 0; i < value.length();) {
-            char c = value.charAt(i); int cp = value.codePointAt(i);
-            if (Character.isSurrogate(c) && (cp < 0x10000 || !Character.isHighSurrogate(c))) throw bad("Unpaired surrogate");
-            if (cp < 32 || (cp >= 127 && cp <= 159)) throw bad("Control code points are forbidden");
-            i += Character.charCount(cp);
+            i += Character.charCount(validCodePoint(value, i));
         }
+    }
+    private static int validCodePoint(String value, int index) {
+        char c = value.charAt(index);
+        int codePoint = value.codePointAt(index);
+        if (Character.isSurrogate(c) && codePoint < 0x10000) throw bad("Unpaired surrogate");
+        if (codePoint < 32 || (codePoint >= 127 && codePoint <= 159)) throw bad("Control code points are forbidden");
+        return codePoint;
     }
     public static String sha256(byte[] bytes) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }

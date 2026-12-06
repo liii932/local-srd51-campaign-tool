@@ -43,26 +43,30 @@ public final class CampaignRepository {
         Control control = control(c);
         var domains = new CampaignDomainRepository().read(c);
         Snapshot snapshot = CampaignData.validate(new Snapshot(control.campaignId(), control.name(), domains));
-        verifyDomainReceipts(c, control.revision(), domains.roots());
-        verifySaveReceipts(c, control.revision());
+        verifyReceipts(c, control.revision(), domains.roots(), 0);
         return snapshot;
     }
 
-    private void verifyDomainReceipts(Connection c, long revision, List<CampaignDomainData.Root> roots) throws SQLException {
+    /** All stored receipt fields are checked. Only unchanged roots already verified at the
+     * same run-local revisions can reuse their independently checked intent hashes. */
+    public void verifyReceipts(Connection c, long revision, List<CampaignDomainData.Root> roots, long verifiedRevision) throws SQLException {
         long imported = roots.size() - revision, count = 0;
-        if (imported < 0) throw integrity("Revision exceeds complete domain history");
+        if (imported < 0 || verifiedRevision < 0 || verifiedRevision > revision) throw integrity("Revision exceeds complete domain history");
         try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT * FROM core_command ORDER BY result_revision")) {
             while (r.next()) {
                 if (r.getLong("result_revision") != ++count || count > revision || !text(r, "kind").equals("DOMAIN_COMMAND")) throw integrity("Domain receipt sequence differs");
                 var root = roots.get(Math.toIntExact(imported + count - 1));
-                String exactIntent = CampaignJson.commandIntent("DOMAIN_COMMAND", count - 1, root.kind(),
-                        root.space().request(), CampaignDomainCodec.text(root.actor()));
-                if (!root.intent().equals(exactIntent)) throw integrity("Domain request differs from its exact accepted intent");
+                if (count > verifiedRevision) {
+                    String exactIntent = CampaignJson.commandIntent("DOMAIN_COMMAND", count - 1, root.kind(),
+                            root.space().request(), CampaignDomainCodec.text(root.actor()));
+                    if (!root.intent().equals(exactIntent)) throw integrity("Domain request differs from its exact accepted intent");
+                }
                 if (!root.operationId().toString().equals(uuid(r.getBytes("request_id"))) || !root.intent().equals(digest(r.getBytes("intent")))
                         || root.sequence() != r.getLong("event_sequence") || !root.subjectId().toString().equals(uuid(r.getBytes("subject_id")))) throw integrity("Domain receipt differs from accepted root");
             }
         }
         if (count != revision) throw integrity("Domain revision differs from receipts");
+        verifySaveReceipts(c, revision);
     }
     private void verifySaveReceipts(Connection c, long revision) throws SQLException {
         int pending = 0, initial = 0, finals = 0;

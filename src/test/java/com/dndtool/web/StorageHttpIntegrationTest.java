@@ -146,16 +146,35 @@ class StorageHttpIntegrationTest {
             assertEquals(standardCampaign, campaign());
             var accepted = postRaw("/api/host/storage/domain", encode(note), headers);
             assertEquals(200, accepted.statusCode(), accepted.body());
+            var acceptedState = json(accepted);
+            var receipt = acceptedState.getAsJsonObject("commandResult");
+            var acceptedCampaign = acceptedState.getAsJsonObject("campaign");
+            assertEquals(newEpoch, acceptedCampaign.get("epoch").getAsString());
+            assertEquals(receipt.get("acceptedRevision"), acceptedCampaign.get("revision"));
+            assertTrue(acceptedCampaign.get("lastCommand").isJsonNull());
+            assertEquals(1, acceptedCampaign.getAsJsonArray("history").size());
+            assertEquals(state.get("csrf"), acceptedState.get("csrf"));
+
+            var followUp = domainFields("note", object("text", "记下返回营地的路线"));
+            String acceptedRevision = acceptedCampaign.get("revision").getAsString();
+            var followUpHeaders = commandHeaders(newEpoch, acceptedRevision, UUID.randomUUID().toString(),
+                    StorageRequestDigest.sha256("domain", newEpoch, acceptedRevision, followUp));
+            var followed = postRaw("/api/host/storage/domain", encode(followUp), followUpHeaders);
+            assertEquals(200, followed.statusCode(), followed.body());
+
             var replayed = postRaw("/api/host/storage/domain", encode(note), headers);
             assertEquals(200, replayed.statusCode(), replayed.body());
-            var receipt = json(accepted).getAsJsonObject("commandResult");
-            var replay = json(replayed).getAsJsonObject("commandResult");
+            var replayedState = json(replayed);
+            var replay = replayedState.getAsJsonObject("commandResult");
             assertFalse(receipt.get("replayed").getAsBoolean());
             assertTrue(replay.get("replayed").getAsBoolean());
             assertEquals(receipt.get("acceptedRevision"), replay.get("acceptedRevision"));
             assertEquals(receipt.get("subjectId"), replay.get("subjectId"));
+            assertEquals(json(followed).get("campaign"), replayedState.get("campaign"));
             refresh();
-            assertEquals(1, campaign().getAsJsonArray("history").size());
+            for (String key : List.of("storage", "savedCampaigns", "campaign", "csrf"))
+                assertEquals(state.get(key), replayedState.get(key), key);
+            assertEquals(2, campaign().getAsJsonArray("history").size());
             var tampered = domainFields("note", object("text", "替换内容"));
             assertEquals(400, postRaw("/api/host/storage/domain", encode(tampered), headers).statusCode());
             var stale = postRaw("/api/host/storage/domain", encode(note), commandHeaders(newEpoch, "0", UUID.randomUUID().toString(), digest));
@@ -197,7 +216,7 @@ class StorageHttpIntegrationTest {
             assertEquals(200, afterSwitch.statusCode());
             assertArrayEquals(download.body(), afterSwitch.body());
             fieldsCommand("domain", domainFields("note", object("text", "从已保存的营地继续")));
-            assertEquals(2, campaign().getAsJsonArray("history").size());
+            assertEquals(3, campaign().getAsJsonArray("history").size());
             retained = campaign().getAsJsonObject("domain");
             residual = state.getAsJsonObject("storage").get("runId").getAsString();
         }
@@ -206,8 +225,36 @@ class StorageHttpIntegrationTest {
             assertTrue(state.get("campaign").isJsonNull());
             fieldsCommand("recover", fields("runId", residual));
             assertEquals(retained, campaign().getAsJsonObject("domain"));
-            assertEquals(2, campaign().getAsJsonArray("history").size());
+            assertEquals(3, campaign().getAsJsonArray("history").size());
             fieldsCommand("end", Map.of());
+        }
+    }
+
+    @Test void minimalRecoveryRefreshesSessionAndTransfersCampaignOnlyOnce() throws Exception {
+        Path root = temporary.resolve("recovery-store");
+        String runId;
+        try (StorageLoopLauncher ignored = StorageLoopLauncher.start(root)) {
+            refresh();
+            fieldsCommand("create", fields("name", "山道"));
+            runId = state.getAsJsonObject("storage").get("runId").getAsString();
+            fieldsCommand("domain", domainFields("note", object("text", "在山道扎营")));
+        }
+        try (StorageLoopLauncher ignored = StorageLoopLauncher.start(root)) {
+            refresh();
+            var fields = fields("runId", runId);
+            var headers = commandHeaders(epoch(), revision(), UUID.randomUUID().toString(),
+                    StorageRequestDigest.sha256("recover", epoch(), revision(), fields));
+            headers.put("Prefer", "return=minimal");
+            var recovered = postRaw("/api/host/storage/recover", encode(fields), headers);
+            assertEquals(204, recovered.statusCode(), recovered.body());
+            assertEquals("", recovered.body());
+            assertEquals("return=minimal", recovered.headers().firstValue("Preference-Applied").orElseThrow());
+            assertEquals(409, postRaw("/api/host/storage/recover", encode(fields), headers).statusCode());
+            refresh();
+            assertEquals("山道", campaign().get("name").getAsString());
+            assertEquals(1, campaign().getAsJsonArray("history").size());
+            fieldsCommand("domain", domainFields("note", object("text", "继续前进")));
+            assertEquals(2, campaign().getAsJsonArray("history").size());
         }
     }
 

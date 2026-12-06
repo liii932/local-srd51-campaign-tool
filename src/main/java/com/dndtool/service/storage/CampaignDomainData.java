@@ -16,6 +16,8 @@ public final class CampaignDomainData {
         private static final int MAX_RESTORED_CONTEXTS = 2;
         private static final LinkedHashMap<Material, CampaignRuleContext> RECENT =
                 new LinkedHashMap<>(MAX_RESTORED_CONTEXTS, 1f, true);
+        private record Restored(Material material, CampaignRuleContext context) { }
+        private static Restored latest;
 
         public Material {
             if (!CampaignRuleContext.INTERPRETATION.equals(interpretation) || binding == null
@@ -32,13 +34,18 @@ public final class CampaignDomainData {
         public CampaignRuleContext restore() {
             // The complete immutable rows and chains are part of the cache key.
             synchronized (RECENT) {
+                if (latest != null && latest.material() == this) return latest.context();
                 var cached = RECENT.get(this);
-                if (cached != null) return cached;
+                if (cached != null) {
+                    latest = new Restored(this, cached);
+                    return cached;
+                }
             }
             var verified = restoreFrozen();
             synchronized (RECENT) {
                 var retained = RECENT.computeIfAbsent(this, ignored -> verified);
                 if (RECENT.size() > MAX_RESTORED_CONTEXTS) RECENT.pollFirstEntry();
+                latest = new Restored(this, retained);
                 return retained;
             }
         }

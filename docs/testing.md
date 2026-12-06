@@ -439,6 +439,18 @@ python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.17.0.war
 
 `StorageApplicationListenerTest` 和 `StorageHttpIntegrationTest` 覆盖默认根、无 JNDI 的生产入口及显式无效根。用 `CampaignRuleBindingIntegrationTest` 验证标准战役在新根直接重开、自定义绑定仍需本机接受。`CampaignStorageServiceTest` 验证单份损坏存档隔离、未改动行保持原位及提交故障恢复。
 
+核对活动快照的复用时，运行 `CampaignDomainRepositoryTest`、`CampaignStorageServiceTest`、
+`CampaignCodecTest` 和 `StorageHttpIntegrationTest`。这些用例分别检查实际行与规范字节、
+预热后旧收据或旧行被改写时的拒绝和回滚、文件计量与真实编码的字节数，以及重试响应中的原收据和当前战役状态。
+比较延迟时，两个版本使用同一份生成的战役文件和同一临时文件系统，并记录历史条数、文件字节数和本地 revision。
+打开后预热，分别计时 `current()`、`PlayerGatewayService.hostState()` 和带正确版本的
+`domainCommand()`。浏览器点击耗时另计网络传输、解析和绘制。
+
+恢复需要单独测量。在独立存储根打开一份长历史的合成战役，执行一条命令、手动保存、再执行一条命令，
+关闭并重新启动测试进程。记录历史长度、已接受保存点数，分别计时残留枚举、`recover(runId)`、
+首次 `hostState()` 及浏览器读回后的可操作时间。`CampaignDomainRecoveryTest` 验证旧保存点的当前事实与历史不一致时拒绝恢复。
+`StorageHttpIntegrationTest#minimalRecoveryRefreshesSessionAndTransfersCampaignOnlyOnce` 验证轻量确认、会话刷新及恢复后的下一次写入。
+
 当前有限 SQLite 模型见[运行合同](storage-vitality-loop.md)。标准新建测试只提交战役名称，
 并核对标准存档可在空规则库的存储根打开且无接受写入。自定义组合测试覆盖移机时缺少原包、
 已导入但未接受、准确接受后的打开。结构与真实 SQLite 的定向入口是
@@ -511,6 +523,10 @@ Ctrl+C 仅停止这个隔离验证实例；未 END 的运行下次启动必须�
 
 可选浏览器自动验收使用独立安装的 Playwright/Chromium，浏览器环境需有中文字库；
 不向 Maven 或 WAR 加浏览器依赖。
+
+验证 DM 命令行时，在全新的隔离应用上运行 `node tools/storage/browser-dm-command-line.cjs --fresh-root "$storage_root"`。
+脚本用实际表单建立战役，再核对命令行检定、回合操作和地图导航。单独运行 `node tools/storage/browser-combat-map.cjs`
+可用只读场景夹具检查网格、出口、当前行动者、场景切换及窄屏布局。
 
 验证自由卡检定草稿时，用 `tools/storage/run-local.sh` 启动全新隔离存储根，再向浏览器脚本传入同一目录。
 

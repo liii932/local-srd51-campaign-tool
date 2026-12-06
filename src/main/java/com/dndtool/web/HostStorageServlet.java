@@ -43,6 +43,8 @@ public final class HostStorageServlet extends HttpServlet {
     private static final Set<String> RULE_COMMANDS = Set.of("/rule-import", "/rule-import-bundled", "/rule-accept", "/rule-preview", "/rule-recover");
     private static final Set<String> CAMPAIGN_COMMANDS = Set.of("/create", "/open", "/recover", "/save", "/end", "/import", "/delete", "/discard", "/domain");
     private static final Set<String> IDENTITY_FIELDS = Set.of("moduleKey", "releaseVersion");
+    private record StateResponse(CampaignStorageService.Status storage, List<CampaignStorageService.SavedCampaign> savedCampaigns,
+            CampaignStorageService.CampaignView campaign, Object result) { }
 
     @Override protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String action = request.getPathInfo();
@@ -60,8 +62,9 @@ public final class HostStorageServlet extends HttpServlet {
         }
         try {
             if ("/download".equals(action)) { download(request, response); return; }
-            if (RULE_READS.contains(action)) ruleRead(request, response, service(request).ruleLibrary(), action);
-            else writeState(request, response, service(request), null);
+            CampaignStorageService service = service(request);
+            if (RULE_READS.contains(action)) ruleRead(request, response, service.ruleLibrary(), action);
+            else writeState(request, response, captureState(service, null));
         }
         catch (LocalRuleLibraryException failure) { ruleError(response, failure); }
         catch (StorageException failure) { error(response, 409, failure.code()); }
@@ -106,26 +109,37 @@ public final class HostStorageServlet extends HttpServlet {
             if ((ruleCommand || Set.of("/create", "/open", "/recover", "/import", "/delete", "/discard").contains(action)) && revision != 0)
                 throw new IllegalArgumentException("INVALID_REQUEST");
             CampaignStorageService service = service(request);
-            if (service.status().epoch() != epoch) { error(response, 409, "STALE_EPOCH"); return; }
             if (ruleCommand) {
+                requireEpoch(service, epoch);
                 writeRuleResult(response, ruleCommand(service, action, requestId, fields, upload));
                 return;
             }
-            Object result = switch (action) {
-                case "/create" -> fields.containsKey("members")
-                        ? service.create(single(fields, "name"), members(fields))
-                        : service.create(single(fields, "name"));
-                case "/open" -> service.open(single(fields, "fileKey"));
-                case "/recover" -> service.recover(single(fields, "runId"));
-                case "/import" -> service.importFile(upload);
-                case "/delete" -> { service.deleteSavedFile(single(fields, "fileKey")); yield null; }
-                case "/discard" -> { service.discardResidual(single(fields, "runId")); yield null; }
-                case "/domain" -> service.domainCommand(requestId, epoch, revision, single(fields, "action"), domainPayload(single(fields, "payload")));
-                case "/save" -> service.save(requestId, epoch, revision);
-                case "/end" -> service.end(requestId, epoch, revision);
-                default -> throw new IllegalArgumentException("INVALID_REQUEST");
-            };
-            writeState(request, response, service, result);
+            StateResponse state;
+            // Capture the response before a different command can change the run or its revision.
+            synchronized (service) {
+                requireEpoch(service, epoch);
+                Object result = switch (action) {
+                    case "/create" -> fields.containsKey("members")
+                            ? service.create(single(fields, "name"), members(fields))
+                            : service.create(single(fields, "name"));
+                    case "/open" -> service.open(single(fields, "fileKey"));
+                    case "/recover" -> service.recover(single(fields, "runId"));
+                    case "/import" -> service.importFile(upload);
+                    case "/delete" -> { service.deleteSavedFile(single(fields, "fileKey")); yield null; }
+                    case "/discard" -> { service.discardResidual(single(fields, "runId")); yield null; }
+                    case "/domain" -> service.domainCommand(requestId, epoch, revision, single(fields, "action"), domainPayload(single(fields, "payload")));
+                    case "/save" -> service.save(requestId, epoch, revision);
+                    case "/end" -> service.end(requestId, epoch, revision);
+                    default -> throw new IllegalArgumentException("INVALID_REQUEST");
+                };
+                if ("/recover".equals(action) && "return=minimal".equalsIgnoreCase(request.getHeader("Prefer"))) {
+                    response.setHeader("Preference-Applied", "return=minimal");
+                    response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+                    return;
+                }
+                state = captureState(service, result);
+            }
+            writeState(request, response, state);
         } catch (LocalRuleLibraryException failure) {
             ruleError(response, failure);
         } catch (StorageException failure) {
@@ -305,30 +319,47 @@ public final class HostStorageServlet extends HttpServlet {
         return Long.parseLong(value);
     }
 
-    private static void writeState(HttpServletRequest request, HttpServletResponse response,
-            CampaignStorageService service, Object result) throws IOException {
+    private static void requireEpoch(CampaignStorageService service, long epoch) {
+        if (service.status().epoch() != epoch) throw new StorageException("STALE_EPOCH", "Refresh the current Host epoch");
+    }
+
+    private static StateResponse captureState(CampaignStorageService service, Object result) {
+        synchronized (service) {
+            var host = service.hostState();
+            var storage = host.status();
+            CampaignStorageService.CampaignView campaign = null;
+            if ("ACTIVE".equals(storage.state()))
+                campaign = result instanceof CampaignStorageService.CampaignView accepted ? accepted : service.current();
+            return new StateResponse(storage, host.savedCampaigns(), campaign, result);
+        }
+    }
+
+    private static void writeState(HttpServletRequest request, HttpServletResponse response, StateResponse state) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("status", "OK");
-        synchronized (service) {
-            var status = service.status();
-            JsonObject state = JSON.toJsonTree(status).getAsJsonObject();
-            state.addProperty("epoch", Long.toString(status.epoch()));
-            body.add("storage", state);
-            body.add("savedCampaigns", JSON.toJsonTree(service.savedCampaigns()));
-            if ("ACTIVE".equals(status.state())) {
-                var current = service.current();
-                JsonObject campaign = JSON.toJsonTree(current).getAsJsonObject();
-                campaign.addProperty("epoch", Long.toString(current.epoch()));
-                body.add("campaign", campaign);
-            } else body.add("campaign", JsonNull.INSTANCE);
-        }
+        JsonObject storage = JSON.toJsonTree(state.storage()).getAsJsonObject();
+        storage.addProperty("epoch", Long.toString(state.storage().epoch()));
+        body.add("storage", storage);
+        body.add("savedCampaigns", JSON.toJsonTree(state.savedCampaigns()));
+        var current = state.campaign();
+        if (current != null) {
+            JsonObject campaign = new JsonObject();
+            campaign.addProperty("campaignId", current.campaignId());
+            campaign.addProperty("name", current.name());
+            campaign.addProperty("revision", current.revision());
+            campaign.addProperty("epoch", Long.toString(current.epoch()));
+            campaign.add("history", JSON.toJsonTree(current.history()));
+            campaign.add("lastCommand", JsonNull.INSTANCE);
+            campaign.add("domain", current.domain());
+            body.add("campaign", campaign);
+        } else body.add("campaign", JsonNull.INSTANCE);
         Object csrf = request.getAttribute(HostRequestSecurityFilter.CSRF_TOKEN_REQUEST_ATTRIBUTE);
         if (csrf == null && request.getSession(false) != null)
             csrf = request.getSession(false).getAttribute(HostRequestSecurityFilter.CSRF_TOKEN_SESSION_ATTRIBUTE);
         body.addProperty("csrf", csrf instanceof String token ? token : null);
-        if (result instanceof CampaignStorageService.SaveResult saved) body.addProperty("savedFile", saved.fileKey());
-        if (result instanceof CampaignStorageService.ImportResult imported) body.addProperty("importedFile", imported.fileKey());
-        if (result instanceof CampaignStorageService.CampaignView accepted && accepted.lastCommand() != null)
+        if (state.result() instanceof CampaignStorageService.SaveResult saved) body.addProperty("savedFile", saved.fileKey());
+        if (state.result() instanceof CampaignStorageService.ImportResult imported) body.addProperty("importedFile", imported.fileKey());
+        if (state.result() instanceof CampaignStorageService.CampaignView accepted && accepted.lastCommand() != null)
             body.add("commandResult", JSON.toJsonTree(accepted.lastCommand()));
         response.setContentType("application/json; charset=UTF-8");
         response.setStatus(200);

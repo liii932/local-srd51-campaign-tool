@@ -30,6 +30,7 @@ RULE_FILES = {
 REQUIRED_WEB = {
     "WEB-INF/web.xml", "WEB-INF/storage.html", "WEB-INF/player.html",
     "host/assets/host-storage.js", "host/assets/host-storage.css",
+    "host/assets/host-command-line.js", "host/assets/host-combat-map.js", "host/assets/host-combat-map.css",
     "host/assets/host-player-participation.js", "host/assets/host-player-participation.css",
     "host/assets/local-invite-qr.js", "player/assets/player.js", "player/assets/player.css",
 }

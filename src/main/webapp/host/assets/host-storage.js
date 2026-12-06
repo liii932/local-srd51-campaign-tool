@@ -1944,11 +1944,18 @@
     let submitted = false, accepted = false, rejected = false, preferredFile = null;
     try {
       const request = await signedPost(action, epoch, revision, fields, upload, crypto.randomUUID());
+      if (action === 'recover') request.headers.Prefer = 'return=minimal';
       submitted = true;
       const response = await fetch(endpoint + action, request);
       rejected = !response.ok && response.status < 500;
+      if (action === 'recover' && response.status === 204) {
+        accepted = true;
+        await load();
+        message(view.storage.state === 'ACTIVE' ? '战役已恢复。' : '恢复处理已完成。');
+        return;
+      }
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw responseFailure(body);
+      if (!response.ok || body?.status !== 'OK' || !body.storage) throw responseFailure(body || {});
       accepted = true;
       if (body.savedFile) lastSaved = body.savedFile;
       preferredFile = body.savedFile || body.importedFile || null;
@@ -1961,16 +1968,18 @@
       if (action === 'domain' && fields.action?.[0] === 'manual-create' && body.commandResult?.subjectId) manualSelected = body.commandResult.subjectId;
       if (String(body.storage.epoch) !== String(epoch)) await load(preferredFile);
       else { view = body; render(preferredFile); }
-      message(body.commandResult?.replayed ? '已确认先前操作，战役记录没有重复。'
+      const feedback = body.commandResult?.replayed ? '已确认先前操作，战役记录没有重复。'
         : action === 'end' ? '战役已保存并结束，可以再次打开。' : action === 'save' ? '战役已保存。'
         : action === 'import' ? '文件已核验并导入，请选择打开。' : action === 'delete' ? '所选文件已删除。'
         : action === 'discard' ? '所选运行已放弃，已存战役文件保留。'
         : action === 'domain' && Boolean(focusedBattle()?.flows.some(flow => flow.status === 'ACTIVE'))
-          ? '行动已提交，请先处理“下一步与反应”。' : '战役已更新。');
+          ? '行动已提交，请先处理“下一步与反应”。' : '战役已更新。';
+      message(feedback);
       if (action === 'domain' && !byId('domain-pending-section').closest('[data-panel]').hidden
           && Boolean(focusedBattle()?.flows.some(flow => flow.status === 'ACTIVE'))) {
         byId('domain-pending-section').scrollIntoView({block: 'nearest'});
       }
+      return {feedback, receipt: body.commandResult};
     } catch (failure) {
       let refreshed = false;
       try { await load(preferredFile); refreshed = true; } catch (_) { /* Keep the last visible state; no command is retried. */ }
@@ -1978,9 +1987,11 @@
         blockedRuleOperationId = failure.operationId;
         renderRuleOperations();
       }
-      message(accepted ? `操作已提交；${refreshed ? '已重新读取当前战役。' : '尚未读回当前状态，请重新进入页面确认进度。'}`
+      const feedback = accepted ? `操作已提交；${refreshed ? '已重新读取当前战役。' : '尚未读回当前状态，请重新进入页面确认进度。'}`
         : submitted && !rejected ? `本次操作的结果尚未确认；${refreshed ? '已重新读取当前战役，请核对进度后再操作。' : '暂时无法读取状态，请重新进入页面确认进度。'}`
-        : `${failureText(failure)}${refreshed ? ' 已重新读取当前战役。' : ''}`);
+        : `${failureText(failure)}${refreshed ? ' 已重新读取当前战役。' : ''}`;
+      message(feedback);
+      return {feedback};
     } finally { setBusy(false); }
   }
   function form(id, action) {
@@ -2233,6 +2244,74 @@
       growthChoices: {type: 'character.GrowthChoices', subclass: null, abilityIncreases: [], feat: null, proficiencyChoices: [], cantrips: [], fightingStyle: null, expertise: []},
       restInput: null, checkInput: null, equipmentInput: null, healthInput: null, combatInput: null, spellbookInput: null};
   }
+  function characterCheckPayload(character, values, abilityKey) {
+    return {characterId: character.id, characterVersion: String(character.version), command: {...baseCharacter(values.resolution),
+      checkInput: {type: 'character.CheckInput', rule: typedRule(values.rule), kind: values.kind, abilityKey,
+        proficiency: values.kind === 'ABILITY' ? null : typedRule(values.proficiency), difficultyClass: values.difficultyClass,
+        advantage: values.advantage === 'on', disadvantage: values.disadvantage === 'on', adjudication: values.adjudication,
+        subject: values.subject || 'GENERAL'}}};
+  }
+
+  function commandActor(actors, selector) {
+    const byId = actors.find(actor => actor.id === selector);
+    if (byId) return byId;
+    const byName = actors.filter(actor => actor.name === selector);
+    if (byName.length === 0) throw new Error('找不到指定角色。使用 actors 核对名称和 UUID。');
+    if (byName.length > 1) throw new Error('有同名角色。使用 actors 核对并指定 UUID。');
+    return byName[0];
+  }
+
+  async function runDmCommand({name, args}) {
+    if (busy || !view?.campaign) throw new Error('请等待当前操作结束，并确认战役已就绪。');
+    if (name === 'map') {
+      const map = byId('domain-combat-map');
+      if (!map) throw new Error('地图暂不可用。');
+      document.querySelector('[data-pane="combat"]').click();
+      map.focus();
+      return '已打开战斗地图。';
+    }
+    const battle = focusedBattle();
+    const active = battle?.status === 'ACTIVE' ? battle.initiative[battle.activeOrdinal]?.characterId : null;
+    if (name === 'actors') {
+      if (active) return `当前行动者 ${personName(active)} · ${active}`;
+      if (battle) return '当前规则场景处于探索模式。';
+      const eligible = roster().filter(actor => actor.active && inFocus(actor.id));
+      return eligible.map(actor => `${actor.name} · ${actor.id}`).join('\n') || '当前焦点没有已安置的规则角色。';
+    }
+    if (name === 'move' || name === 'end-turn') {
+      if (!active) throw new Error('当前焦点没有正在进行的战斗回合。');
+      if (pendingIn(battle.combatId)) throw new Error('请先完成等待中的反应或行动结算。');
+      const actor = commandActor(battle.combatants.map(({characterId: id}) => ({id, name: personName(id)})), args[0]);
+      if (actor.id !== active) throw new Error(`当前行动者为 ${personName(active)}，请重新核对。`);
+      const moving = name === 'move';
+      const value = baseCombat(moving ? 'MOVE' : 'END_TURN', active);
+      if (moving) value.path = readGridPath(args[1]).map(cell => ({type: 'scene.Position', ...cell}));
+      const result = await sendCombat(battle, value);
+      if (!result?.receipt) return result?.feedback;
+      if (!moving) return `${actor.name}的回合已结束。${result.feedback}`;
+      if (pendingIn(battle.combatId)) return result.feedback;
+      const actual = placeFor(active)?.grid;
+      const [destination] = value.path;
+      return actual && String(actual.x) === destination.x && String(actual.y) === destination.y
+        ? `${actor.name}已移到 ${cellLabel(actual)}。`
+        : `${actor.name}未到达 ${cellLabel(destination)}。${actual ? `当前位于 ${cellLabel(actual)}。` : ''}`;
+    }
+    if (name === 'check') {
+      if (battle) throw new Error('属性检定命令需要在规则场景以外执行。');
+      const [selector, ability, difficultyClass] = args;
+      if (!abilities.includes(ability)) throw new Error('未知属性。使用 help 查看支持的属性。');
+      const character = commandActor(roster(), selector);
+      if (!character.active || !inFocus(character.id)) throw new Error('指定角色须已启用并安置于当前执行焦点。');
+      const rules = catalog().filter(rule => rule.type === 'adventure.check' && rule.enabled && rule.executable);
+      if (rules.length !== 1) throw new Error('当前规则组合没有唯一的检定规则。请在“装备与检定”中选择。');
+      const values = {resolution: 'CHECK_RESOLVED', rule: rules[0], kind: 'ABILITY', difficultyClass, adjudication: 'DM 命令行属性检定'};
+      const result = await domainCommand('character-command', characterCheckPayload(character, values, 'ability.' + ability));
+      const event = roster().find(actor => actor.id === character.id)?.history?.events
+        ?.find(event => event.operationId === result?.receipt?.requestId);
+      return event?.checkResult ? `${character.name} · ${describeCheckResult(event)}` : result?.feedback;
+    }
+    throw new Error('请输入 help 查看可用命令。');
+  }
   function domainForm(id, action, build) {
     byId(id).addEventListener('submit', event => {
       event.preventDefault();
@@ -2299,12 +2378,7 @@
   domainForm('domain-check', (_, values) => values.withEffects === 'on' ? 'check-effects' : 'character-command', (form, values) => {
     const character = selectedCharacter(form);
     if (!character) throw new Error('请先创建或选择检定角色。');
-    const input = {characterId: character.id, characterVersion: String(character.version), command: {...baseCharacter(values.resolution),
-      checkInput: {type: 'character.CheckInput', rule: typedRule(values.rule), kind: values.kind,
-        abilityKey: form.elements.ability.value,
-        proficiency: values.kind === 'ABILITY' ? null : typedRule(values.proficiency), difficultyClass: values.difficultyClass,
-        advantage: values.advantage === 'on', disadvantage: values.disadvantage === 'on', adjudication: values.adjudication,
-        subject: values.subject || 'GENERAL'}}};
+    const input = characterCheckPayload(character, values, form.elements.ability.value);
     if (values.withEffects === 'on') { input.success = conditionalBranch('success', values); input.failure = conditionalBranch('failure', values); }
     return input;
   });
@@ -2657,6 +2731,7 @@
       await command('import', {fileSha256: [fileSha256]}, bytes);
     } catch (_) { setBusy(false); message('无法读取所选文件，请重新选择完整战役 JSON 文件。'); }
   });
+  window.attachDmCommandLine(byId('dm-command-line'), runDmCommand);
   setBusy(true, '正在读取战役…');
   document.addEventListener('dnd:storage-refresh', async () => {
     if (busy) return;

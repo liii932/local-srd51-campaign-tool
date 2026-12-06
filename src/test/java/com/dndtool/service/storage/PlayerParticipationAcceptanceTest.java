@@ -1549,8 +1549,9 @@ class PlayerParticipationAcceptanceTest {
             var formerController = f.view(first);
             assertEquals(0, formerController.getAsJsonArray("cards").size());
             assertTrue(attackLabels(formerController).isEmpty());
-            assertWolfParticipant(formerController, "2, 1", false);
-            assertAbsent(formerController, fighter, FIGHTER, hidden, HIDDEN_WOLF);
+            assertTrue(participants(formerController).isEmpty());
+            assertEquals(0, formerController.getAsJsonObject("shared").getAsJsonArray("cards").size());
+            assertAbsent(formerController, fighter, FIGHTER, wolf, REVEALED_WOLF, hidden, HIDDEN_WOLF);
             var noSceneShare = f.view(second);
             assertCardOwner(noSceneShare, fighter);
             assertEquals(0, noSceneShare.getAsJsonObject("shared").getAsJsonArray("scenes").size());

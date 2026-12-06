@@ -55,6 +55,41 @@ class CampaignStorageServiceTest {
         }
     }
 
+    @Test void commandReadbackDetectsTriggerDamageToUnchangedHistoryAndKeepsPreviousState() throws Exception {
+        try (var host = new CampaignStorageService(root())) {
+            var initial = CampaignRuleFixtures.create(host, "事务读回");
+            var added = addCard(host, id(), initial.epoch(), 0, "守卫");
+            String request = id(), run = host.status().runId();
+            try (Connection c = database(run); Statement sql = c.createStatement()) {
+                sql.execute("CREATE TRIGGER change_old_root AFTER INSERT ON core_command BEGIN "
+                        + "UPDATE history_runtime_root SET document='{}' WHERE sequence=1; END");
+            }
+            assertCode("STORAGE_INTEGRITY", () -> setHp(host, request, added.epoch(), 1, cardId(added), 0, 8));
+            assertEquals(added.domain(), host.current().domain());
+            try (Connection c = database(run); Statement sql = c.createStatement()) {
+                assertNull(new CampaignRepository().command(c, request));
+                sql.execute("DROP TRIGGER change_old_root");
+            }
+            var accepted = setHp(host, request, added.epoch(), 1, cardId(added), 0, 8);
+            assertFalse(accepted.lastCommand().replayed());
+            assertEquals(8, hp(accepted));
+        }
+    }
+
+    @Test void warmPlayerReadsStillCheckOldReceiptBytesAtTheSameRevision() throws Exception {
+        try (var host = new CampaignStorageService(root())) {
+            var initial = CampaignRuleFixtures.create(host, "席位轮询");
+            var added = addCard(host, id(), initial.epoch(), 0, "守卫");
+            setHp(host, id(), added.epoch(), 1, cardId(added), 0, 8);
+            var gateway = new PlayerGatewayService(host);
+            assertEquals("2", gateway.hostState().get("revision").getAsString());
+            try (Connection c = database(host.status().runId()); Statement sql = c.createStatement()) {
+                assertEquals(1, sql.executeUpdate("UPDATE core_command SET intent=zeroblob(32) WHERE result_revision=1"));
+            }
+            assertCode("STORAGE_INTEGRITY", gateway::hostState);
+        }
+    }
+
     @Test void actualLifecyclePersistsFreeCardAndCompleteHistoryAcrossSaveEndAndFreshOpen() throws Exception {
         String finalFile, firstRun, campaign; long firstEpoch;
         try (var host = new CampaignStorageService(root())) {

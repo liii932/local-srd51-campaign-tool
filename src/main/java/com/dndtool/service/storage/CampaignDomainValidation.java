@@ -17,13 +17,15 @@ public final class CampaignDomainValidation {
         State best = null;
         for (var cached : VERIFIED) {
             State value = cached.domains();
-            if (cached.campaignId().equals(snapshot.campaignId()) && cached.name().equals(snapshot.name())
-                    && value.material().equals(snapshot.domains().material())
-                    && value.roots().size() <= snapshot.domains().roots().size()
-                    && snapshot.domains().roots().subList(0, value.roots().size()).equals(value.roots())
-                    && (best == null || value.roots().size() > best.roots().size())) best = value;
+            if ((best == null || value.roots().size() > best.roots().size()) && matchesPrefix(cached, snapshot)) best = value;
         }
         return best;
+    }
+    private static boolean matchesPrefix(CampaignData.Snapshot prefix, CampaignData.Snapshot snapshot) {
+        return prefix.campaignId().equals(snapshot.campaignId()) && prefix.name().equals(snapshot.name())
+                && prefix.history().size() <= snapshot.history().size()
+                && prefix.domains().material().equals(snapshot.domains().material())
+                && snapshot.history().subList(0, prefix.history().size()).equals(prefix.history());
     }
     private static synchronized void remember(CampaignData.Snapshot snapshot) {
         for (var cached : VERIFIED) {
@@ -99,12 +101,19 @@ public final class CampaignDomainValidation {
     }
 
     public static CampaignData.Snapshot validate(CampaignData.Snapshot snapshot) {
+        return validate(snapshot, null);
+    }
+
+    /** Recovery can supply a fully verified checkpoint from the same operation. */
+    static CampaignData.Snapshot validate(CampaignData.Snapshot snapshot, CampaignData.Snapshot verifiedBase) {
         State retained = snapshot.domains();
         if (retained.characters().size() > 16 || retained.combats().size() > 128 || retained.roots().size() > 100000
                 || retained.nodes().size() > 10000 || retained.items().size() > 10000 || retained.space().monsters().size() > 1024)
             throw CampaignJson.bad("Campaign domain capacity exceeded");
         validateEventIdentities(retained);
         State prefix = verifiedPrefix(snapshot);
+        if (verifiedBase != null && (prefix == null || verifiedBase.history().size() > prefix.roots().size())
+                && matchesPrefix(verifiedBase, snapshot)) prefix = verifiedBase.domains();
         if (prefix == null) prefix = State.initial(retained.material().restore().projection());
         var reducer = new CampaignDomainCommands();
         for (Root root : retained.roots().subList(prefix.roots().size(), retained.roots().size())) {

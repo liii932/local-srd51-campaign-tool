@@ -37,11 +37,12 @@ final class HostHomeServletTest {
             assertEquals(200, table.statusCode());
             for (String id : List.of("storage-create", "domain-create", "domain-profile", "domain-growth",
                     "domain-check", "domain-position", "domain-scene-enter", "domain-combat",
-                    "domain-rule-catalog", "rule-library-import", "storage-save", "storage-last-download",
+                    "dm-command-line", "domain-combat-map", "domain-rule-catalog", "rule-library-import", "storage-save", "storage-last-download",
                     "storage-open", "storage-import", "storage-recover")) {
                 assertTrue(table.body().contains("id=\"" + id + "\""), id);
             }
-            for (String asset : List.of("host-storage.js", "host-storage.css",
+            for (String asset : List.of("host-storage.js", "host-storage.css", "host-command-line.js",
+                    "host-combat-map.js", "host-combat-map.css",
                     "host-player-participation.js", "host-player-participation.css", "local-invite-qr.js")) {
                 assertTrue(table.body().contains("\"" + ASSETS + asset + "\""), asset);
                 assertEquals(200, get(client, ASSETS + asset).statusCode(), asset);

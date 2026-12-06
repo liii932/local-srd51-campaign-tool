@@ -15,8 +15,12 @@ public final class CampaignData {
     public record Document(String fileKey, Snapshot snapshot) { }
 
     public static Snapshot validate(Snapshot snapshot) {
+        return validate(snapshot, null);
+    }
+
+    static Snapshot validate(Snapshot snapshot, Snapshot verifiedBase) {
         CampaignJson.uuid(snapshot.campaignId());
         CampaignJson.name(snapshot.name());
-        return CampaignDomainValidation.validate(snapshot);
+        return CampaignDomainValidation.validate(snapshot, verifiedBase);
     }
 }

@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>战役工作台 · Local 5E Campaign Tool</title>
   <link rel="stylesheet" href="/host/assets/host-storage.css">
+  <script src="/host/assets/host-command-line.js" defer></script>
+  <link rel="stylesheet" href="/host/assets/host-combat-map.css">
+  <script src="/host/assets/host-combat-map.js" defer></script>
   <script src="/host/assets/host-storage.js" defer></script>
   <link rel="stylesheet" href="/host/assets/host-player-participation.css">
   <script src="/host/assets/local-invite-qr.js" defer></script>
@@ -113,6 +116,23 @@
     <p>保存会建立独立的完整文件；保存并结束后，会选中本次结束文件供你再次打开。直接关闭浏览器不会结束战役，再次进入可继续当前进度。</p>
     <section id="storage-domain" hidden>
       <p id="domain-focus-current" aria-live="polite"></p>
+      <form id="dm-command-line" aria-label="DM 命令行">
+        <label for="dm-command">DM 命令行</label>
+        <div class="dm-command-controls">
+          <input id="dm-command" name="command" placeholder="help" aria-describedby="dm-command-feedback"
+            required autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button type="submit">执行</button>
+          <button id="dm-command-help-toggle" type="button" aria-expanded="false" aria-controls="dm-command-help">帮助</button>
+        </div>
+        <ul id="dm-command-help" hidden>
+          <li><code>actors</code> 查看当前焦点可操作的角色和 UUID。</li>
+          <li><code>check "探路者" wisdom 12</code> 让指定角色进行一次感知检定，DC 为 12。也可使用 UUID。属性接受 <code>strength</code>、<code>dexterity</code>、<code>constitution</code>、<code>intelligence</code>、<code>wisdom</code>、<code>charisma</code>。</li>
+          <li><code>move "探路者" 2,1</code> 让指定行动者尝试移到相邻格。也可使用 UUID。</li>
+          <li><code>end-turn "探路者"</code> 结束指定行动者的当前回合。也可使用 UUID。</li>
+          <li><code>map</code> 查看当前地图。</li>
+        </ul>
+        <p id="dm-command-feedback" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
       <nav class="tabs" aria-label="战役管理">
         <button type="button" data-pane="people" aria-pressed="true">规则角色</button><button type="button" data-pane="manual">自由卡</button><button type="button" data-pane="growth">成长与休息</button><button type="button" data-pane="actions">装备与检定</button><button type="button" data-pane="magic">健康与法术</button><button type="button" data-pane="world">世界与场景</button><button type="button" data-pane="combat">战斗</button><button type="button" data-pane="rules">规则目录</button>
       </nav>
@@ -288,6 +308,20 @@
         <form id="domain-note"><h3>战役便笺</h3><label>内容<textarea name="text" rows="4" maxlength="2000" required></textarea></label><button>记入战役历史</button></form>
       </div><div id="domain-world-summary"></div></section>
       <section data-panel="combat" hidden>
+        <section id="domain-combat-map" aria-labelledby="domain-combat-map-heading" tabindex="-1">
+          <h3 id="domain-combat-map-heading">战斗地图</h3>
+          <p id="domain-combat-map-status" role="status">局部场景获得执行焦点后显示地图。</p>
+          <div id="domain-combat-map-content" hidden>
+            <div id="domain-combat-map-overview"><canvas id="domain-combat-map-canvas" aria-hidden="true"></canvas></div>
+            <p id="domain-combat-map-empty" hidden>场景内没有可标记的对象。</p>
+            <div id="domain-combat-map-coordinates" class="table-scroll" role="region" aria-label="地图标记与坐标" tabindex="0" hidden>
+              <table>
+                <thead><tr><th scope="col">标记</th><th scope="col">对象</th><th scope="col">位置 (X, Y)</th><th scope="col">状态</th></tr></thead>
+                <tbody id="domain-combat-map-markers"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
         <div id="domain-combat-summary" aria-live="polite"></div>
         <section id="domain-pending-section" aria-labelledby="domain-pending-heading"><h3 id="domain-pending-heading">下一步与反应</h3><div id="domain-pending" aria-live="polite"></div></section>
         <div class="columns">

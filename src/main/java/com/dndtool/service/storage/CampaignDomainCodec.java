@@ -17,6 +17,7 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.function.Function;
 
 /** Closed, typed record documents. No class names, SQL, arbitrary objects or executable types are accepted. */
 public final class CampaignDomainCodec {
@@ -62,18 +63,32 @@ public final class CampaignDomainCodec {
         }
     }
     public static JsonElement toJson(Object value) {
+        return toJson(value, null);
+    }
+
+    /** The byte-budget check can omit subtrees whose exact canonical size is measured separately. */
+    static JsonElement toJson(Object value, Function<Object, JsonElement> substitute) {
         if (value == null) return JsonNull.INSTANCE;
+        if (substitute != null) {
+            JsonElement replacement = substitute.apply(value);
+            if (replacement != null) return replacement;
+        }
         if (value instanceof String s) { validText(s); return new JsonPrimitive(s); }
         if (value instanceof UUID id) return new JsonPrimitive(CampaignJson.uuid(id.toString()));
         if (value instanceof Integer || value instanceof Long) return new JsonPrimitive(value.toString());
         if (value instanceof Boolean b) return new JsonPrimitive(b);
         if (value instanceof Enum<?> e) return new JsonPrimitive(e.name());
         if (value instanceof Collection<?> list) {
-            JsonArray array = new JsonArray(); list.forEach(item -> array.add(toJson(item))); return array;
+            JsonArray array = new JsonArray(); list.forEach(item -> array.add(toJson(item, substitute))); return array;
         }
         if (value instanceof Map<?, ?> map) {
             List<JsonArray> rows = new ArrayList<>();
-            for (var e : map.entrySet()) { JsonArray row = new JsonArray(); row.add(toJson(e.getKey())); row.add(toJson(e.getValue())); rows.add(row); }
+            for (var e : map.entrySet()) {
+                JsonArray row = new JsonArray();
+                row.add(toJson(e.getKey(), substitute));
+                row.add(toJson(e.getValue(), substitute));
+                rows.add(row);
+            }
             rows.sort(Comparator.comparing(row -> new String(CampaignJson.canonical(row.get(0)), StandardCharsets.UTF_8)));
             JsonArray array = new JsonArray(); rows.forEach(array::add); return array;
         }
@@ -81,7 +96,8 @@ public final class CampaignDomainCodec {
         if (tag == null) throw CampaignJson.bad("Unsupported domain type");
         JsonObject object = new JsonObject(); object.addProperty("type", tag);
         try {
-            for (RecordComponent field : value.getClass().getRecordComponents()) object.add(field.getName(), toJson(field.getAccessor().invoke(value)));
+            for (RecordComponent field : value.getClass().getRecordComponents())
+                object.add(field.getName(), toJson(field.getAccessor().invoke(value), substitute));
         } catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
         return object;
     }

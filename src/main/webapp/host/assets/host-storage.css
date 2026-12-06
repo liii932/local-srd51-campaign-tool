@@ -60,6 +60,13 @@ pre { max-width: 100%; }
 #storage-workspace[aria-busy=true] { cursor: progress; }
 #workspace-center-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 #workspace-center-content { min-width: 0; padding: 20px 22px 26px; }
+#dm-command-line { margin: 10px 0; padding: 10px 12px; }
+#dm-command-line > label { margin: 0 0 6px; }
+.dm-command-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.dm-command-controls input { flex: 1 1 140px; min-width: 0; width: auto; font-family: ui-monospace, monospace; }
+#dm-command-help { margin: 8px 0 0; padding-left: 20px; font-size: .86rem; }
+#dm-command-feedback { margin: 8px 0 0; white-space: pre-wrap; font-size: .86rem; }
+#dm-command-feedback:empty { margin: 0; }
 #workspace-right { display: flex; flex-direction: column; overflow: hidden; background: var(--sidebar); border-left: 3px solid var(--border); }
 .character-browser-heading { flex: none; padding: 17px 18px 12px; border-bottom: 3px solid var(--border); }
 .character-browser-heading h2 { margin: 0; font-size: 1.06rem; }
