@@ -148,7 +148,7 @@ Host 接口与完整战役文件
 - SQLite 存储使用原生 Windows 本地 NTFS/私有 ACL，或 Linux/WSL 的 POSIX 私有文件系统；文件锁、硬链接及平台落盘边界见[配置](./docs/configuration.md#sqlite-当前应用存储配置)；
 - 支持现代 JavaScript 的本机浏览器。
 
-可直接使用发行版 `dnd-tool-se-0.2.1.war`。安装和首次启动见[快速开始](./docs/getting-started.md)。
+使用狼舍战役和当前 DM 工作台时，请从对应版本的源码构建 WAR。安装和首次启动见[快速开始](./docs/getting-started.md)。
 
 ## 构建与测试
 
