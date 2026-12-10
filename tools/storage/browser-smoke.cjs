@@ -308,7 +308,7 @@ async function main() {
     assert.equal(await form('storage-active').isVisible(), false, 'Refusing an existing active run');
     assert.equal(await form('storage-files').locator('option').count(), 0, 'Refusing a root with saved campaigns');
     assert.equal(await form('storage-residuals').locator('option').count(), 0, 'Refusing a root with residual runs');
-    assert.equal(await form('storage-create').getByRole('button', {name: '创建战役', exact: true}).isDisabled(), true);
+    assert.equal(await form('storage-create').getByRole('button', {name: '开始新战役', exact: true}).isDisabled(), true);
     disposableConfirmed = true;
     report.checks.push('Fresh disposable root verified before the first business write');
     console.log('Browser phase: verifying local rule acceptance and free-card forms');
@@ -316,7 +316,7 @@ async function main() {
     assert.equal(await form('storage-create-custom').isVisible(), false);
     await selectStandardRules(page);
     await form('storage-create').locator('[name="name"]').fill(CAMPAIGN);
-    await action('create', () => form('storage-create').getByRole('button', { name: '创建战役', exact: true }).click());
+    await action('create', () => form('storage-create').getByRole('button', { name: '开始新战役', exact: true }).click());
     ownsActiveFixture = true;
     await visible('#storage-active');
     await equalText('#storage-campaign-name', CAMPAIGN);
@@ -357,7 +357,7 @@ async function main() {
     await endFixture();
     await form('storage-create-rules').selectOption('standard');
     await form('storage-create').locator('[name="name"]').fill(FULL_CAMPAIGN);
-    await action('create', () => form('storage-create').getByRole('button', { name: '创建战役', exact: true }).click());
+    await action('create', () => form('storage-create').getByRole('button', { name: '开始新战役', exact: true }).click());
     ownsActiveFixture = true; await visible('#storage-domain');
     await page.locator('[data-pane="people"]').click();
     const chooseRule = async (selector, fragment) => {
@@ -565,7 +565,7 @@ async function main() {
     console.log('Browser phase: full file reopened, downloaded, deleted and reimported; testing Arcane Recovery');
 
     await form('storage-create').locator('[name="name"]').fill(ARCANE_CAMPAIGN);
-    await action('create', () => form('storage-create').getByRole('button', { name: '创建战役', exact: true }).click());
+    await action('create', () => form('storage-create').getByRole('button', { name: '开始新战役', exact: true }).click());
     ownsActiveFixture = true;
     await page.locator('[data-pane="people"]').click();
     await form('domain-create').locator('[name="name"]').fill('研读法师');

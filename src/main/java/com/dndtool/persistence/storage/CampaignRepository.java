@@ -17,11 +17,11 @@ public final class CampaignRepository {
     public record SaveReceipt(String requestId, String intent, String fileKey, long revision, String rawDigest,
                               long byteSize, String purpose, boolean accepted) { }
 
-    public void initialize(Connection c, Control control, List<String> modules, Snapshot snapshot) throws SQLException {
+    public CampaignDomainRepository.Projection initialize(Connection c, Control control, List<String> modules, Snapshot snapshot) throws SQLException {
         update(c, "INSERT INTO core_player_control VALUES (1,?)", "{}");
         update(c, "INSERT INTO core_control VALUES (1,?,?,?,?,?,?,?,?)", uuid(control.runId()), uuid(control.campaignId()), control.name(), control.revision(), control.epoch(), control.sealed(), control.firstSaved(), hex(control.schemaDigest()));
         for (int i = 0; i < modules.size(); i++) update(c, "INSERT INTO core_storage_module VALUES (?,?)", (long) i, modules.get(i));
-        new CampaignDomainRepository().write(c, snapshot.domains());
+        return new CampaignDomainRepository().write(c, snapshot.domains());
     }
 
     public Control control(Connection c) throws SQLException {

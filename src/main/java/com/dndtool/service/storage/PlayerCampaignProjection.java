@@ -462,7 +462,8 @@ public final class PlayerCampaignProjection {
                 .orElseGet(() -> state.manual().characters().stream().filter(c -> c.id().equals(id)).map(c -> c.current().name()).findFirst().orElse("角色"));
     }
     static String ruleName(CampaignDomainData.State state, RuleIdentity rule) {
-        return state.material().rules().stream().filter(r -> r.identity().equals(rule)).map(r -> r.definition().displayName()).findFirst().orElse("未知规则");
+        return state.material().rules().stream().filter(r -> r.identity().equals(rule))
+                .map(r -> CampaignRuleLabels.name(rule, r.definition().displayName())).findFirst().orElse("未知规则");
     }
     static JsonArray expertise(CampaignDomainData.State domain, ProductionSchema2Projection material, Schema2CharacterRuntime.State state) {
         JsonArray entries = new JsonArray();
@@ -513,7 +514,7 @@ public final class PlayerCampaignProjection {
                 var spell = material.classCantrips(acquisition.characterClass()).orElseThrow().options().stream()
                         .filter(s -> s.identity().equals(acquisition.spell())).findFirst().orElseThrow();
                 JsonObject row = new JsonObject();
-                row.addProperty("name", spell.displayName());
+                row.addProperty("name", CampaignRuleLabels.name(spell.identity(), spell.displayName()));
                 row.addProperty("source", ruleName(domain, acquisition.characterClass()));
                 row.addProperty("executable", spell.cantripProfile() != null);
                 known.add(row);
@@ -555,9 +556,18 @@ public final class PlayerCampaignProjection {
         card.addProperty("className", "主持人维护的角色卡"); card.addProperty("armorClass", c.fields().get("armor_class")); card.addProperty("speed", c.fields().get("speed.ground"));
         card.addProperty("proficiencyBonus", c.proficiencyBonus()); card.add("abilities", abilities(c.fields())); card.add("equipment", items(domain, c.id()));
         JsonArray proficiencies = new JsonArray();
-        CampaignManualData.catalog().skills().forEach(s -> { if (!c.skills().get(s.key()).equals("NONE")) proficiencies.add(s.name() + " · " + c.skills().get(s.key())); });
-        CampaignManualData.catalog().saves().forEach(s -> { if (!c.saves().get(s.key()).equals("NONE")) proficiencies.add(s.name() + " · " + c.saves().get(s.key())); });
+        CampaignManualData.catalog().skills().forEach(skill -> addManualProficiency(proficiencies, skill, c.skills()));
+        CampaignManualData.catalog().saves().forEach(save -> addManualProficiency(proficiencies, save, c.saves()));
         card.add("proficiencies", proficiencies); card.add("resources", new JsonArray()); card.add("effects", new JsonArray()); return card;
+    }
+    private static void addManualProficiency(JsonArray rows, CampaignManualData.Proficiency proficiency, Map<String, String> tiers) {
+        String label = switch (tiers.get(proficiency.key())) {
+            case "HALF" -> "半熟练";
+            case "FULL" -> "熟练";
+            case "EXPERTISE" -> "专精";
+            default -> null;
+        };
+        if (label != null) rows.add(proficiency.name() + " · " + label);
     }
     private static JsonArray items(CampaignDomainData.State domain, UUID owner) {
         JsonArray rows = new JsonArray(); domain.items().stream().filter(i -> i.characterId().equals(owner) && i.active()).limit(128).forEach(i -> {

@@ -86,12 +86,13 @@ public final class CampaignDomainRepository {
         return bytes;
     }
 
-    public void write(Connection connection, State state) throws SQLException {
+    public Projection write(Connection connection, State state) throws SQLException {
         // CampaignStorageService owns an explicit SQLite BEGIN IMMEDIATE. Xerial's
         // JDBC autoCommit flag does not reflect a transaction begun with SQL.
         Projection expected = project(state, null);
         for (String table : TABLES.reversed()) try (Statement statement = connection.createStatement()) { statement.executeUpdate("DELETE FROM " + table); }
         for (String table : TABLES) insert(connection, table, expected.tables.get(table), expected, "");
+        return expected;
     }
 
     private record RemovedRows(StorageSchemaCatalog.Table table, Set<List<Object>> keys) { }

@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "name": "凡度尔的失落矿坑 · 狼舍",
+  "nodes": [
+    {"key": "trail", "name": "三猪小径"},
+    {"key": "hideout", "name": "克拉格莫藏身处"}
+  ],
+  "links": [{"from": "trail", "to": "hideout"}],
+  "scene": {"name": "洞口狼舍", "node": "hideout", "width": 10, "height": 7},
+  "characters": [
+    {"name": "苔影", "classKey": "rogue", "backgroundKey": "custom_artisan", "x": 3, "y": 2},
+    {"name": "晨钟", "classKey": "cleric", "backgroundKey": "acolyte", "x": 2, "y": 3},
+    {"name": "墨羽", "classKey": "wizard", "backgroundKey": "acolyte", "x": 2, "y": 2},
+    {"name": "石盾", "classKey": "fighter", "backgroundKey": "custom_artisan", "x": 4, "y": 3}
+  ],
+  "monsters": [{"name": "守洞狼", "ruleKey": "monster.wolf", "x": 5, "y": 3}]
+}

@@ -342,7 +342,7 @@ async function main() {
     await pane('combat');
     assert.equal(await summary.innerText(), confirmedText);
     const fighterGear = summary.getByRole('row').filter({hasText: '持剑战士'}).getByRole('cell').last();
-    assert.equal(await fighterGear.innerText(), victory ? 'Longsword · 主手' : 'Longsword · 地面 (1, 1)');
+    assert.equal(await fighterGear.innerText(), victory ? '长剑 · 主手' : '长剑 · 地面 (1, 1)');
     await pane('world');
     const pack = form('domain-world-summary').getByRole('row').filter({hasText: '行囊'});
     assert.deepEqual(await pack.getByRole('cell').allInnerTexts(), ['行囊', '撤出战士', '3']);

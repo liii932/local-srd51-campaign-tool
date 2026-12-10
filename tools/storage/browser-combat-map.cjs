@@ -16,7 +16,7 @@ const arena = {id: 'arena', nodeId: world.id, name: '规则竞技场', resolutio
 const field = {id: 'field', nodeId: world.id, name: '裁定场地', resolution: 'DM', mode: 'COMBAT', width: 201, height: 201};
 const empty = {id: 'empty', nodeId: world.id, name: '空场景', resolution: 'DM', mode: 'EXPLORATION', width: 1, height: 1};
 const character = {id: 'hero', name: '战士', kind: 'PC', active: true, level: 1, hitPoints: 10, maximumHitPoints: 10,
-  state: {proficiencyBonus: 2, classes: [], knownCantrips: [], resources: [], equipment: [], proficiencies: []}};
+  state: {proficiencyBonus: 2, classes: [], knownCantrips: [], resources: [], equipment: [], proficiencies: [], health: {dead: false}}};
 const manual = {id: 'manual', name: '<自由卡>', kind: 'NPC', active: true};
 const monsterRule = {moduleKey: 'test', ruleType: 'adventure.monster', ruleKey: 'monster.wolf'};
 const environment = {moduleKey: 'test', ruleType: 'adventure.environment', ruleKey: 'environment.antimagic'};
@@ -71,7 +71,7 @@ async function run() {
       };
     });
 
-    let stateReads = 0;
+    let stateReads = 0, active = true;
     const html = await fs.readFile(path.join(webapp, 'WEB-INF/storage.html'), 'utf8');
     const assets = new Set([...html.matchAll(/(?:src|href)="(\/host\/assets\/[\w.-]+)"/g)].map(match => match[1]));
     await page.route('**/*', async route => {
@@ -81,8 +81,9 @@ async function run() {
           contentType: 'text/html', headers: {'Content-Security-Policy': csp}});
         if (url.pathname === '/api/host/storage/state') {
           stateReads++;
-          return route.fulfill({json: {storage: {state: 'ACTIVE', runId: 'run', residualRunIds: [], saveFiles: []},
-            campaign: {campaignId: 'campaign', name: '地图夹具', domain: projection}, savedCampaigns: []}});
+          return route.fulfill({json: {storage: {state: active ? 'ACTIVE' : 'IDLE', runId: active ? 'run' : null,
+            residualRunIds: [], saveFiles: []}, campaign: active ? {campaignId: 'campaign', name: '地图夹具', domain: projection} : null,
+            savedCampaigns: []}});
         }
         if (url.pathname === '/api/host/storage/players/state') return route.fulfill({json: {configured: false}});
         if (assets.has(url.pathname))
@@ -98,6 +99,19 @@ async function run() {
     const status = map.getByRole('status');
     const rows = map.locator('tbody tr');
     const canvas = map.locator('canvas');
+    const combatControls = page.locator('#domain-combat-controls');
+    const prepare = page.locator('#domain-combat-prepare');
+    const nextTurn = page.locator('#domain-combat-next');
+    const tab = name => page.locator(`[data-pane="${name}"]`);
+    const activeControl = () => page.evaluate(() => `${document.activeElement.id || document.activeElement.form?.id}:${document.activeElement.name || ''}`);
+    assert.equal(await combatControls.isVisible(), true);
+    assert.equal(await prepare.textContent(), '选择规则场景');
+    await prepare.press('Enter');
+    assert.equal(await activeControl(), 'domain-focus-set:');
+    assert.equal(await page.locator('#domain-space-choice').inputValue(), 'SCENE:arena');
+    assert.match(await page.locator('#domain-focus-current').textContent(), /世界节点/);
+    assert.equal(stateReads, 1);
+    await tab('combat').click();
     assert.match(await status.innerText(), /局部场景获得执行焦点/);
     assert.equal(await canvas.isVisible(), false);
 
@@ -109,7 +123,11 @@ async function run() {
       await page.waitForFunction(() => !document.getElementById('storage-workspace').disabled);
     };
     await refresh(sceneRef(arena.id), /X 0–7，Y 0–4/);
+    assert.equal(await prepare.isVisible(), false);
     assert.match(await status.innerText(), /第 1 轮，当前回合 战士/);
+    assert.match(await combatControls.innerText(), /第 1 轮 · 当前行动者 战士/);
+    assert.equal(await nextTurn.isEnabled(), true);
+    assert.equal(await page.locator('#check-submit').isDisabled(), true);
     assert.equal(await rows.count(), 6);
     assert.match(await rows.filter({hasText: '抗魔区域'}).innerText(), /\(4, 2\).*环境区域中心/s);
     assert.match(await rows.filter({hasText: '场景撤出格'}).innerText(), /\(7, 0\)/);
@@ -133,6 +151,8 @@ async function run() {
     projection.positions[1].grid = {x: 5, y: 4};
     projection.combats[0].current.combatants[1].position = projection.positions[1].grid;
     await refresh(sceneRef(arena.id), /当前回合 狼/);
+    assert.match(await combatControls.innerText(), /当前行动者 狼/);
+    assert.equal(await page.locator('#domain-monster [name="actorId"]').inputValue(), 'wolf');
     assert.match(await map.locator('[data-current-turn]').innerText(), /狼.*\(5, 4\)/s);
     assert.equal(await rows.count(), 2);
     await page.waitForFunction(() => {
@@ -140,9 +160,31 @@ async function run() {
       return context.getImageData(38, 28, 1, 1).data.join() === '255,255,255,255';
     });
 
+    const battle = projection.combats[0].current;
+    battle.flows = [{status: 'ACTIVE', frames: [], movements: [], windows: [], attacks: [], casts: []}];
+    await refresh(sceneRef(arena.id), /当前回合 狼/);
+    assert.equal(await nextTurn.isDisabled(), true);
+    await page.locator('#domain-combat-show-pending').click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'domain-pending-section');
+
+    battle.flows = [];
+    battle.status = arena.mode = 'EXPLORATION';
+    battle.activeOrdinal = -1;
+    await refresh(sceneRef(arena.id), /X 0–7，Y 0–4/);
+    assert.equal(await nextTurn.isVisible(), false);
+    assert.equal(await page.locator('#domain-combat-start').isEnabled(), true);
+    assert.equal(await page.locator('#check-with-effects').isDisabled(), true);
+    await page.locator('#domain-combat-opening-settings').click();
+    assert.equal(await page.locator('#domain-opening').getAttribute('open'), '');
+    assert.equal(await page.locator('#domain-opening-roster .opening-participant').count(), 2);
+
     await page.setViewportSize({width: 390, height: 900});
     await page.evaluate(() => { window.mapLabels = []; });
     await refresh(sceneRef(field.id), /X 0–200，Y 0–200/);
+    assert.equal(await prepare.textContent(), '打开裁定模式');
+    await prepare.press('Enter');
+    assert.equal(await activeControl(), 'domain-scene-mode:mode');
+    await tab('combat').click();
     assert.match(await rows.first().innerText(), /<自由卡>.*\(200, 200\).*自由卡/s);
     assert.equal(await rows.count(), 1);
     assert.doesNotMatch(await status.innerText(), /当前回合/);
@@ -164,7 +206,25 @@ async function run() {
     await refresh(world, /局部场景获得执行焦点/);
     assert.equal(await canvas.isVisible(), false);
     assert.equal(await rows.count(), 0);
-    assert.equal(stateReads, 6);
+    projection.space.scenes = [];
+    projection.positions = [];
+    projection.combats = [];
+    await refresh(world, /局部场景获得执行焦点/);
+    assert.equal(await prepare.textContent(), '准备战斗场景');
+    await prepare.press('Enter');
+    assert.equal(await activeControl(), 'domain-scene-create:name');
+    await tab('combat').click();
+    projection.nodes = [];
+    await refresh(null, /局部场景获得执行焦点/);
+    assert.match(await combatControls.innerText(), /先建立世界地点/);
+    assert.equal(await combatControls.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+    await prepare.press('Enter');
+    assert.equal(await activeControl(), 'domain-node:name');
+    active = false;
+    await page.evaluate(() => document.dispatchEvent(new Event('dnd:storage-refresh')));
+    await page.locator('#storage-idle').waitFor();
+    assert.equal(await combatControls.isVisible(), false);
+    assert.equal(stateReads, 11);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
     console.log(`Combat map browser checks passed (${browser.version()})`);

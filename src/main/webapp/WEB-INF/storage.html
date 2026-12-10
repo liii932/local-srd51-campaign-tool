@@ -8,6 +8,7 @@
   <script src="/host/assets/host-command-line.js" defer></script>
   <link rel="stylesheet" href="/host/assets/host-combat-map.css">
   <script src="/host/assets/host-combat-map.js" defer></script>
+  <script src="/host/assets/host-campaign-pack.js" defer></script>
   <script src="/host/assets/host-storage.js" defer></script>
   <link rel="stylesheet" href="/host/assets/host-player-participation.css">
   <script src="/host/assets/local-invite-qr.js" defer></script>
@@ -76,7 +77,7 @@
           <button>更新共享政策</button>
         </form>
       </details>
-      <section class="player-management-panel player-proposals"><h3>等待裁定的提案</h3><p class="player-small">提案仅表达意图，尚未掷骰或消耗资源。选择明确支持的裁定类型并点击执行，才会产生游戏结果。</p><div id="host-player-proposals"></div></section>
+      <section class="player-management-panel player-proposals"><h3>玩家提案与裁定</h3><p class="player-small">为提案掷一次属性或技能检定。角色在提案后已掷过骰时，可选取原结果并点击“关联检定结果”。</p><div id="host-player-proposals"></div></section>
       <details class="player-settings"><summary>玩家连接与证书信任</summary><p>确认玩家设备与主机在同一局域网，使用显示的完整 HTTPS 地址。设备应先信任 DM 提供的证书，证书 SAN 必须匹配该地址。</p><p>如有证书警告，请核对地址、证书与设备信任设置后重连。不要忽略证书错误，不要回退 HTTP。此页面不会替你开放监听器或防火墙。</p></details>
     </div>
   </section>
@@ -84,27 +85,41 @@
     <section id="workspace-center" aria-label="战役操作与记录">
       <fieldset id="storage-workspace" aria-busy="true" disabled>
         <legend class="visually-hidden">战役操作</legend>
+        <section id="domain-combat-controls" aria-label="战斗流程" hidden>
+          <p id="domain-combat-turn" role="status" aria-atomic="true"></p>
+          <div class="actions">
+            <button id="domain-combat-prepare" type="button" aria-describedby="domain-combat-turn" hidden>准备战斗场景</button>
+            <button id="domain-combat-start" type="button" aria-describedby="domain-combat-turn" hidden>开始战斗</button>
+            <button id="domain-combat-opening-settings" type="button" aria-controls="domain-opening" hidden>设置开场</button>
+            <button id="domain-combat-next" type="button" aria-describedby="domain-combat-turn" hidden>下一行动者</button>
+            <button id="domain-combat-show-pending" type="button" aria-controls="domain-pending-section" hidden>处理待结算行动</button>
+          </div>
+        </section>
         <div id="workspace-center-scroll">
           <div id="workspace-center-content">
   <section id="storage-idle" hidden>
     <h2>开始战役</h2>
-    <form id="storage-create">
-      <label>战役名称<input name="name" required maxlength="160" autocomplete="off"></label>
-      <label>战役规则<select id="storage-create-rules">
-        <option value="standard">标准规则（SRD 5.1 与内置家规）</option>
-        <option value="custom">自定义规则组合</option>
-      </select></label>
-      <fieldset id="storage-create-custom" hidden><legend>按加载顺序选择已接受的规则</legend>
-        <p>先添加一个基础包，再按依赖顺序添加所需版本。调整顺序后重新预览。</p>
-        <button id="rule-members-load" type="button">打开规则库并读取候选</button>
-        <label>已接受版本<select id="rule-member-choice" disabled></select></label>
-        <button id="rule-member-add" type="button" disabled>添加到组合</button>
-        <ol id="rule-members"></ol>
-        <button id="rule-preview" type="button" disabled>核验并预览组合</button>
-        <pre id="rule-preview-result" class="rule-document" tabindex="0" hidden></pre>
-      </fieldset>
-      <button type="submit" disabled>创建战役</button>
-    </form>
+    <div class="columns">
+      <form id="storage-create" aria-labelledby="storage-create-heading">
+        <h3 id="storage-create-heading">空白战役</h3>
+        <label>战役名称<input name="name" required maxlength="160" autocomplete="off"></label>
+        <label>战役规则<select id="storage-create-rules">
+          <option value="standard">标准规则（SRD 5.1 与内置家规）</option>
+          <option value="custom">自定义规则组合</option>
+        </select></label>
+        <fieldset id="storage-create-custom" hidden><legend>按加载顺序选择已接受的规则</legend>
+          <p>先添加一个基础包，再按依赖顺序添加所需版本。调整顺序后重新预览。</p>
+          <button id="rule-members-load" type="button">打开规则库并读取候选</button>
+          <label>已接受版本<select id="rule-member-choice" disabled></select></label>
+          <button id="rule-member-add" type="button" disabled>添加到组合</button>
+          <ol id="rule-members"></ol>
+          <button id="rule-preview" type="button" disabled>核验并预览组合</button>
+          <pre id="rule-preview-result" class="rule-document" tabindex="0" hidden></pre>
+        </fieldset>
+        <button type="submit" disabled>开始新战役</button>
+      </form>
+      <div id="campaign-package-controls"></div>
+    </div>
     <div class="columns">
       <form id="storage-open"><h3>已存战役</h3><label>战役文件<select name="fileKey" id="storage-files" required></select></label><div class="actions"><button type="submit">打开战役</button><a id="storage-download" class="button" download hidden>下载文件</a><button id="storage-delete" type="button" class="danger">删除文件</button></div></form>
       <form id="storage-import"><h3>导入完整战役</h3><label>战役 JSON 文件<input name="file" type="file" accept=".json,application/json" required></label><p>先核验完整文件，再加入已存战役；导入后自行选择打开。</p><button type="submit">导入文件</button></form>
@@ -180,6 +195,7 @@
       <section data-panel="actions" hidden><div class="columns">
         <form id="domain-equipment"><h3>装备管理</h3><label>角色<select name="characterId" class="domain-character" required></select></label><label>操作<select name="kind"><option value="ITEM_ACQUIRED">取得物品</option><option value="ITEM_EQUIPPED">装备物品</option><option value="ITEM_UNEQUIPPED">卸下物品</option><option value="ITEM_REMOVED">移除物品</option></select></label><label>物品规则<select name="item" data-rules="equipment.item" required></select></label><label>已有物品<select name="itemId" class="equipment-choice" data-optional></select></label><label>位置<select name="location"><option value="MAIN_HAND">主手</option><option value="OFF_HAND">副手</option><option value="BOTH_HANDS">双手</option><option value="WORN">穿戴</option></select></label><label>裁定说明<input name="adjudication" value="DM 操作" required maxlength="160"></label><button>应用装备操作</button></form>
         <form id="domain-check"><h3>检定</h3>
+          <p id="check-availability" role="status" hidden></p>
           <label>角色<select name="characterId" class="domain-character" required></select></label><label>检定规则<select name="rule" data-rules="adventure.check" required></select></label><label>检定类型<select name="kind"><option value="ABILITY">属性检定</option><option value="SKILL">技能检定</option><option value="TOOL">工具检定</option></select></label><label>技能 / 工具<select name="proficiency" data-rules="character.proficiency,character.tool" data-optional></select></label><label>检定属性<select name="ability" class="ability-choice" required></select><small id="check-skill-default" hidden></small></label><label>DC<input name="difficultyClass" type="number" min="0" max="30" value="10" required></label><label><input name="advantage" type="checkbox"> 优势</label><label><input name="disadvantage" type="checkbox"> 劣势</label><label>裁定说明<input name="adjudication" value="DM 裁定检定" required maxlength="160"></label>
           <label>结算方式<select name="resolution"><option value="CHECK_RESOLVED">掷骰检定</option><option value="PASSIVE_CHECK_RESOLVED">被动检定（不掷检定骰）</option></select></label>
           <label hidden>历史检定题材<select name="subject" disabled><option value="GENERAL">一般历史</option><option value="STONEWORK_ORIGIN">辨认石工作品来历</option></select></label>
@@ -323,7 +339,7 @@
           </div>
         </section>
         <div id="domain-combat-summary" aria-live="polite"></div>
-        <section id="domain-pending-section" aria-labelledby="domain-pending-heading"><h3 id="domain-pending-heading">下一步与反应</h3><div id="domain-pending" aria-live="polite"></div></section>
+        <section id="domain-pending-section" aria-labelledby="domain-pending-heading" tabindex="-1"><h3 id="domain-pending-heading">下一步与反应</h3><div id="domain-pending" aria-live="polite"></div></section>
         <div class="columns">
           <form id="domain-combat">
             <h3>战斗与探索行动</h3>
@@ -360,7 +376,7 @@
             <label>武器<select name="itemId" class="equipment-choice" data-optional></select></label>
             <label>空手<select name="hand" required><option value="">请选择</option><option value="MAIN_HAND">主手</option><option value="OFF_HAND">副手</option></select></label>
             <label>擒抱关系<select name="grappleKey" data-placeholder="请选择擒抱关系" required></select></label>
-            <label>挣脱检定<select name="escapeSkill" required><option value="">请选择检定</option><option value="ATHLETICS">力量（运动）</option><option value="ACROBATICS">敏捷（杂技）</option></select></label>
+            <label>挣脱检定<select name="escapeSkill" required><option value="">请选择检定</option><option value="ATHLETICS">力量（运动）</option><option value="ACROBATICS">敏捷（体操）</option></select></label>
             <label>目的格 X<input name="x" type="number" min="0" max="10000" value="1"></label>
             <label>目的格 Y<input name="y" type="number" min="0" max="10000" value="0"></label>
             <label>可选连续路径（每行一格，X,Y）<textarea name="path" rows="2"></textarea></label>
@@ -393,16 +409,17 @@
             <button>宣告施法</button>
           </form>
           <form id="domain-monster">
-            <h3>怪物动作与恢复</h3>
+            <h3 tabindex="-1">怪物动作与恢复</h3>
+            <p id="domain-monster-note" role="status"></p>
             <label>战斗<select name="combatId" class="combat-choice" required></select></label>
             <label>怪物<select name="actorId" class="monster-choice" required></select></label>
-            <label>操作<select name="kind"><option value="MONSTER_BREATH">锥形吐息</option><option value="MONSTER_ATTACK">武器攻击</option><option value="BEGIN_MONSTER_REST">开始休息</option><option value="COMPLETE_MONSTER_REST">完成休息</option></select></label>
+            <label>操作<select name="kind"><option value="MONSTER_ATTACK">武器攻击</option><option value="MONSTER_BREATH">锥形吐息</option><option value="BEGIN_MONSTER_REST">开始休息</option><option value="COMPLETE_MONSTER_REST">完成休息</option></select></label>
             <label>怪物攻击<select name="attackAction" required></select></label>
             <label>攻击目标<select name="targetId" data-placeholder="请选择目标" required></select></label>
             <label>吐息动作<select name="breathAction" class="breath-choice"></select></label>
             <label>方向<select name="direction"><option value="0">东</option><option value="1">东南</option><option value="2">南</option><option value="3">西南</option><option value="4">西</option><option value="5">西北</option><option value="6">北</option><option value="7">东北</option></select></label>
             <label>休息类型<select name="restKind"><option value="SHORT">短休</option><option value="LONG">长休</option></select></label>
-            <button>应用怪物操作</button>
+            <button aria-describedby="domain-monster-note">执行怪物攻击</button>
           </form>
           <form id="domain-observation-cell">
             <h3>格位的躲藏、视线和掩护</h3>

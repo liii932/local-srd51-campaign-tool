@@ -31,6 +31,7 @@ REQUIRED_WEB = {
     "WEB-INF/web.xml", "WEB-INF/storage.html", "WEB-INF/player.html",
     "host/assets/host-storage.js", "host/assets/host-storage.css",
     "host/assets/host-command-line.js", "host/assets/host-combat-map.js", "host/assets/host-combat-map.css",
+    "host/assets/host-campaign-pack.js",
     "host/assets/host-player-participation.js", "host/assets/host-player-participation.css",
     "host/assets/local-invite-qr.js", "player/assets/player.js", "player/assets/player.css",
 }
@@ -43,7 +44,7 @@ REQUIRED_CLASSES = {
     "service/Schema2InitialCharacterPlanService$InitialPlan", "service/Schema2InitialCharacterPlanService$Plan",
     "service/storage/BundledCampaignRules", "service/storage/CampaignCodec",
     "service/storage/CampaignDomainCodec", "service/storage/CampaignRuleContext",
-    "service/storage/CampaignRuleSupport", "service/storage/CampaignStorageService",
+    "service/storage/CampaignRuleSupport", "service/storage/CampaignStorageService", "service/storage/CampaignPack",
     "service/storage/LocalRuleLibrary", "service/storage/PlayerGatewayService",
     "service/storage/PlayerCampaignProjection", "service/storage/PlayerCandidateFactory",
 }
@@ -88,7 +89,7 @@ FORBIDDEN_LEGACY = re.compile(
 )
 SENSITIVE_PATH = re.compile(
     r"(^|/)(?:\.git|\.env(?:\.[^/]+)?|\.agents|\.codex|test-classes|fixtures|logs?|backups?|saves?|evidence"
-    r"|server\.xml|context\.xml|root\.xml|setenv\.[^/]+|credentials?\.[^/]+|secrets?\.[^/]+)(/|$)"
+    r"|private|module-references|server\.xml|context\.xml|root\.xml|setenv\.[^/]+|credentials?\.[^/]+|secrets?\.[^/]+)(/|$)"
     r"|\.(?:sql|p12|pfx|jks|keystore|key|pem|cer|crt|db(?:-journal|-wal|-shm)?|sqlite3?|log|bak|etl|dmp)$"
     r"|(?-i:Test|IT|TestProcess|LoopLauncher)(?:\$[^/]*)?\.class$",
     re.IGNORECASE,
@@ -171,6 +172,7 @@ def source_inputs(archive: ZipFile, files: set[str], jars: set[str]) -> set[str]
     require({name for name in files if name.startswith(RULES)} == required_rules | {MANIFEST},
             "unexpected rule artifacts")
     require(CLASSES + "storage/campaign-schema.json" in files, "missing SQLite structure declaration")
+    require(CLASSES + "campaign-packs/phandelver-kennel.json" in files, "missing bundled campaign pack")
     for name, path in sorted((source_resources | web_resources).items()):
         require(name in files and archive.read(name) == path.read_bytes(), f"source bytes differ for {name}")
     source_root = ROOT / "src/main/java"

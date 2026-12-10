@@ -49,6 +49,58 @@ class StorageHttpIntegrationTest {
             .connectTimeout(Duration.ofSeconds(5)).build();
     private JsonObject state;
 
+    @Test void campaignPackHttpUsesProtectedDistinctLoadAndUploadRoutes() throws Exception {
+        BundledRuleTestProcess.runPackagedRules(temporary, CampaignPackHttpProbe.class, temporary.resolve("pack-store").toString());
+    }
+
+    public static final class CampaignPackHttpProbe {
+        public static void main(String[] args) throws Exception {
+            new StorageHttpIntegrationTest().verifyCampaignPackHttp(Path.of(args[0]));
+        }
+    }
+
+    private void verifyCampaignPackHttp(Path root) throws Exception {
+        byte[] pack;
+        try (var input = getClass().getResourceAsStream("/campaign-packs/phandelver-kennel.json")) {
+            assertNotNull(input);
+            pack = input.readAllBytes();
+        }
+        try (StorageLoopLauncher ignored = StorageLoopLauncher.start(root)) {
+            refresh();
+            var unknown = fields("packKey", "../phandelver-kennel");
+            assertError(command("pack-load", unknown), 409, "CAMPAIGN_PACK_UNAVAILABLE");
+            var wrongSha = ruleHeaders("pack-upload", fields("fileSha256", "0".repeat(64)), UUID.randomUUID().toString());
+            assertError(upload("pack-upload", pack, wrongSha), 400, "INVALID_REQUEST_DIGEST");
+            byte[] badPack = "{\"format\":1,\"path\":\"../run.db\"}".getBytes(StandardCharsets.UTF_8);
+            var badHeaders = ruleHeaders("pack-upload", fields("fileSha256", CampaignJson.sha256(badPack)), UUID.randomUUID().toString());
+            assertError(upload("pack-upload", badPack, badHeaders), 400, "INVALID_CAMPAIGN_PACK");
+            refresh();
+            assertTrue(state.getAsJsonArray("savedCampaigns").isEmpty());
+
+            var key = fields("packKey", "phandelver-kennel");
+            fieldsCommand("pack-load", key);
+            String first = campaign().get("campaignId").getAsString();
+            assertEquals(4, domainState().getAsJsonArray("characters").size());
+            assertEquals(1, state.getAsJsonArray("savedCampaigns").size());
+            assertError(command("pack-load", key), 409, "RUN_EXISTS");
+            assertError(command("domain", fields("action", "adjudicated-check", "payload", "{}")), 409, "PROPOSAL_COMMAND_REQUIRED");
+            assertError(command("domain", fields("action", "proposal-link-check", "payload", "{}")), 409, "PROPOSAL_COMMAND_REQUIRED");
+            refresh();
+            assertEquals(first, campaign().get("campaignId").getAsString());
+            fieldsCommand("end", Map.of());
+
+            var headers = ruleHeaders("pack-upload", fields("fileSha256", CampaignJson.sha256(pack)), UUID.randomUUID().toString());
+            headers.put("Prefer", "return=minimal");
+            var uploaded = upload("pack-upload", pack, headers);
+            assertEquals(204, uploaded.statusCode(), uploaded.body());
+            assertEquals("", uploaded.body());
+            assertEquals("return=minimal", uploaded.headers().firstValue("Preference-Applied").orElseThrow());
+            refresh();
+            assertNotEquals(first, campaign().get("campaignId").getAsString());
+            assertEquals(4, domainState().getAsJsonArray("characters").size());
+        }
+    }
+
     @Test void damagedBundledCandidateIsListedButRejectedBeforeAnyRuleLibraryWrite() throws Exception {
         BundledRuleTestProcess.run(temporary, "srd51-runtime", new byte[] {0}, BundledCandidateProbe.class,
                 temporary.resolve("private-store").toString());

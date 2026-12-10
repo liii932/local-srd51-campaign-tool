@@ -353,7 +353,8 @@ public final class CampaignRuleContext {
             if (row.enabled() && row.entry() instanceof MonsterActionEntry action && action.actionProfile().attackProfile() != null) {
                 var profile = action.actionProfile().attackProfile();
                 monsterAttacks.computeIfAbsent(action.identity().rule(), ignored -> new ArrayList<>())
-                        .add(new MonsterAttackChoice(action.identity(), action.actionProfile().displayName(), profile.reachFeet(),
+                        .add(new MonsterAttackChoice(action.identity(),
+                                CampaignRuleLabels.name(action.identity(), action.actionProfile().displayName()), profile.reachFeet(),
                                 profile.normalRangeFeet(), profile.longRangeFeet()));
             }
         }
@@ -386,8 +387,10 @@ public final class CampaignRuleContext {
             boolean directResourceSpend = executable && definition instanceof ResourceDefinition
                     && !secondWindResources.contains(row.identity()) && !surgeResource.equals(row.identity())
                     && !Schema2FeatureSupport.isClericChannelDivinityResource(row.identity());
-            catalog.add(new CatalogEntry(row.identity().moduleKey(), row.identity().ruleType(),
-                    row.identity().ruleKey(), definition.displayName(), row.enabled(), executable, description(definition),
+            var identity = row.identity();
+            catalog.add(new CatalogEntry(identity.moduleKey(), identity.ruleType(), identity.ruleKey(),
+                    CampaignRuleLabels.name(identity, definition.displayName()), row.enabled(), executable,
+                    CampaignRuleLabels.description(identity, description(definition)),
                     proficiency == null ? null : proficiency.abilityKey(), proficiency == null ? null : proficiency.category().name(),
                     definition instanceof CheckDefinition check ? check.allowAlternateSkillAbility() : null,
                     definition instanceof CharacterSourceDefinition source ? source.parentRace() : null,
@@ -402,19 +405,19 @@ public final class CampaignRuleContext {
         }
         return new Metadata("SRD 5.1 finite current-application rules", "FINITE_APPLICATION_SCHEMA_2",
                 interpretation(), binding, catalog, rogueCreation, List.of(
-                    "Standard-array application characters; racial ability increases and full racial traits are unavailable.",
-                    "Class levels depend on the frozen progression: Fighter up to 6, Rogue up to 2, Life-domain cleric up to 2 and Wizard up to 5.",
-                    "A fighter choosing Defense gains +1 AC while wearing armor. From level 2, Action Surge grants one additional action on the fighter's turn per completed short or long rest.",
-                    "An acquired Fighter Extra Attack allows up to two weapon attacks within the Attack action on that fighter's turn.",
-                    "An acquired Fighter Second Wind spends its own use as a bonus action on that fighter's active turn and heals 1d10 plus Fighter level.",
-                    "Background sources currently grant languages/tools, without background skills, features or starting gear.",
-                    "Unimplemented fighter features and Evocation Savant are catalog options. Grappler is blocked acquisition metadata.",
-                    "Fire Bolt and Sacred Flame are executable class cantrips. Other cantrip options are recorded as known.",
-                    "Bless, Cure Wounds, Shield, Counterspell and Burning Hands have bounded leveled casting consumers. An Evocation wizard with Sculpt Spells can protect up to two other visible creatures from a first-level Burning Hands.",
-                    "At level 2 a single-class Life cleric gains Turn Undead and Preserve Life, sharing one Channel Divinity use per completed short or long rest.",
-                    "Multiclass growth acquisition does not authorize combined-caster slot semantics or unsupported multiclass casting.",
-                    "Wolf and Hell Hound bites, Hell Hound Fire Breath, Skeleton and Goblin weapons use frozen monster actions. A Goblin with Nimble Escape can hide or disengage as a bonus action.",
-                    "The antimagic area and direct vital effects are explicit DM house rules."));
+                    "规则角色使用标准属性数组，种族能力值提升及完整种族特质暂未实现。",
+                    "职业等级依冻结成长表而定。战士最高 6 级，游荡者和生命领域牧师最高 2 级，法师最高 5 级。",
+                    "选择防御风格的战士穿甲时防护等级 +1。2 级起每次短休或长休后可发动一次动作如潮，在自己的回合额外获得一次普通动作。",
+                    "获得额外攻击的战士在本人回合执行攻击动作时，可以进行至多两次武器攻击。",
+                    "获得回气的战士可在本人回合用附赠动作消耗一次回气次数，恢复 1d10 + 战士等级的生命值。",
+                    "背景目前授予语言和工具熟练。背景技能、特性及起始装备暂未实现。",
+                    "尚未实现的战士特性和塑能学者仅列于目录。擒抱者专长暂不可取得。",
+                    "火焰箭和圣火术可实际施放；其他戏法选项只记录为已知。",
+                    "祝福术、疗伤术、护盾术、法术反制和燃烧之手支持有限的有环施法。拥有法术塑形的塑能法师可保护至多两个其他可见生物免受一环燃烧之手伤害。",
+                    "单职生命领域牧师 2 级获得驱散亡灵和维持生命。两者共享一次引导神力，每次短休或长休后恢复。",
+                    "多职业成长暂未实现合并法术位或其他多职业施法规则。",
+                    "狼与地狱犬的啃咬、地狱犬的火焰吐息和骷髅与地精的武器使用冻结怪物动作。拥有灵巧逃脱的地精可用附赠动作躲藏或撤离。",
+                    "反魔法区域和直接生命效果属于 DM 明确启用的家规。"));
     }
 
     private static String description(Definition value) {
@@ -446,8 +449,8 @@ public final class CampaignRuleContext {
             case EnvironmentDefinition d -> d.description();
             case MonsterDefinition d -> d.description();
             case LanguageSetDefinition ignored -> "Finite language candidates; grants retain their exact source slots.";
-            case ToolSetDefinition ignored -> "Finite tool candidates; grants retain their exact source slots.";
-            case ProficiencySetDefinition ignored -> "Finite class proficiency candidates; the growth consumer checks exact choices.";
+            case ToolSetDefinition ignored -> "此工具选项集合用于授予工具熟练，授予记录保留准确来源。";
+            case ProficiencySetDefinition ignored -> "此职业熟练选项集合用于角色成长，服务器核对实际选择。";
         };
     }
 }

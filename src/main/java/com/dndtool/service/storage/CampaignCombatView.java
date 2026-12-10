@@ -1,6 +1,7 @@
 package com.dndtool.service.storage;
 
 import com.dndtool.module.composition.ProductionSchema2Projection;
+import com.dndtool.module.composition.Schema2CompositionKernel.EntryIdentity;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CombatRules;
@@ -118,6 +119,22 @@ final class CampaignCombatView {
                 targets.add(defender.characterId());
         }
         return List.copyOf(targets);
+    }
+
+    record MonsterAttackChoice(EntryIdentity action, List<UUID> targets) { }
+
+    static List<MonsterAttackChoice> monsterAttackChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle,
+            CampaignRuleContext.Metadata metadata) {
+        if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return List.of();
+        var monster = battle.monsters().stream().filter(candidate -> candidate.monsterId().equals(battle.activeActor()))
+                .findFirst().orElse(null);
+        if (monster == null) return List.of();
+        var rules = new Schema2CombatRules();
+        return metadata.catalog().stream().flatMap(entry -> entry.monsterAttacks().stream())
+                .map(CampaignRuleContext.MonsterAttackChoice::action)
+                .filter(action -> action.rule().equals(monster.monster()))
+                .map(action -> new MonsterAttackChoice(action, rules.monsterAttackTargets(roster, battle, action)))
+                .toList();
     }
 
     static boolean actionSurgeAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {

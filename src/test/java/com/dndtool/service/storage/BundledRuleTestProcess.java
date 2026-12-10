@@ -14,11 +14,12 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Starts the application in a fresh JVM with one bundled rules resource absent or replaced. */
+/** Starts the application in a fresh JVM with explicit bundled rules resource selection. */
 public final class BundledRuleTestProcess {
     private BundledRuleTestProcess() { }
 
@@ -29,18 +30,40 @@ public final class BundledRuleTestProcess {
 
     static void runWithResource(Path temporary, String resource, byte[] replacement, Class<?> worker,
                                 String... arguments) throws Exception {
-        Path output = temporary.resolve("bundled-rule-child.txt");
         Path override = temporary.resolve("replacement-resource");
         if (replacement != null) Files.write(override, replacement);
-        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "--enable-native-access=ALL-UNNAMED", "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"),
-                "-cp", classpath, BundledRuleTestProcess.class.getName(), resource,
+        var command = new ArrayList<>(List.of(BundledRuleTestProcess.class.getName(), resource,
                 replacement == null ? "" : override.toString(), worker.getName()));
         command.addAll(List.of(arguments));
+        runWorker(temporary, classpath(), command, 60);
+    }
+
+    public static void runPackagedRules(Path temporary, Class<?> worker, String... arguments) throws Exception {
+        // Surefire places fixed test rule ZIPs and their manifest ahead of the application output.
+        String packagedClasspath = Arrays.stream(classpath().split(Pattern.quote(File.pathSeparator)))
+                .filter(entry -> !Path.of(entry).endsWith(Path.of("src", "test", "fixtures", "application-rules"))
+                        && !Path.of(entry).endsWith(Path.of("target", "fixture-rule-manifest")))
+                .collect(Collectors.joining(File.pathSeparator));
+        var command = new ArrayList<>(List.of(worker.getName()));
+        command.addAll(List.of(arguments));
+        runWorker(temporary, packagedClasspath, command, 180);
+    }
+
+    private static String classpath() {
+        return System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+    }
+
+    private static void runWorker(Path temporary, String classpath, List<String> entry, long timeoutSeconds) throws Exception {
+        Path output = temporary.resolve("bundled-rule-child.txt");
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "--enable-native-access=ALL-UNNAMED", "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir")));
+        String sqliteTemporary = System.getProperty("org.sqlite.tmpdir");
+        if (sqliteTemporary != null) command.add("-Dorg.sqlite.tmpdir=" + sqliteTemporary);
+        command.addAll(List.of("-cp", classpath));
+        command.addAll(entry);
         var process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
-            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "Bundled-rule test worker did not complete");
+            assertTrue(process.waitFor(timeoutSeconds, TimeUnit.SECONDS), "Bundled-rule test worker did not complete");
             assertEquals(0, process.exitValue(), Files.readString(output));
         } finally {
             if (process.isAlive()) {

@@ -182,7 +182,7 @@ async function main() {
       report.checks.push('IDLE root contains only exact known browser fixture names; baseline file identities and bytes retained');
       await selectStandardRules(page);
       await form('storage-create').locator('[name="name"]').fill(fixtureName);
-      await action('create', () => form('storage-create').getByRole('button', { name: '创建战役', exact: true }).click());
+      await action('create', () => form('storage-create').getByRole('button', { name: '开始新战役', exact: true }).click());
       const created = await state();
       assert.equal(created.campaign.name, fixtureName);
       fixture = { schema: 2, origin: ORIGIN, kind, name: fixtureName, runId: created.storage.runId,

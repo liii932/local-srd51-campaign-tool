@@ -54,6 +54,7 @@ public final class CampaignStorageService implements AutoCloseable {
     private record VerifiedState(Snapshot snapshot, long revision, CampaignDomainRepository.Projection projection) { }
     private record VerifiedRun(Control control, List<SaveReceipt> saves) { }
     private record DomainCommit(CampaignView view, VerifiedState verified) { }
+    private record SavePreparation(SaveReceipt receipt, Snapshot source, byte[] bytes) { }
     private final Path root, runs, saves;
     private final FileChannel instanceChannel;
     private final FileLock instanceLock;
@@ -180,6 +181,16 @@ public final class CampaignStorageService implements AutoCloseable {
         return initialize(new Snapshot(newId(), name, CampaignDomainData.State.initial(rules)));
     }
 
+    public synchronized CampaignView loadBundledPack(String packKey) {
+        ensureIdle();
+        return initialize(CampaignPack.instantiate(CampaignPack.bundled(packKey)));
+    }
+
+    public synchronized CampaignView loadPack(byte[] bytes) {
+        ensureIdle();
+        return initialize(CampaignPack.instantiate(bytes));
+    }
+
     public synchronized CampaignRuleContext.Metadata previewRules(List<StoredMember> members) {
         ensureOpen(); return prepareRules(members).metadata();
     }
@@ -224,39 +235,36 @@ public final class CampaignStorageService implements AutoCloseable {
         Path target = saves.resolve(document.fileKey() + ".json"), temporary = saves.resolve(document.fileKey() + ".tmp");
         try {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                if (matchesImportedCandidate(target, bytes, document)) removeVerifiedImportStaging(temporary, bytes, document);
+                if (matchesImportedCandidate(target, bytes)) removeVerifiedImportStaging(temporary, bytes);
                 // Cleanup acknowledges an existing artifact; it never claims a second import succeeded.
                 throw new StorageException("FILE_CONFLICT", "A saved file already owns this portable file identity");
             }
-            if (Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) {
-                verifyImportedCandidate(temporary, bytes, document);
-            } else writeNewForced(temporary, bytes);
-            verifyImportedCandidate(temporary, bytes, document); faults.at(Boundary.AFTER_IMPORT_TEMP);
+            if (!Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) writeNewForced(temporary, bytes);
+            verifyImportedCandidate(temporary, bytes); faults.at(Boundary.AFTER_IMPORT_TEMP);
             try { Files.createLink(target, temporary); }
             catch (FileAlreadyExistsException e) { throw new StorageException("FILE_CONFLICT", "A saved file already owns this portable file identity", e); }
             forceDirectory(saves);
-            verifyImportedCandidate(target, bytes, document); faults.at(Boundary.AFTER_IMPORT_PUBLISH);
+            verifyImportedCandidate(target, bytes); faults.at(Boundary.AFTER_IMPORT_PUBLISH);
             // Only the exact, independently verified staging file belongs to this import.
-            verifyImportedCandidate(temporary, bytes, document); Files.delete(temporary); forceDirectory(saves);
+            verifyImportedCandidate(temporary, bytes); Files.delete(temporary); forceDirectory(saves);
             return new ImportResult(document.fileKey(), document.snapshot().name(), document.snapshot().history().size(), CampaignJson.sha256(bytes));
         } catch (IOException e) { throw io("Import did not complete; any published file or exact staging material was retained", e); }
     }
 
-    private void verifyImportedCandidate(Path path, byte[] bytes, Document expected) throws IOException {
-        byte[] actual = readBounded(path);
-        if (!Arrays.equals(bytes, actual) || !expected.equals(codec.decode(actual))) throw new StorageException("FILE_CONFLICT", "Existing import staging bytes belong to another file");
+    private static void verifyImportedCandidate(Path path, byte[] bytes) throws IOException {
+        if (!Arrays.equals(bytes, readBounded(path))) throw new StorageException("FILE_CONFLICT", "Existing import staging bytes belong to another file");
     }
 
-    private boolean matchesImportedCandidate(Path path, byte[] bytes, Document expected) throws IOException {
+    // These comparisons use the exact bytes already decoded and validated in this operation.
+    private static boolean matchesImportedCandidate(Path path, byte[] bytes) throws IOException {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false;
         BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!attributes.isRegularFile() || attributes.isSymbolicLink() || attributes.size() != bytes.length) return false;
-        byte[] actual = readBounded(path);
-        return Arrays.equals(bytes, actual) && expected.equals(codec.decode(actual));
+        return Arrays.equals(bytes, readBounded(path));
     }
 
-    private void removeVerifiedImportStaging(Path temporary, byte[] bytes, Document expected) throws IOException {
-        if (matchesImportedCandidate(temporary, bytes, expected)) { Files.delete(temporary); forceDirectory(saves); }
+    private void removeVerifiedImportStaging(Path temporary, byte[] bytes) throws IOException {
+        if (matchesImportedCandidate(temporary, bytes)) { Files.delete(temporary); forceDirectory(saves); }
     }
 
     /** Removes one managed save only after all local run references have been resolved. */
@@ -267,7 +275,7 @@ public final class CampaignStorageService implements AutoCloseable {
             byte[] bytes = readBounded(file); Document document = codec.decode(bytes);
             if (!document.fileKey().equals(fileKey)) throw new StorageException("INVALID_FILE", "Filename differs from the portable file identity");
             // Remove the verified staging name first: interruption must retain the complete artifact.
-            removeVerifiedImportStaging(saves.resolve(fileKey + ".tmp"), bytes, document);
+            removeVerifiedImportStaging(saves.resolve(fileKey + ".tmp"), bytes);
             Files.delete(file); forceDirectory(saves);
         } catch (IOException e) { throw io("Cannot delete the exact saved file", e); }
     }
@@ -387,6 +395,7 @@ public final class CampaignStorageService implements AutoCloseable {
 
     private static final Set<String> PREPARATION_FILES = Set.of("run.lock", "input.part", "input.json", "allocation.part", "allocation.json");
     private record Preparation(String runId, String inputDigest, String planDigest, int inputLength, Path directory) { }
+    private record PreparedInput(byte[] bytes, Snapshot snapshot) { }
 
     private static Preparation preparation(Path path) {
         String[] pieces = path.getFileName().toString().substring(".prepare-".length()).split("_", -1);
@@ -406,21 +415,25 @@ public final class CampaignStorageService implements AutoCloseable {
     private CampaignView initialize(Snapshot input) {
         StoragePlan plan = catalog.plan(Set.of("runtime"));
         String runId = newId(); byte[] inputBytes = codec.encode(new Document(runId, input));
-        Path directory = runs.resolve(".prepare-" + runId + "_" + CampaignJson.sha256(inputBytes) + "_" + plan.digest() + "_" + inputBytes.length);
+        String inputDigest = CampaignJson.sha256(inputBytes);
+        Path directory = runs.resolve(".prepare-" + runId + "_" + inputDigest + "_" + plan.digest() + "_" + inputBytes.length);
         // Atomic mkdir publishes the complete ownership binding before any preparation byte or DB exists.
         Active preparing = null;
         try {
             createPrivateDirectory(directory); forceDirectory(runs); faults.at(Boundary.AFTER_PREPARATION_DIRECTORY);
             preparing = lockRun(runId, directory, plan); faults.at(Boundary.AFTER_PREPARATION_LOCK);
             writePreparation(directory, "input", inputBytes, Boundary.DURING_INPUT_WRITE); faults.at(Boundary.AFTER_INPUT_WRITE);
-            writePreparation(directory, "allocation", CampaignJson.canonical(allocation(runId, plan, CampaignJson.sha256(inputBytes))), Boundary.DURING_ALLOCATION_WRITE);
+            writePreparation(directory, "allocation", CampaignJson.canonical(allocation(runId, plan, inputDigest)), Boundary.DURING_ALLOCATION_WRITE);
             faults.at(Boundary.AFTER_ALLOCATION_WRITE);
             preparing.close(); preparing = null;
-            publishPreparation(preparation(directory));
+            PreparedInput prepared = publishPreparation(preparation(directory), null);
+            if (!prepared.snapshot().equals(input)) throw new StorageException("STORAGE_INTEGRITY", "Prepared input differs from its source campaign");
             active = lockRun(runId, plan); active.initialInput = input; active.blocked = "PREPARING";
             faults.at(Boundary.AFTER_PREPARATION_PUBLISH);
-            initializeDatabase(input); faults.at(Boundary.AFTER_INIT_COMMIT);
-            verifyActive(); saveInternal(newId(), 0, "INITIAL"); active.blocked = null; return current();
+            initializeDatabase(input, inputDigest); faults.at(Boundary.AFTER_INIT_COMMIT);
+            if (!Arrays.equals(prepared.bytes(), readBounded(active.directory.resolve("input.json"))))
+                throw new StorageException("STORAGE_INTEGRITY", "Published initialization input differs from its verified preparation");
+            verifyActive(prepared.snapshot()); saveInternal(newId(), 0, "INITIAL"); active.blocked = null; return current();
         } catch (IOException e) { if (active != null) active.blocked = "PREPARING"; throw io("Initialization remains available for explicit recovery or exact abandonment", e); }
         catch (RuntimeException e) { if (active != null) active.blocked = "PREPARING"; throw e; }
         finally { if (preparing != null) try { preparing.close(); } catch (IOException e) { throw io("Cannot release preparation lock", e); } }
@@ -441,7 +454,7 @@ public final class CampaignStorageService implements AutoCloseable {
         Files.delete(partial); forceDirectory(directory);
     }
 
-    private void verifyPreparation(Preparation prep) throws IOException {
+    private PreparedInput verifyPreparation(Preparation prep, PreparedInput verified) throws IOException {
         ManagedCampaignFiles.privateDirectory(prep.directory());
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(prep.directory())) {
             for (Path entry : entries) {
@@ -451,18 +464,20 @@ public final class CampaignStorageService implements AutoCloseable {
                 if (entry.getFileName().toString().equals("run.lock") && Files.size(entry) != 0) throw new StorageException("STORAGE_INTEGRITY", "Preparation lock contains unknown material");
             }
         }
-        byte[] full = null;
+        PreparedInput full = null;
         Path input = prep.directory().resolve("input.json"), partial = prep.directory().resolve("input.part");
-        if (Files.exists(input, LinkOption.NOFOLLOW_LINKS)) { full = readBounded(input); validatePreparationInput(prep, full); }
+        if (Files.exists(input, LinkOption.NOFOLLOW_LINKS)) full = validatePreparationInput(prep, readBounded(input), verified);
         if (Files.exists(partial, LinkOption.NOFOLLOW_LINKS)) {
             byte[] bytes = readPreparationPartial(partial);
             if (bytes.length > prep.inputLength()) throw new StorageException("STORAGE_INTEGRITY", "Preparation input is oversized");
-            if (full != null && !prefix(bytes, full)) throw new StorageException("STORAGE_INTEGRITY", "Staged input differs from its complete input");
-            if (bytes.length == prep.inputLength()) { validatePreparationInput(prep, bytes); full = bytes; }
+            if (full != null && !prefix(bytes, full.bytes())) throw new StorageException("STORAGE_INTEGRITY", "Staged input differs from its complete input");
+            if (bytes.length == prep.inputLength()) {
+                if (full == null) full = validatePreparationInput(prep, bytes, verified);
+            }
             else {
                 JsonObject complete = null;
                 try { complete = CampaignJson.read(bytes); } catch (StorageException incomplete) { /* Reserved partial bytes are not an accepted document. */ }
-                if (complete != null) validatePreparationInput(prep, bytes);
+                if (complete != null) throw new StorageException("STORAGE_INTEGRITY", "Preparation input digest differs");
                 byte[] header = ("{\"applicationModel\":\"" + CampaignCodec.APPLICATION_MODEL + "\",").getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 if (!prefix(Arrays.copyOf(bytes, Math.min(bytes.length, header.length)), header)) throw new StorageException("STORAGE_INTEGRITY", "Staged input does not belong to this preparation protocol");
             }
@@ -471,11 +486,12 @@ public final class CampaignStorageService implements AutoCloseable {
             Path path = prep.directory().resolve(name);
             if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue;
             if (full == null) throw new StorageException("STORAGE_INTEGRITY", "Allocation exists before a complete bound input");
-            Snapshot snapshot = codec.decode(full).snapshot(); StoragePlan plan = catalog.plan(Set.of("runtime"));
+            StoragePlan plan = catalog.plan(Set.of("runtime"));
             byte[] expected = CampaignJson.canonical(allocation(prep.runId(), plan, prep.inputDigest()));
             byte[] actual = readPreparationPartial(path);
             if (!(name.endsWith(".part") ? prefix(actual, expected) : Arrays.equals(actual, expected))) throw new StorageException("STORAGE_INTEGRITY", "Allocation differs from its preparation binding");
         }
+        return full;
     }
 
     private static byte[] readPreparationPartial(Path path) throws IOException {
@@ -484,29 +500,29 @@ public final class CampaignStorageService implements AutoCloseable {
         return readBounded(path);
     }
     private static boolean prefix(byte[] candidate, byte[] expected) {
-        return candidate.length <= expected.length && Arrays.equals(candidate, Arrays.copyOf(expected, candidate.length));
+        return candidate.length <= expected.length && Arrays.equals(candidate, 0, candidate.length, expected, 0, candidate.length);
     }
-    private Snapshot validatePreparationInput(Preparation prep, byte[] bytes) {
+    private PreparedInput validatePreparationInput(Preparation prep, byte[] bytes, PreparedInput verified) {
+        if (verified != null && Arrays.equals(bytes, verified.bytes())) return verified;
         if (bytes.length != prep.inputLength() || !CampaignJson.sha256(bytes).equals(prep.inputDigest())) throw new StorageException("STORAGE_INTEGRITY", "Preparation input digest differs");
         Document document = codec.decode(bytes);
         if (!document.fileKey().equals(prep.runId())) throw new StorageException("STORAGE_INTEGRITY", "Preparation input identity differs");
         StoragePlan plan = catalog.plan(Set.of("runtime"));
         if (!plan.digest().equals(prep.planDigest())) throw new StorageException("STORAGE_INTEGRITY", "Preparation plan identity differs");
-        return document.snapshot();
+        return new PreparedInput(bytes, document.snapshot());
     }
-    private void publishPreparation(Preparation prep) throws IOException {
-        verifyPreparation(prep);
+    private PreparedInput publishPreparation(Preparation prep, PreparedInput verified) throws IOException {
+        PreparedInput prepared = verifyPreparation(prep, verified);
         Path input = prep.directory().resolve("input.json"), partial = prep.directory().resolve("input.part");
-        if (!Files.exists(input, LinkOption.NOFOLLOW_LINKS)) {
-            if (!Files.exists(partial, LinkOption.NOFOLLOW_LINKS) || Files.size(partial) != prep.inputLength())
-                throw new StorageException("PREPARATION_INCOMPLETE", "Original input was interrupted; explicitly abandon this exact preparation");
-            validatePreparationInput(prep, readBounded(partial)); Files.createLink(input, partial); forceDirectory(prep.directory());
-        }
-        Snapshot snapshot = validatePreparationInput(prep, readBounded(input));
+        if (prepared == null)
+            throw new StorageException("PREPARATION_INCOMPLETE", "Original input was interrupted; explicitly abandon this exact preparation");
+        boolean publishInput = !Files.exists(input, LinkOption.NOFOLLOW_LINKS);
+        if (publishInput) { Files.createLink(input, partial); forceDirectory(prep.directory()); }
         StoragePlan plan = catalog.plan(Set.of("runtime"));
         Path marker = prep.directory().resolve("allocation.json"), markerPartial = prep.directory().resolve("allocation.part");
         byte[] expected = CampaignJson.canonical(allocation(prep.runId(), plan, prep.inputDigest()));
-        if (!Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+        boolean publishMarker = !Files.exists(marker, LinkOption.NOFOLLOW_LINKS);
+        if (publishMarker) {
             if (Files.exists(markerPartial, LinkOption.NOFOLLOW_LINKS)) { // Exact prefix was verified before any mutation.
                 byte[] bytes = readPreparationPartial(markerPartial);
                 try (FileChannel c = FileChannel.open(markerPartial, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
@@ -516,9 +532,10 @@ public final class CampaignStorageService implements AutoCloseable {
                 Files.createLink(marker, markerPartial); forceDirectory(prep.directory());
             } else writePreparation(prep.directory(), "allocation", expected, Boundary.DURING_ALLOCATION_WRITE);
         }
-        verifyPreparation(prep);
+        if (publishInput || publishMarker) verifyPreparation(prep, prepared);
         Files.deleteIfExists(partial); Files.deleteIfExists(markerPartial); forceDirectory(prep.directory());
         ManagedCampaignFiles.moveDirectory(prep.directory(), runs.resolve(prep.runId())); forceDirectory(runs);
+        return prepared;
     }
 
     private Preparation findPreparation(String runId) throws IOException {
@@ -532,9 +549,9 @@ public final class CampaignStorageService implements AutoCloseable {
     }
 
     private void discardPreparation(Preparation prep) throws IOException {
-        verifyPreparation(prep);
+        PreparedInput prepared = verifyPreparation(prep, null);
         try (Active ownership = lockRun(prep.runId(), prep.directory(), null)) {
-            verifyPreparation(prep);
+            verifyPreparation(prep, prepared);
             // Fixed pre-DB slots only. No recursion; the directory binding survives every interrupted unlink.
             for (String name : List.of("allocation.part", "allocation.json", "input.part", "input.json")) Files.deleteIfExists(prep.directory().resolve(name));
             forceDirectory(prep.directory());
@@ -542,18 +559,25 @@ public final class CampaignStorageService implements AutoCloseable {
         Files.deleteIfExists(prep.directory().resolve("run.lock")); Files.delete(prep.directory()); forceDirectory(runs);
     }
 
-    private void initializeDatabase(Snapshot input) {
+    private void initializeDatabase(Snapshot input, String inputDigest) {
         try {
             Path started = active.directory.resolve("database-started.json");
             if (!Files.exists(started, LinkOption.NOFOLLOW_LINKS)) {
-                writeNewForced(started, CampaignJson.canonical(allocation(active.runId, active.plan, CampaignJson.sha256(readBounded(active.directory.resolve("input.json"))))));
+                if (!CampaignJson.sha256(readBounded(active.directory.resolve("input.json"))).equals(inputDigest))
+                    throw new StorageException("STORAGE_INTEGRITY", "Published initialization input differs from its allocation");
+                writeNewForced(started, CampaignJson.canonical(allocation(active.runId, active.plan, inputDigest)));
                 forceDirectory(active.directory); faults.at(Boundary.AFTER_DATABASE_PREPARATION);
             }
         } catch (IOException e) { throw io("Database preparation did not complete", e); }
         transaction(c -> {
             active.plan.create(c); faults.at(Boundary.AFTER_DDL);
-            repository.initialize(c, new Control(active.runId, input.campaignId(), input.name(), 0, nextEpoch(0), false, false, active.plan.digest()), active.plan.moduleIds(), input);
-            active.plan.verify(c); repository.snapshot(c); return null;
+            var initialControl = new Control(active.runId, input.campaignId(), input.name(), 0, nextEpoch(0), false, false, active.plan.digest());
+            var projection = repository.initialize(c, initialControl, active.plan.moduleIds(), input);
+            active.plan.verify(c);
+            if (!verifiedControl(c).equals(initialControl)) throw new StorageException("STORAGE_INTEGRITY", "Initialized control differs");
+            new CampaignDomainRepository().verify(c, projection);
+            repository.verifyReceipts(c, 0, input.history(), 0);
+            return null;
         }, true);
         try {
             Path completed = active.directory.resolve("initialized.json");
@@ -568,7 +592,10 @@ public final class CampaignStorageService implements AutoCloseable {
         catch (SQLException e) { active.blocked = "INTEGRITY"; throw database(e); }
     }
     private AccessSnapshot accessSnapshot(Connection c) throws SQLException {
-        Snapshot snapshot = verifiedSnapshot(c); Control control = repository.control(c);
+        return accessSnapshot(c, verifiedControl(c));
+    }
+    private AccessSnapshot accessSnapshot(Connection c, Control control) throws SQLException {
+        Snapshot snapshot = verifiedSnapshot(c, control);
         if (control.sealed()) throw new StorageException("RUN_BLOCKED", "The run is sealed");
         return new AccessSnapshot(snapshot, active.runId, control.epoch(), control.revision(), localPlayerControl(c));
     }
@@ -608,7 +635,8 @@ public final class CampaignStorageService implements AutoCloseable {
         if (action == null || supplied == null || guard == null) throw CampaignJson.bad("Missing domain command or guard");
         JsonObject input = supplied.deepCopy();
         DomainCommit accepted = transaction(c -> {
-            AccessSnapshot access = accessSnapshot(c); Snapshot before = access.snapshot(); Control control = repository.control(c);
+            Control control = verifiedControl(c);
+            AccessSnapshot access = accessSnapshot(c, control); Snapshot before = access.snapshot();
             if (control.epoch() != epoch) throw new StorageException("STALE_EPOCH", "Refresh the current Host epoch");
             guard.validate(access);
             CampaignParticipationData.Actor actor = requestedActor == null ? CampaignParticipationCommands.actualActor(before.domains(), action, input) : requestedActor;
@@ -633,7 +661,8 @@ public final class CampaignStorageService implements AutoCloseable {
             var projection = repositoryDomains.project(domains, active.verified.projection());
             repositoryDomains.applyChanges(c, active.plan, active.verified.projection(), projection);
             faults.at(Boundary.AFTER_CHARACTER_UPDATE);
-            repository.acceptCommand(c, requestId, intent, "DOMAIN_COMMAND", expectedRevision, domains.roots().getLast());
+            var root = domains.roots().getLast();
+            repository.acceptCommand(c, requestId, intent, "DOMAIN_COMMAND", expectedRevision, root);
             Control updated = verifiedControl(c);
             var expectedControl = new Control(control.runId(), control.campaignId(), control.name(), expectedRevision + 1,
                     control.epoch(), control.sealed(), control.firstSaved(), control.schemaDigest());
@@ -642,7 +671,8 @@ public final class CampaignStorageService implements AutoCloseable {
             repositoryDomains.verify(c, projection);
             repository.verifyReceipts(c, updated.revision(), after.history(), expectedRevision);
             var verified = new VerifiedState(after, updated.revision(), projection);
-            return new DomainCommit(view(after, updated, result(repository.command(c, requestId), false)), verified);
+            return new DomainCommit(view(after, updated, new CommandResult(requestId, false, updated.revision(),
+                    root.sequence(), root.subjectId().toString())), verified);
         });
         afterBusinessCommit(!accepted.view().lastCommand().replayed());
         active.verified = accepted.verified();
@@ -667,7 +697,7 @@ public final class CampaignStorageService implements AutoCloseable {
             return Optional.of(root);
         } catch (SQLException e) { throw database(e); }
     }
-    private static String domainIntent(long revision, String action, JsonObject input, CampaignParticipationData.Actor actor) {
+    static String domainIntent(long revision, String action, JsonObject input, CampaignParticipationData.Actor actor) {
         return intent("DOMAIN_COMMAND", revision, action, new String(CampaignJson.canonical(input), java.nio.charset.StandardCharsets.UTF_8), CampaignDomainCodec.text(actor));
     }
 
@@ -708,7 +738,8 @@ public final class CampaignStorageService implements AutoCloseable {
     }
 
     private CampaignView view(Connection c) throws SQLException {
-        return view(verifiedSnapshot(c), repository.control(c), null);
+        Control control = verifiedControl(c);
+        return view(verifiedSnapshot(c, control), control, null);
     }
     private static CampaignView view(Snapshot snapshot, Control control, CommandResult command) {
         return new CampaignView(snapshot.campaignId(), snapshot.name(), control.revision(), control.epoch(),
@@ -723,6 +754,7 @@ public final class CampaignStorageService implements AutoCloseable {
         if (state == null) return null;
         Gson json = new GsonBuilder().serializeNulls().disableHtmlEscaping().create(); JsonObject result = new JsonObject();
         var material = state.material().restore();
+        var metadata = material.metadata();
         var equipment = new Schema2CharacterEquipmentRules();
         JsonArray characters = new JsonArray();
         for (var c : state.characters()) {
@@ -752,6 +784,7 @@ public final class CampaignStorageService implements AutoCloseable {
                 view.add("turnBudgets", budgets);
                 view.add("weaponTargets", json.toJsonTree(CampaignCombatView.weaponTargets(battle)));
                 if (CampaignSpaceData.Ref.scene(battle.combatId()).equals(state.space().focus().space())) {
+                    view.add("monsterAttackChoices", json.toJsonTree(CampaignCombatView.monsterAttackChoices(roster, battle, metadata)));
                     view.addProperty("withdrawAvailable", CampaignCombatView.withdrawAvailable(roster, battle));
                     view.addProperty("actionSurgeAvailable", CampaignCombatView.actionSurgeAvailable(roster, battle));
                     view.addProperty("turnUndeadAvailable", CampaignCombatView.turnUndeadAvailable(roster, battle));
@@ -785,7 +818,7 @@ public final class CampaignStorageService implements AutoCloseable {
         }
         result.add("deadlines", deadlines);
         result.add("participation", json.toJsonTree(state.participation()));
-        result.add("rules", json.toJsonTree(material.metadata())); return result;
+        result.add("rules", json.toJsonTree(metadata)); return result;
     }
 
     private Control verifiedControl(Connection c) throws SQLException {
@@ -794,7 +827,9 @@ public final class CampaignStorageService implements AutoCloseable {
         return control;
     }
     private Snapshot verifiedSnapshot(Connection c) throws SQLException {
-        Control control = verifiedControl(c);
+        return verifiedSnapshot(c, verifiedControl(c));
+    }
+    private Snapshot verifiedSnapshot(Connection c, Control control) throws SQLException {
         var retained = active.verified;
         var repositoryDomains = new CampaignDomainRepository();
         if (retained != null) {
@@ -864,41 +899,51 @@ public final class CampaignStorageService implements AutoCloseable {
     // Saving, recovery and the filesystem/transaction boundary are below; no leaf commits.
     private SaveResult saveInternal(String requestId, long expectedRevision, String purpose) {
         String saveIntent = intent("SAVE_" + purpose, expectedRevision);
-        SaveReceipt receipt = transaction(c -> {
-            Snapshot snapshot = verifiedSnapshot(c); Control control = repository.control(c);
+        SavePreparation prepared = transaction(c -> {
+            Control control = verifiedControl(c); Snapshot snapshot = verifiedSnapshot(c, control);
             if (repository.command(c, requestId) != null) throw new StorageException("IDEMPOTENCY_CONFLICT", "Request UUID is already a business command");
             List<SaveReceipt> receipts = repository.saves(c);
             SaveReceipt existing = receipts.stream().filter(s -> s.requestId().equals(requestId)).findFirst().orElse(null);
             if (existing != null) {
                 if (!existing.intent().equals(saveIntent) || !existing.purpose().equals(purpose)) throw new StorageException("IDEMPOTENCY_CONFLICT", "Save request UUID is bound to another intent");
-                return existing;
+                return new SavePreparation(existing, snapshot, null);
             }
             if (control.sealed()) throw new StorageException("RUN_SEALED", "The run is sealed");
             if (control.revision() != expectedRevision) throw new StorageException("STALE_REVISION", "Refresh the campaign revision");
             if (receipts.stream().anyMatch(s -> !s.accepted())) throw new StorageException("SAVE_PENDING", "Resume the exact pending save request UUID");
             String fileKey = newId(); byte[] bytes = codec.encode(new Document(fileKey, snapshot));
             SaveReceipt result = new SaveReceipt(requestId, saveIntent, fileKey, expectedRevision, CampaignJson.sha256(bytes), bytes.length, purpose, false);
-            repository.registerSave(c, result); return result;
+            repository.registerSave(c, result); return new SavePreparation(result, snapshot, bytes);
         });
+        SaveReceipt receipt = prepared.receipt();
         if (receipt.accepted()) { verifyActive(); active.blocked = null; return new SaveResult(receipt.fileKey(), receipt.revision(), receipt.rawDigest()); }
         active.blocked = "SAVE";
         try {
             faults.at(Boundary.AFTER_P0);
             Snapshot source;
             try (Connection c = connect(active.database)) {
-                source = verifiedSnapshot(c);
-                if (repository.control(c).revision() != receipt.revision()) throw new StorageException("STORAGE_INTEGRITY", "Pending save source revision changed");
+                c.setAutoCommit(false);
+                Control control = verifiedControl(c); source = verifiedSnapshot(c, control);
+                if (control.revision() != receipt.revision() || !prepared.source().equals(source))
+                    throw new StorageException("STORAGE_INTEGRITY", "Pending save source differs from its exact P0 intent");
             }
-            byte[] bytes = codec.encode(new Document(receipt.fileKey(), source));
-            if (bytes.length != receipt.byteSize() || !CampaignJson.sha256(bytes).equals(receipt.rawDigest())) throw new StorageException("STORAGE_INTEGRITY", "Pending save source differs from its exact P0 intent");
+            byte[] bytes = prepared.bytes();
+            if (bytes == null) {
+                bytes = codec.encode(new Document(receipt.fileKey(), source));
+                if (bytes.length != receipt.byteSize() || !CampaignJson.sha256(bytes).equals(receipt.rawDigest()))
+                    throw new StorageException("STORAGE_INTEGRITY", "Pending save source differs from its exact P0 intent");
+            }
             Path target = saves.resolve(receipt.fileKey() + ".json"), temporary = saves.resolve(receipt.fileKey() + ".tmp");
             if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 if (Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) {
                     rejectUnsafeFile(temporary, false);
                     if (!Arrays.equals(readBounded(temporary), bytes)) { Files.delete(temporary); forceDirectory(saves); }
                 }
-                if (!Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) writeNewForced(temporary, bytes);
-                verifyCandidate(temporary, receipt, source); faults.at(Boundary.AFTER_TEMP);
+                if (!Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) {
+                    writeNewForced(temporary, bytes);
+                    if (!Arrays.equals(readBounded(temporary), bytes)) throw new StorageException("STORAGE_INTEGRITY", "Staged bytes differ from the registered save");
+                }
+                faults.at(Boundary.AFTER_TEMP);
                 // Creating a same-directory hard link is atomic and fails if any target already exists.
                 // ATOMIC_MOVE is deliberately not used: POSIX providers may replace an existing target.
                 Files.createLink(target, temporary); forceDirectory(saves);
@@ -910,8 +955,8 @@ public final class CampaignStorageService implements AutoCloseable {
                 Files.delete(temporary); forceDirectory(saves);
             }
             transaction(c -> {
-                Snapshot current = verifiedSnapshot(c);
-                if (repository.control(c).revision() != receipt.revision() || !source.equals(current)) throw new StorageException("STORAGE_INTEGRITY", "P3 source is not the exact P0 source");
+                Control control = verifiedControl(c); Snapshot current = verifiedSnapshot(c, control);
+                if (control.revision() != receipt.revision() || !source.equals(current)) throw new StorageException("STORAGE_INTEGRITY", "P3 source is not the exact P0 source");
                 repository.acceptSave(c, requestId, purpose.equals("FINAL")); faults.at(Boundary.BEFORE_P3_COMMIT); return null;
             });
             faults.at(Boundary.AFTER_P3_COMMIT); active.blocked = null;
@@ -938,10 +983,11 @@ public final class CampaignStorageService implements AutoCloseable {
         if (active != null && (!active.runId.equals(runId) || active.blocked == null)) throw new StorageException("RUN_EXISTS", "Another run already owns this Host");
         try {
             Preparation preparation = findPreparation(runId);
+            PreparedInput prepared = null;
             if (preparation != null) {
-                verifyPreparation(preparation);
-                try (Active ownership = lockRun(runId, preparation.directory(), null)) { verifyPreparation(preparation); }
-                publishPreparation(preparation);
+                prepared = verifyPreparation(preparation, null);
+                try (Active ownership = lockRun(runId, preparation.directory(), null)) { prepared = verifyPreparation(preparation, prepared); }
+                prepared = publishPreparation(preparation, prepared);
             }
             Path directory = runs.resolve(runId);
             if (Files.exists(runs.resolve(".discard-" + runId), LinkOption.NOFOLLOW_LINKS)
@@ -957,8 +1003,16 @@ public final class CampaignStorageService implements AutoCloseable {
             CampaignJson.fields(marker, "runId", "applicationModel", "storageModel", "planDigest", "inputDigest", "modules");
             if (!CampaignJson.string(marker, "runId").equals(runId) || !CampaignJson.string(marker, "applicationModel").equals(CampaignCodec.APPLICATION_MODEL) || !CampaignJson.string(marker, "storageModel").equals(CampaignCodec.STORAGE_MODEL)) throw new StorageException("UNSUPPORTED_RUN", "Residual run uses another application or storage model");
             byte[] inputBytes = readBounded(directory.resolve("input.json"));
-            if (!CampaignJson.sha256(inputBytes).equals(CampaignJson.string(marker, "inputDigest"))) throw new StorageException("STORAGE_INTEGRITY", "Original initialization input differs from its allocation marker");
-            Snapshot original = codec.decode(inputBytes).snapshot(); StoragePlan plan = catalog.plan(Set.of("runtime"));
+            String inputDigest = CampaignJson.string(marker, "inputDigest");
+            if (!CampaignJson.sha256(inputBytes).equals(inputDigest)) throw new StorageException("STORAGE_INTEGRITY", "Original initialization input differs from its allocation marker");
+            Snapshot original;
+            if (prepared != null && Arrays.equals(inputBytes, prepared.bytes())) original = prepared.snapshot();
+            else {
+                Document document = codec.decode(inputBytes);
+                if (!document.fileKey().equals(runId)) throw new StorageException("STORAGE_INTEGRITY", "Original initialization input identity differs");
+                original = document.snapshot();
+            }
+            StoragePlan plan = catalog.plan(Set.of("runtime"));
             List<String> markedModules = new ArrayList<>();
             for (JsonElement e : CampaignJson.array(marker, "modules")) {
                 if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isString()) throw new StorageException("STORAGE_INTEGRITY", "Invalid marked storage module");
@@ -970,14 +1024,14 @@ public final class CampaignStorageService implements AutoCloseable {
             if (!Files.exists(active.database, LinkOption.NOFOLLOW_LINKS)) {
                 if (Files.exists(directory.resolve("database-started.json"), LinkOption.NOFOLLOW_LINKS) || Files.exists(directory.resolve("initialized.json"), LinkOption.NOFOLLOW_LINKS))
                     throw new StorageException("STORAGE_INTEGRITY", "Residual database is missing after database preparation; committed progress cannot be replaced");
-                initializeDatabase(original);
+                initializeDatabase(original, inputDigest);
             } else {
                 rejectUnsafeFile(active.database, false);
                 boolean empty;
                 try (Connection c = connect(active.database); Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")) { r.next(); empty = r.getLong(1) == 0; }
                 if (empty) {
                     if (Files.exists(directory.resolve("initialized.json"), LinkOption.NOFOLLOW_LINKS)) throw new StorageException("STORAGE_INTEGRITY", "A committed initialization has lost its schema");
-                    initializeDatabase(original); // exact marked original input only; partial schemas never enter this branch
+                    initializeDatabase(original, inputDigest); // exact marked original input only; partial schemas never enter this branch
                 }
             }
             VerifiedRun verified = verifyActive(original);
@@ -1022,8 +1076,8 @@ public final class CampaignStorageService implements AutoCloseable {
             try (Connection c = connect(active.database)) {
                 c.setAutoCommit(false);
                 active.plan.verify(c);
-                snapshot = verifiedSnapshot(c);
-                control = repository.control(c);
+                control = verifiedControl(c);
+                snapshot = verifiedSnapshot(c, control);
                 receipts = repository.saves(c);
             }
             // Explicit recovery already verified the original input against its allocation before the cold database read.

@@ -95,7 +95,7 @@ async function main() {
     assert.ok(initial.savedCampaigns.every(save => KNOWN.has(save.name)), 'Refusing saves outside the primary smoke fixture whitelist');
     await selectStandardRules(page);
     await form('storage-create').locator('[name="name"]').fill(NAME);
-    await action('create', () => form('storage-create').getByRole('button', {name: '创建战役', exact: true}).click()); owned = true;
+    await action('create', () => form('storage-create').getByRole('button', {name: '开始新战役', exact: true}).click()); owned = true;
     for (const [name, kind, characterClass] of [['治疗牧师', 'PC', 'class.cleric'], ['持剑战士', 'PC', 'class.fighter']]) {
       await form('domain-create').locator('[name="name"]').fill(name);
       await form('domain-create').locator('[name="kind"]').selectOption(kind);

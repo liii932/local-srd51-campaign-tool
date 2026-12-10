@@ -1,5 +1,7 @@
 package com.dndtool.service.storage;
 
+import com.dndtool.service.Schema2CharacterRuntime;
+import com.dndtool.service.Schema2CharacterRuntime.*;
 import com.google.gson.*;
 import java.nio.file.*;
 import java.time.*;
@@ -106,6 +108,109 @@ class PlayerGatewayServiceTest {
             assertEquals(429,assertThrows(PlayerGatewayException.class,()->gateway.read(session.sessionToken(),null,false)).status());assertEquals(0,gateway.hostState().getAsJsonArray("applications").size());
         }
     }
+
+    @Test void proposalCanLinkOneLaterOwnedCheckAndKeepItsResultWhenTheFileReopens() throws Exception {
+        try (var storage = storage()) {
+            var gateway = new PlayerGatewayService(storage);
+            var invite = host(gateway, storage, "invite", object());
+            var player = approve(gateway, storage, apply(gateway, invite, "甲"), "");
+            var observer = approve(gateway, storage, apply(gateway, invite, "乙"), "");
+            String member = member(player);
+            UUID character = rulesPc(storage, "学徒", member);
+            UUID other = rulesPc(storage, "伙伴", member(observer));
+            PlayerSpaceFixture.placeAtWorld(storage, character, other);
+            String early = roll(storage, character);
+            var first = gateway.post(player.sessionToken(), csrf(player), null, "proposal", object("characterId", character.toString(), "text", "我仔细观察门锁。"), null);
+            String id = playerProposals(first).get(0).getAsJsonObject().get("id").getAsString();
+            var second = gateway.post(player.sessionToken(), csrf(player), null, "proposal", object("characterId", character.toString(), "text", "我检查门的铰链。"), null);
+            String otherProposal = playerProposals(second).get(1).getAsJsonObject().get("id").getAsString();
+            var beforeChecks = storage.accessSnapshot();
+
+            String otherRoll = roll(storage, other);
+            String source = roll(storage, character);
+            var original = storage.accessSnapshot();
+            var check = original.snapshot().domains().characters().stream().filter(card -> card.id().equals(character)).findFirst().orElseThrow()
+                    .history().events().getLast().checkResult();
+            var candidates = gateway.hostState().getAsJsonArray("proposals").get(0).getAsJsonObject().getAsJsonArray("checkOptions");
+            assertEquals(1, candidates.size());
+            assertEquals(source, candidates.get(0).getAsJsonObject().get("id").getAsString());
+            for (String invalid : List.of(early, otherRoll, UUID.randomUUID().toString())) {
+                JsonObject bad = object("proposalId", id, "sourceOperationId", invalid, "reason", "观察结果");
+                assertEquals("CHECK_LINK_INELIGIBLE", assertThrows(StorageException.class, () -> host(gateway, storage, "proposal-link", bad)).code());
+            }
+            assertEquals(original.snapshot(), storage.accessSnapshot().snapshot());
+
+            JsonObject link = object("proposalId", id, "sourceOperationId", source, "reason", "观察结果");
+            String request = UUID.randomUUID().toString();
+            assertEquals("STALE_REVISION", assertThrows(StorageException.class,
+                    () -> gateway.hostCommand("proposal-link", link, request, beforeChecks.epoch(), beforeChecks.revision())).code());
+            gateway.hostCommand("proposal-link", link, request, original.epoch(), original.revision());
+            var linked = storage.accessSnapshot();
+            var root = linked.snapshot().history().getLast();
+            assertEquals(source, CampaignDomainCodec.decode(root.after().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    CampaignAdjudicationData.LinkAudit.class).link().sourceOperationId().toString());
+            assertEquals(original.revision() + 1, linked.revision());
+            assertTrue(root.rolls().isEmpty());
+            assertTrue(root.characterOperations().isEmpty());
+            assertEquals(original.snapshot().domains().characters(), linked.snapshot().domains().characters());
+            gateway.hostCommand("proposal-link", link, request, original.epoch(), original.revision());
+            assertEquals(linked.snapshot(), storage.accessSnapshot().snapshot());
+            JsonObject mismatch = link.deepCopy(); mismatch.addProperty("reason", "不同说明");
+            assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(StorageException.class,
+                    () -> gateway.hostCommand("proposal-link", mismatch, request, original.epoch(), original.revision())).code());
+            JsonObject duplicate = link.deepCopy(); duplicate.addProperty("proposalId", otherProposal);
+            assertEquals("CHECK_ALREADY_LINKED", assertThrows(StorageException.class, () -> host(gateway, storage, "proposal-link", duplicate)).code());
+            assertTrue(playerProposals(gateway.read(observer.sessionToken(), null, false)).isEmpty());
+            var receipt = playerProposals(gateway.read(player.sessionToken(), null, false)).get(1).getAsJsonObject().getAsJsonObject("adjudication");
+            assertEquals(check.total(), receipt.get("total").getAsInt());
+            assertEquals(check.firstD20(), receipt.getAsJsonArray("dice").get(0).getAsInt());
+            assertFalse(receipt.has("dc"));
+            assertFalse(receipt.toString().contains("内部备注"));
+
+            CampaignSpaceFixtures.command(storage, "control-set", object("characterId", character.toString(), "memberId", member(observer), "controlVersion", "1"));
+            CampaignSpaceFixtures.command(storage, "control-set", object("characterId", character.toString(), "memberId", member, "controlVersion", "2"));
+            var reacquired = storage.accessSnapshot();
+            JsonObject expired = object("proposalId", otherProposal, "ability", "ability.wisdom", "skill", "", "dc", "12", "reason", "查看铰链");
+            assertEquals("PLAYER_PROPOSAL_EXPIRED", assertThrows(PlayerGatewayException.class, () -> host(gateway, storage, "proposal-execute", expired)).code());
+            assertEquals(reacquired.snapshot(), storage.accessSnapshot().snapshot());
+            assertEquals("EXPIRED", playerProposals(gateway.read(player.sessionToken(), null, false)).get(0).getAsJsonObject().get("state").getAsString());
+
+            var restarted = new PlayerGatewayService(storage);
+            host(restarted, storage, "pause", object("paused", "false"));
+            var anonymous = restarted.read(null, null, true);
+            var resume = restarted.post(anonymous.sessionToken(), csrf(anonymous), null, "resume", object(), player.deviceToken());
+            assertEquals(receipt, playerProposals(resume).get(0).getAsJsonObject().get("adjudication"));
+
+            String file = storage.end(UUID.randomUUID().toString(), reacquired.epoch(), reacquired.revision()).fileKey();
+            storage.open(file);
+            var reopened = new PlayerGatewayService(storage);
+            var reopenedInvite = host(reopened, storage, "invite", object());
+            var rebound = approve(reopened, storage, apply(reopened, reopenedInvite, "甲"), member);
+            assertEquals(receipt, playerProposals(rebound).get(0).getAsJsonObject().get("adjudication"));
+            assertEquals(0, storage.current().revision());
+        }
+    }
+
+    private static UUID rulesPc(CampaignStorageService storage, String name, String member) {
+        CampaignSpaceFixtures.command(storage, "character-create", object("name", name, "kind", "PC", "classKey", "fighter", "backgroundKey", "acolyte"));
+        UUID id = storage.accessSnapshot().snapshot().history().getLast().subjectId();
+        CampaignSpaceFixtures.command(storage, "control-set", object("characterId", id.toString(), "memberId", member, "controlVersion", "0"));
+        return id;
+    }
+
+    private static String roll(CampaignStorageService storage, UUID id) {
+        var state = storage.accessSnapshot().snapshot().domains();
+        var character = state.characters().stream().filter(card -> card.id().equals(id)).findFirst().orElseThrow();
+        var command = new Command(Schema2CharacterRuntime.ROLLED_CHECK, null, 0, null, null, null, GrowthChoices.EMPTY, null,
+                new CheckInput(state.material().restore().checkRule(), "ABILITY", "ability.wisdom", null, 13, false, false, "内部备注"));
+        JsonObject input = object("characterId", id.toString(), "characterVersion", Long.toString(character.history().current().version()));
+        input.add("command", CampaignDomainCodec.toJson(command));
+        return CampaignSpaceFixtures.command(storage, "character-command", input).lastCommand().requestId();
+    }
+
+    private static String member(PlayerGatewayService.Reply reply) { return reply.body().getAsJsonObject("session").get("playerKey").getAsString(); }
+    private static JsonArray playerProposals(PlayerGatewayService.Reply reply) { return reply.body().getAsJsonObject("view").getAsJsonArray("proposals"); }
+
     private CampaignStorageService storage() throws Exception {
         CampaignStorageService storage=new CampaignStorageService(temporary.resolve(UUID.randomUUID().toString()));
         CampaignRuleFixtures.create(storage, "玩家安全");return storage;

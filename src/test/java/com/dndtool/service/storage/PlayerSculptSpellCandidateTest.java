@@ -77,7 +77,7 @@ class PlayerSculptSpellCandidateTest {
 
     private static PlayerCandidateFactory.Candidate eastCast(CampaignExtraAttackIntegrationTest.Fixture game, UUID member) {
         return PlayerCandidateFactory.candidates(game.access(), member).stream()
-                .filter(candidate -> candidate.label().equals("Burning Hands · 东 · 1环")).findFirst().orElseThrow();
+                .filter(candidate -> candidate.label().equals("燃烧之手 · 东 · 1环")).findFirst().orElseThrow();
     }
 
     private static UUID character(CampaignExtraAttackIntegrationTest.Fixture game, String name, String classKey, String fightingStyle) {

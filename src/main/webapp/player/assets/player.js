@@ -36,7 +36,7 @@
     PLAYER_RUN_UNAVAILABLE: '当前战役已结束或正在恢复，请联系 DM 核对运行状态。', PLAYER_RATE_LIMITED: '请求较频繁，请稍候同步，行动不会自动重发。',
     PLAYER_SECURITY_UNAVAILABLE: '席位安全状态暂不可用，请 DM 核对恢复。', PLAYER_RESULT_UNVERIFIED: '本次结果仍待查证，请保持只读并请 DM 核对准确收据。',
     PLAYER_INVALID_REQUEST: '请核对输入，并使用当前允许的选项。', PLAYER_INVALID_PROPOSAL: '请使用 1 至 1000 个字描述尝试，并避免控制字符。',
-    PLAYER_RECEIPT_CAPACITY: '本次运行的操作查证容量已满，请联系 DM。', PLAYER_PROPOSAL_CAPACITY: '当前提案容量已满，请联系 DM 清理已处理提案。',
+    PLAYER_RECEIPT_CAPACITY: '本次运行的操作查证容量已满，请联系 DM。', PLAYER_PROPOSAL_CAPACITY: '当前提案容量已满，请联系 DM 处理待裁定提案。',
     PLAYER_INVITATION_INVALID: '邀请码已失效，请向 DM 获取当前邀请。', PLAYER_NICKNAME_INVALID: '请缩短昵称并避免控制字符。',
     PLAYER_MEMBERSHIP_REVOKED: 'DM 已撤销这个席位，请重新核对身份。', PLAYER_SESSION_REQUIRED: '请重新核对你的席位。',
     PLAYER_OPERATIONS_PAUSED: 'DM 暂停了玩家操作，请等待恢复。', PLAYER_VIEW_EXPIRED: '现场已更新，请使用最新允许的行动。',
@@ -340,9 +340,14 @@
     const container = $('player-proposals'); container.replaceChildren();
     const labels = {WAITING_DM:'等待 DM 裁定',REJECTED:'未获批准',EXPIRED:'已过期，请重新提出',NARRATIVE:'DM 已回应叙事',EXECUTED:'裁定已执行'};
     for (const proposal of view.proposals || []) {
-      const article = element('article', 'proposal-item'); article.append(element('span', 'tag', labels[proposal.state] || '等待 DM 核对'), element('p', '', proposal.text || ''));
+      const result = proposal.adjudication;
+      const label = result?.mode === 'LINKED' ? 'DM 已关联检定' : labels[proposal.state] || '等待 DM 核对';
+      const article = element('article', 'proposal-item'); article.append(element('span', 'tag', label), element('p', '', proposal.text || ''));
       if (proposal.responseText) article.append(element('p', 'reply', proposal.responseText));
-      if (proposal.adjudication?.state === 'ACCEPTED') { const result = proposal.adjudication; article.append(element('p', 'reply', `业务结果：${result.success ? '成功' : '未成功'} · 原骰 ${(result.dice || []).join('、')} · 总计 ${result.total}`)); if (result.reason) article.append(element('p', 'subtle', result.reason)); }
+      if (result?.state === 'ACCEPTED') {
+        article.append(element('p', 'reply', `检定${result.success ? '成功' : '未成功'} · 原骰 ${result.dice.join('、')} · 总计 ${result.total}`));
+        if (result.reason) article.append(element('p', 'subtle', result.reason));
+      }
       container.append(article);
     }
     if (!container.childElementCount) container.append(element('p', 'subtle', '还没有提案。'));

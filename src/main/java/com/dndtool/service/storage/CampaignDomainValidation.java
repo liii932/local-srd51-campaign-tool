@@ -114,6 +114,7 @@ public final class CampaignDomainValidation {
         State prefix = verifiedPrefix(snapshot);
         if (verifiedBase != null && (prefix == null || verifiedBase.history().size() > prefix.roots().size())
                 && matchesPrefix(verifiedBase, snapshot)) prefix = verifiedBase.domains();
+        boolean spaceVerified = prefix != null;
         if (prefix == null) prefix = State.initial(retained.material().restore().projection());
         var reducer = new CampaignDomainCommands();
         for (Root root : retained.roots().subList(prefix.roots().size(), retained.roots().size())) {
@@ -129,13 +130,14 @@ public final class CampaignDomainValidation {
                             return die.value();
                         }, root.actor());
                 if (!original.isEmpty() || !checked.roots().getLast().equals(root)) throw CampaignJson.bad("Root result differs from its exact intent, prefix and original dice");
-                validateSpace(checked); prefix = checked;
+                validateSpace(checked); prefix = checked; spaceVerified = true;
             } catch (StorageException | IllegalArgumentException | ArithmeticException invalid) {
                 throw new StorageException("INVALID_FILE", "Retained campaign root is invalid", invalid);
             }
         }
         if (!prefix.equals(retained)) throw CampaignJson.bad("Complete facts differ from retained root consequences");
-        validateSpace(retained); remember(snapshot); return snapshot;
+        if (!spaceVerified) validateSpace(retained);
+        remember(snapshot); return snapshot;
     }
     /** Independent joins verify every current spatial projection, including inactive retained scenes. */
     public static void validateSpace(State state) {

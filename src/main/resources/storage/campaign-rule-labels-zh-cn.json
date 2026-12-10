@@ -1,0 +1,454 @@
+{
+  "rules": [
+    {
+      "module": "srd51_runtime",
+      "type": "character.language",
+      "description": [
+        "SRD language catalog; exotic languages require DM permission.",
+        "SRD 语言目录。使用异种语言须经主持人许可。"
+      ],
+      "names": {
+        "language.common": ["Common", "通用语"],
+        "language.dwarvish": ["Dwarvish", "矮人语"],
+        "language.elvish": ["Elvish", "精灵语"],
+        "language.giant": ["Giant", "巨人语"],
+        "language.gnomish": ["Gnomish", "侏儒语"],
+        "language.goblin": ["Goblin", "地精语"],
+        "language.halfling": ["Halfling", "半身人语"],
+        "language.orc": ["Orc", "兽人语"],
+        "language.abyssal": ["Abyssal", "深渊语"],
+        "language.celestial": ["Celestial", "天界语"],
+        "language.draconic": ["Draconic", "龙语"],
+        "language.deep_speech": ["Deep Speech", "深潜语"],
+        "language.infernal": ["Infernal", "炼狱语"],
+        "language.primordial": ["Primordial", "原初语"],
+        "language.sylvan": ["Sylvan", "木族语"],
+        "language.undercommon": ["Undercommon", "地底通用语"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.tool",
+      "description": [
+        "Artisan tool proficiency; a bounded tool check requires the matching equipped tool.",
+        "工匠工具熟练。进行工具检定时须备好对应的工具。"
+      ],
+      "names": {
+        "tool.smith_tools": ["Smith’s tools", "铁匠工具"],
+        "tool.brewer_supplies": ["Brewer’s supplies", "酿酒用具"],
+        "tool.mason_tools": ["Mason’s tools", "石匠工具"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.tool",
+      "description": [
+        "Tool proficiency for ability checks using prepared thieves’ tools.",
+        "使用备好的盗贼工具进行属性检定时，适用这项工具熟练。"
+      ],
+      "names": {
+        "tool.thieves_tools": ["Thieves’ tools", "盗贼工具"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Ordinary skill proficiency. The check consumer applies the mapped ability and proficiency bonus once.",
+        "进行技能检定时，计入适用属性的调整值，并按熟练情况计入一次熟练加值。"
+      ],
+      "names": {
+        "proficiency.skill.acrobatics": ["Acrobatics", "体操"],
+        "proficiency.skill.animal_handling": ["Animal Handling", "驯兽"],
+        "proficiency.skill.arcana": ["Arcana", "奥秘"],
+        "proficiency.skill.athletics": ["Athletics", "运动"],
+        "proficiency.skill.deception": ["Deception", "欺瞒"],
+        "proficiency.skill.history": ["History", "历史"],
+        "proficiency.skill.insight": ["Insight", "洞悉"],
+        "proficiency.skill.intimidation": ["Intimidation", "威吓"],
+        "proficiency.skill.investigation": ["Investigation", "调查"],
+        "proficiency.skill.medicine": ["Medicine", "医药"],
+        "proficiency.skill.nature": ["Nature", "自然"],
+        "proficiency.skill.perception": ["Perception", "察觉"],
+        "proficiency.skill.performance": ["Performance", "表演"],
+        "proficiency.skill.persuasion": ["Persuasion", "游说"],
+        "proficiency.skill.religion": ["Religion", "宗教"],
+        "proficiency.skill.sleight_of_hand": ["Sleight Of Hand", "巧手"],
+        "proficiency.skill.stealth": ["Stealth", "隐匿"],
+        "proficiency.skill.survival": ["Survival", "求生"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Saving throw proficiency for the exact ability; actual starting save training is declared in each class source.",
+        "适用于对应属性的豁免。初始豁免熟练由各职业授予。"
+      ],
+      "names": {
+        "proficiency.save.strength": ["Strength saving throw", "力量豁免"],
+        "proficiency.save.dexterity": ["Dexterity saving throw", "敏捷豁免"],
+        "proficiency.save.constitution": ["Constitution saving throw", "体质豁免"],
+        "proficiency.save.intelligence": ["Intelligence saving throw", "智力豁免"],
+        "proficiency.save.wisdom": ["Wisdom saving throw", "感知豁免"],
+        "proficiency.save.charisma": ["Charisma saving throw", "魅力豁免"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Proficiency with this armor category; shield is a separate category.",
+        "适用于这类防具。盾牌的熟练资格单独计算。"
+      ],
+      "names": {
+        "proficiency.armor.light": ["Light armor proficiency", "轻甲熟练"],
+        "proficiency.armor.medium": ["Medium armor proficiency", "中甲熟练"],
+        "proficiency.armor.heavy": ["Heavy armor proficiency", "重甲熟练"],
+        "proficiency.armor.shield": ["Shield armor proficiency", "盾牌熟练"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Specific weapon proficiency selected from the supported class weapon categories.",
+        "适用于这件武器。相关熟练由支持该武器类别的职业授予。"
+      ],
+      "names": {
+        "proficiency.weapon.rapier": ["Rapier proficiency", "细剑熟练"],
+        "proficiency.weapon.longsword": ["Longsword proficiency", "长剑熟练"],
+        "proficiency.weapon.greatsword": ["Greatsword proficiency", "巨剑熟练"],
+        "proficiency.weapon.mace": ["Mace proficiency", "硬头锤熟练"],
+        "proficiency.weapon.dagger": ["Dagger proficiency", "匕首熟练"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Class proficiency in simple weapons. Playable weapons also carry a specific proficiency binding.",
+        "职业授予的简易武器熟练。可用武器还关联各自的熟练条目。"
+      ],
+      "names": {
+        "proficiency.weapon.simple": ["Simple weapon proficiency", "简易武器熟练"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Specific hand crossbow proficiency granted by the Rogue class.",
+        "游荡者职业授予的手弩熟练。"
+      ],
+      "names": {
+        "proficiency.weapon.hand_crossbow": ["Hand crossbow proficiency", "手弩熟练"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.proficiency",
+      "description": [
+        "Specific shortsword proficiency granted by the Rogue class.",
+        "游荡者职业授予的短剑熟练。"
+      ],
+      "names": {
+        "proficiency.weapon.shortsword": ["Shortsword proficiency", "短剑熟练"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "catalog.language_set",
+      "description": null,
+      "names": {
+        "language_set.standard": ["Standard languages", "标准语言"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "catalog.tool_set",
+      "description": null,
+      "names": {
+        "tool_set.dwarven": ["Dwarven artisan tools", "矮人工匠工具"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "catalog.proficiency_set",
+      "description": null,
+      "names": {
+        "proficiency_set.fighter_skills": ["Fighter skill candidates", "战士技能选项"],
+        "proficiency_set.cleric_skills": ["Cleric skill candidates", "牧师技能选项"],
+        "proficiency_set.wizard_skills": ["Wizard skill candidates", "法师技能选项"],
+        "proficiency_set.rogue_skills": ["Rogue skill candidates", "游荡者技能选项"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "At Rogue level 1, choose two proficient skills or one proficient skill and thieves’ tools. Eligible checks with the chosen proficiencies double the proficiency bonus.",
+        "一级游荡者选择两项已熟练的技能，或选择一项已熟练的技能和盗贼工具。使用选定的熟练项进行检定时，熟练加值翻倍。"
+      ],
+      "names": {
+        "feature.rogue_expertise": ["Expertise", "专精"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "SRD armor values; armor category governs Dexterity contribution and proficiency consequences.",
+        "使用 SRD 防具数值。防具类别决定敏捷调整值如何计入护甲等级，以及缺少熟练时的影响。"
+      ],
+      "names": {
+        "item.leather": ["Leather armor", "皮甲"],
+        "item.scale_mail": ["Scale mail", "鳞甲"],
+        "item.chain_mail": ["Chain mail", "链甲"],
+        "item.plate": ["Plate armor", "板甲"],
+        "item.shield": ["Shield", "盾牌"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "Ordinary melee use only. Versatile two-hand damage, thrown use and other unregistered weapon properties are unavailable.",
+        "本应用仅支持普通近战用法，暂未接入两用武器双手伤害、投掷等其他武器特性。"
+      ],
+      "names": {
+        "item.rapier": ["Rapier", "细剑"],
+        "item.longsword": ["Longsword", "长剑"],
+        "item.greatsword": ["Greatsword", "巨剑"],
+        "item.mace": ["Mace", "硬头锤"],
+        "item.dagger": ["Dagger", "匕首"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "A held one-hand holy symbol for Bless and the bounded Life Cleric Channel Divinity options.",
+        "单手持用的圣徽，用于祝福术和当前支持的生命领域牧师引导神力选项。"
+      ],
+      "names": {
+        "item.holy_symbol": ["Holy symbol", "圣徽"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "Artisan tool item for the matching equipped-tool check; the one-hand location is this application’s preparation abstraction.",
+        "进行对应工匠工具检定所需的物品。本应用以占据一个手位表示工具已备好。"
+      ],
+      "names": {
+        "item.smith_tools": ["Smith Tools", "铁匠工具"],
+        "item.brewer_supplies": ["Brewer Supplies", "酿酒用具"],
+        "item.mason_tools": ["Mason Tools", "石匠工具"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "Tool item for the matching prepared-tool check. The one-hand location is the application’s preparation abstraction.",
+        "进行盗贼工具检定所需的物品。本应用以占据一个手位表示工具已备好。"
+      ],
+      "names": {
+        "item.thieves_tools": ["Thieves’ tools", "盗贼工具"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.proficiency",
+      "description": [
+        "Specific proficiency with the shortbow, a simple ranged weapon.",
+        "适用于短弓的熟练。短弓属于简易远程武器。"
+      ],
+      "names": {
+        "proficiency.weapon.shortbow": ["Shortbow proficiency", "短弓熟练"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "Simple ranged weapon with the ammunition and two-handed properties.",
+        "简易远程武器，使用弹药，须双手持用。"
+      ],
+      "names": {
+        "item.shortbow": ["Shortbow", "短弓"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.item",
+      "description": [
+        "One arrow for a compatible ranged weapon.",
+        "一支供兼容的远程武器使用的箭。"
+      ],
+      "names": {
+        "item.arrow": ["Arrow", "箭矢"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.weapon_attack",
+      "description": [
+        "One ordinary melee attack using the equipped weapon. Unsupported class features do not modify this profile.",
+        "使用已装备的武器进行一次普通近战攻击。尚未接入的职业特性不影响这项攻击。"
+      ],
+      "names": {
+        "weapon_attack.rapier": ["Rapier ordinary melee attack", "细剑普通近战攻击"],
+        "weapon_attack.longsword": ["Longsword ordinary melee attack", "长剑普通近战攻击"],
+        "weapon_attack.greatsword": ["Greatsword ordinary melee attack", "巨剑普通近战攻击"],
+        "weapon_attack.mace": ["Mace ordinary melee attack", "硬头锤普通近战攻击"],
+        "weapon_attack.dagger": ["Dagger ordinary melee attack", "匕首普通近战攻击"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "equipment.weapon_attack",
+      "description": [
+        "Dexterity attack with one arrow and a two-handed shortbow.",
+        "双手持短弓进行一次敏捷攻击，消耗一支箭。"
+      ],
+      "names": {
+        "weapon_attack.shortbow": ["Shortbow Attack", "短弓攻击"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "adventure.spell",
+      "description": [
+        "Only the registered bounded spell consumer executes; refer to its runtime preconditions and target limits.",
+        "仅支持当前已接入的施法用法。施法须符合对应的使用条件和目标限制。"
+      ],
+      "names": {
+        "spell.bless": ["Bless", "祝福术"],
+        "spell.cure_wounds": ["Cure Wounds", "疗伤术"],
+        "spell.shield": ["Shield", "护盾术"],
+        "spell.counterspell": ["Counterspell", "法术反制"],
+        "spell.burning_hands": ["Burning Hands", "燃烧之手"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "adventure.spell",
+      "description": [
+        "Spellbook learning and preparation metadata only. Casting this spell is unavailable and fails closed.",
+        "可录入法术书并准备，目前无法施放。"
+      ],
+      "names": {
+        "spell.alarm": ["Alarm (metadata only)", "警报术（仅记录）"],
+        "spell.charm_person": ["Charm Person (metadata only)", "魅惑人类（仅记录）"],
+        "spell.color_spray": ["Color Spray (metadata only)", "七彩喷射（仅记录）"],
+        "spell.comprehend_languages": ["Comprehend Languages (metadata only)", "通晓语言（仅记录）"],
+        "spell.detect_magic": ["Detect Magic (metadata only)", "侦测魔法（仅记录）"],
+        "spell.disguise_self": ["Disguise Self (metadata only)", "易容术（仅记录）"],
+        "spell.expeditious_retreat": ["Expeditious Retreat (metadata only)", "脚底抹油（仅记录）"],
+        "spell.false_life": ["False Life (metadata only)", "虚假生命（仅记录）"],
+        "spell.feather_fall": ["Feather Fall (metadata only)", "羽落术（仅记录）"],
+        "spell.find_familiar": ["Find Familiar (metadata only)", "寻获魔宠（仅记录）"],
+        "spell.fog_cloud": ["Fog Cloud (metadata only)", "云雾术（仅记录）"],
+        "spell.grease": ["Grease (metadata only)", "油腻术（仅记录）"],
+        "spell.mage_armor": ["Mage Armor (metadata only)", "法师护甲（仅记录）"],
+        "spell.magic_missile": ["Magic Missile (metadata only)", "魔法飞弹（仅记录）"],
+        "spell.sleep": ["Sleep (metadata only)", "睡眠术（仅记录）"],
+        "spell.thunderwave": ["Thunderwave (metadata only)", "雷鸣波（仅记录）"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "adventure.spell",
+      "description": [
+        "A ranged spell attack against one creature deals fire damage on a hit.",
+        "对一个生物进行远程法术攻击，命中时造成火焰伤害。"
+      ],
+      "names": {
+        "spell.fire_bolt": ["Fire Bolt", "火焰箭"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "adventure.spell",
+      "description": [
+        "One visible creature takes radiant damage on a failed Dexterity save and receives no cover bonus to the save.",
+        "一个可见生物进行敏捷豁免。豁免不计掩护加值，失败时受到光耀伤害。"
+      ],
+      "names": {
+        "spell.sacred_flame": ["Sacred Flame", "圣火术"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "adventure.spell",
+      "description": [
+        "Class cantrip choice metadata only. This application does not execute this cantrip.",
+        "可选为职业已知戏法，目前无法施放。"
+      ],
+      "names": {
+        "spell.guidance": ["Guidance", "神导术"],
+        "spell.light": ["Light", "光亮术"],
+        "spell.mage_hand": ["Mage Hand", "法师之手"],
+        "spell.prestidigitation": ["Prestidigitation", "魔法伎俩"],
+        "spell.thaumaturgy": ["Thaumaturgy", "奇术"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.spellcasting",
+      "description": [
+        "Bounded always-prepared Bless and Cure Wounds at Cleric levels 1 and 2. The class cantrips profile supplies known cantrips.",
+        "本应用支持一级和二级牧师始终准备祝福术与疗伤术。已知戏法由职业戏法规则决定。"
+      ],
+      "names": {
+        "spellcasting.life_domain": ["Life domain first-rank casting", "生命领域一环施法"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.wizard_spellcasting",
+      "description": [
+        "Six initial first-level spells, two learned per wizard level, bounded preparation and supported casting. Metadata-only spells remain unavailable to cast.",
+        "初始法术书收录六个一环法术。法师每次升级可学习两个法术，并按当前规则准备和施放。仅记录的法术目前无法施放。"
+      ],
+      "names": {
+        "spellcasting.wizard": ["Wizard spellbook and preparation", "法师法术书与准备"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.class_cantrips",
+      "description": [
+        "Choose three Cleric cantrips at class level one.",
+        "牧师在职业一级时选择三个戏法。"
+      ],
+      "names": {
+        "cantrips.cleric": ["Cleric cantrips", "牧师戏法"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.class_cantrips",
+      "description": [
+        "Choose three Wizard cantrips at class level one and another at class level four.",
+        "法师在职业一级时选择三个戏法，在四级时再选一个。"
+      ],
+      "names": {
+        "cantrips.wizard": ["Wizard cantrips", "法师戏法"]
+      }
+    }
+  ],
+  "monsterWeaponActions": {
+    "monster.skeleton": {
+      "shortsword": ["Shortsword", "短剑"],
+      "shortbow": ["Shortbow", "短弓"]
+    },
+    "monster.goblin": {
+      "scimitar": ["Scimitar", "弯刀"],
+      "shortbow": ["Shortbow", "短弓"]
+    }
+  }
+}

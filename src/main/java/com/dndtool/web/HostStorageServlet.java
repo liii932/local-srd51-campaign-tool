@@ -7,6 +7,8 @@ import com.dndtool.module.composition.Schema2CompositionKernel.Diagnostic;
 import com.dndtool.module.composition.Schema2CompositionKernel.Role;
 import com.dndtool.module.composition.Schema2CompositionKernel.Schema2Exception;
 import com.dndtool.security.HostRequestSecurityFilter;
+import com.dndtool.service.storage.CampaignAdjudicationCommands;
+import com.dndtool.service.storage.CampaignPack;
 import com.dndtool.service.storage.CampaignStorageService;
 import com.dndtool.service.storage.BundledCampaignRules;
 import com.dndtool.service.storage.CampaignJson;
@@ -41,7 +43,8 @@ public final class HostStorageServlet extends HttpServlet {
     private static final int MAX_DOMAIN_BYTES = 256 * 1024;
     private static final Set<String> RULE_READS = Set.of("/rule-library", "/rule-review", "/rule-download", "/rule-operation");
     private static final Set<String> RULE_COMMANDS = Set.of("/rule-import", "/rule-import-bundled", "/rule-accept", "/rule-preview", "/rule-recover");
-    private static final Set<String> CAMPAIGN_COMMANDS = Set.of("/create", "/open", "/recover", "/save", "/end", "/import", "/delete", "/discard", "/domain");
+    private static final Set<String> CAMPAIGN_COMMANDS = Set.of("/create", "/open", "/recover", "/save", "/end", "/import",
+            "/delete", "/discard", "/domain", "/pack-load", "/pack-upload");
     private static final Set<String> IDENTITY_FIELDS = Set.of("moduleKey", "releaseVersion");
     private record StateResponse(CampaignStorageService.Status storage, List<CampaignStorageService.SavedCampaign> savedCampaigns,
             CampaignStorageService.CampaignView campaign, Object result) { }
@@ -80,10 +83,11 @@ public final class HostStorageServlet extends HttpServlet {
                 response.sendError(404); return;
             }
             boolean ruleCommand = RULE_COMMANDS.contains(action);
-            boolean importing = "/import".equals(action) || "/rule-import".equals(action);
+            boolean importing = Set.of("/import", "/rule-import", "/pack-upload").contains(action);
             int maximum = switch (action) {
                 case "/rule-import" -> ProductionRuleArtifact.MAX_ZIP_BYTES;
                 case "/import" -> CampaignJson.MAX_BYTES;
+                case "/pack-upload" -> CampaignPack.MAX_BYTES;
                 case "/domain" -> MAX_DOMAIN_BYTES * 6 + 1024;
                 default -> MAX_COMMAND_BYTES;
             };
@@ -106,7 +110,7 @@ public final class HostStorageServlet extends HttpServlet {
                 error(response, 400, "INVALID_REQUEST_DIGEST"); return;
             }
             long epoch = number(epochText), revision = number(revisionText);
-            if ((ruleCommand || Set.of("/create", "/open", "/recover", "/import", "/delete", "/discard").contains(action)) && revision != 0)
+            if ((ruleCommand || Set.of("/create", "/open", "/recover", "/import", "/delete", "/discard", "/pack-load", "/pack-upload").contains(action)) && revision != 0)
                 throw new IllegalArgumentException("INVALID_REQUEST");
             CampaignStorageService service = service(request);
             if (ruleCommand) {
@@ -125,14 +129,22 @@ public final class HostStorageServlet extends HttpServlet {
                     case "/open" -> service.open(single(fields, "fileKey"));
                     case "/recover" -> service.recover(single(fields, "runId"));
                     case "/import" -> service.importFile(upload);
+                    case "/pack-load" -> service.loadBundledPack(single(fields, "packKey"));
+                    case "/pack-upload" -> service.loadPack(upload);
                     case "/delete" -> { service.deleteSavedFile(single(fields, "fileKey")); yield null; }
                     case "/discard" -> { service.discardResidual(single(fields, "runId")); yield null; }
-                    case "/domain" -> service.domainCommand(requestId, epoch, revision, single(fields, "action"), domainPayload(single(fields, "payload")));
+                    case "/domain" -> {
+                        String domainAction = single(fields, "action");
+                        if (CampaignAdjudicationCommands.requiresProposal(domainAction))
+                            throw new StorageException("PROPOSAL_COMMAND_REQUIRED", "This command requires the Host proposal endpoint");
+                        yield service.domainCommand(requestId, epoch, revision, domainAction, domainPayload(single(fields, "payload")));
+                    }
                     case "/save" -> service.save(requestId, epoch, revision);
                     case "/end" -> service.end(requestId, epoch, revision);
                     default -> throw new IllegalArgumentException("INVALID_REQUEST");
                 };
-                if ("/recover".equals(action) && "return=minimal".equalsIgnoreCase(request.getHeader("Prefer"))) {
+                if (Set.of("/open", "/recover", "/pack-load", "/pack-upload").contains(action)
+                        && "return=minimal".equalsIgnoreCase(request.getHeader("Prefer"))) {
                     response.setHeader("Preference-Applied", "return=minimal");
                     response.setStatus(HttpServletResponse.SC_NO_CONTENT);
                     return;
@@ -143,7 +155,7 @@ public final class HostStorageServlet extends HttpServlet {
         } catch (LocalRuleLibraryException failure) {
             ruleError(response, failure);
         } catch (StorageException failure) {
-            error(response, 409, failure.code());
+            error(response, "INVALID_CAMPAIGN_PACK".equals(failure.code()) ? 400 : 409, failure.code());
         } catch (Schema2Exception failure) {
             compositionError(response, failure);
         } catch (IllegalArgumentException failure) {
@@ -191,6 +203,7 @@ public final class HostStorageServlet extends HttpServlet {
         Set<String> expected = switch (action) {
             case "/create" -> submittedKeys.contains("members") ? Set.of("name", "members") : Set.of("name");
             case "/open", "/delete" -> Set.of("fileKey");
+            case "/pack-load" -> Set.of("packKey");
             case "/recover", "/discard" -> Set.of("runId");
             case "/domain" -> Set.of("action", "payload");
             case "/rule-import-bundled" -> Set.of("member");

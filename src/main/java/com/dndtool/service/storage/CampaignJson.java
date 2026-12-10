@@ -9,10 +9,13 @@ import java.nio.charset.*;
 import java.security.*;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Strict portable JSON, shared by the finite codec and allocation markers. */
 public final class CampaignJson {
     public static final int MAX_BYTES = 16 * 1024 * 1024;
+    private static final Pattern NONNEGATIVE_INTEGER = Pattern.compile("0|[1-9][0-9]*");
+    private static final Pattern UUID_V4 = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     private CampaignJson() { }
 
     public static JsonObject read(byte[] bytes) {
@@ -51,7 +54,7 @@ public final class CampaignJson {
             case STRING -> { String s = r.nextString(); validString(s); yield new JsonPrimitive(s); }
             case NUMBER -> {
                 String s = r.nextString();
-                if (!s.matches("0|[1-9][0-9]*")) throw bad("Only bounded nonnegative protocol integers may be JSON numbers");
+                if (!NONNEGATIVE_INTEGER.matcher(s).matches()) throw bad("Only bounded nonnegative protocol integers may be JSON numbers");
                 try { yield new JsonPrimitive(Integer.parseInt(s)); }
                 catch (NumberFormatException e) { throw bad("Protocol integer overflow"); }
             }
@@ -155,7 +158,7 @@ public final class CampaignJson {
     }
     public static long integer(JsonObject o, String key) {
         String s = string(o, key);
-        if (!s.matches("0|[1-9][0-9]*")) throw bad("Expected canonical nonnegative integer: " + key);
+        if (!NONNEGATIVE_INTEGER.matcher(s).matches()) throw bad("Expected canonical nonnegative integer: " + key);
         try { return Long.parseLong(s); } catch (NumberFormatException e) { throw bad("Integer overflow: " + key); }
     }
     public static void protocol(JsonObject o, String key, int expected) {
@@ -163,7 +166,7 @@ public final class CampaignJson {
         if (e == null || !e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber() || !e.toString().equals(Integer.toString(expected))) throw bad("Unsupported protocol: " + key);
     }
     public static String uuid(String value) {
-        if (value == null || !value.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")) throw bad("Expected canonical UUIDv4");
+        if (value == null || !UUID_V4.matcher(value).matches()) throw bad("Expected canonical UUIDv4");
         return value;
     }
     public static String name(String value) {

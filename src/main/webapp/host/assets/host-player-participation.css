@@ -44,6 +44,9 @@
 .player-settings label input[type=checkbox] { margin: 4px 4px 0 0; }
 .player-proposals { margin-top: 24px; }
 .player-proposal > p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.player-proposal-result { padding: 12px 0; border-top: 2px solid var(--border); overflow-wrap: anywhere; }
+.player-proposal-result h4 { margin: 0 0 8px; color: var(--accent); font-size: .86rem; }
+.player-proposal-result p { font-size: .86rem; }
 .player-proposal form { padding: 10px; margin: 14px 0; background: var(--surface); }
 .player-proposal .player-adjudicate-grid { display: block; }
 .player-proposal .player-adjudicate-grid label { min-width: 0; }
