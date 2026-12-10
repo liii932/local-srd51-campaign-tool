@@ -73,7 +73,17 @@ public final class CampaignCheckEffects {
     }
 
     static Result resolve(State before, Input input, UUID rootOperation, IntUnaryOperator dice) {
-        return execute(before, prepare(before, input, rootOperation), dice);
+        return execute(before, prepare(before, input, rootOperation, false), dice);
+    }
+
+    static Result resolveAdjudication(State before, Input input, UUID rootOperation, IntUnaryOperator dice) {
+        boolean exploration = CampaignAdjudicationCommands.allowsExplorationCheck(before, input.command())
+                && messageOnly(input.characterId(), input.success()) && messageOnly(input.characterId(), input.failure());
+        return execute(before, prepare(before, input, rootOperation, exploration), dice);
+    }
+
+    private static boolean messageOnly(UUID character, Branch branch) {
+        return character.equals(branch.targetId()) && branch.healthEffect() == null && branch.itemId() == null && branch.position() == null;
     }
 
     private static Result execute(State before, Prepared prepared, IntUnaryOperator dice) {
@@ -99,12 +109,12 @@ public final class CampaignCheckEffects {
         return new Result(result, input.characterId(), audit);
     }
 
-    private static Prepared prepare(State before, Input input, UUID rootOperation) {
+    private static Prepared prepare(State before, Input input, UUID rootOperation, boolean explorationAdjudication) {
         uuid(rootOperation);
         if (before.roots().size() >= 100000) throw new StorageException("CAPACITY", "Complete root history is full");
         CampaignSpaceCommands.requireNoPending(before);
         var focus = before.space().focus().space();
-        if (focus != null && focus.kind().equals("SCENE") && before.space().scene(focus.id()).resolution().equals("RULES"))
+        if (!explorationAdjudication && focus != null && focus.kind().equals("SCENE") && before.space().scene(focus.id()).resolution().equals("RULES"))
             throw new StorageException("RULE_SCENE_OWNER_REQUIRED", "The current scene owns checks and their consequences");
         var material = before.material().restore().projection(); var engine = new CampaignDomainEngine();
         Map<UUID, Long> versions = new LinkedHashMap<>();

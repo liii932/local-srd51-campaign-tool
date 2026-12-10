@@ -184,7 +184,7 @@ async function main() {
       assert.equal(await form('storage-residuals').locator('option').count(), 0);
       await selectStandardRules(page);
       await form('storage-create').locator('[name="name"]').fill(NAME);
-      await action('create', () => form('storage-create').getByRole('button', {name: '创建战役', exact: true}).click());
+      await action('create', () => form('storage-create').getByRole('button', {name: '开始新战役', exact: true}).click());
       assert.equal(current.storage.state, 'ACTIVE'); assert.equal(current.campaign.name, NAME);
       assert.deepEqual(await fs.readdir(path.join(root, 'runs')), [current.storage.runId], 'The browser must target the explicitly supplied disposable root');
       report.initialSaves = {create: await captureSavedFiles(null, true)};

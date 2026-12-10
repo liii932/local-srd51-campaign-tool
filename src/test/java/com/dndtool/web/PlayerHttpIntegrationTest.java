@@ -1,6 +1,7 @@
 package com.dndtool.web;
 
 import com.dndtool.service.storage.*;
+import com.dndtool.service.Schema2CharacterRuntime;
 import com.dndtool.service.Schema2CharacterRuntime.*;
 import com.google.gson.*;
 import java.net.*;
@@ -89,6 +90,90 @@ class PlayerHttpIntegrationTest {
                     .getAsJsonObject("session").get("writeEnabled").getAsBoolean());
         }
     }
+
+    @Test void proposalsUseExactServerChecksAndShowOnlyTheOwnersReceipt() throws Exception {
+        try (var launcher = PlayerLoopLauncher.start(temporary.resolve("proposal-store"))) {
+            var storage = launcher.storage();
+            CampaignRuleFixtures.create(storage, "规则探索提案");
+            domain(storage, "character-create", json("name", "调查员", "kind", "PC", "classKey", "fighter", "backgroundKey", "acolyte"));
+            UUID pc = storage.accessSnapshot().snapshot().domains().characters().getFirst().id();
+            UUID node = PlayerSpaceFixture.placeAtWorld(storage, pc);
+            String scene = PlayerSpaceFixture.send(storage, "scene-create", json("name", "狼舍", "nodeId", node.toString(),
+                    "width", "10", "height", "10", "resolution", "RULES")).lastCommand().requestId();
+            var place = CampaignSpaceCommands.position(storage.accessSnapshot().snapshot().domains(), pc);
+            var entry = json("sceneId", scene); var subjects = new JsonArray();
+            subjects.add(json("id", pc.toString(), "version", Long.toString(place.version()), "x", "1", "y", "1", "side", "0"));
+            entry.add("subjects", subjects);
+            domain(storage, "scene-enter", entry);
+
+            var player = client(launcher);
+            var observer = client(launcher);
+            String invitation = host("invite", Map.of()).get("invitation").getAsString();
+            var playerSeat = approve(player, invitation, "调查者");
+            approve(observer, invitation, "旁观者");
+            host("control", Map.of("payload", json("characterId", pc.toString(), "memberId",
+                    playerSeat.getAsJsonObject("session").get("playerKey").getAsString(), "controlVersion", "0").toString()));
+
+            var proposed = ok(post(player, "proposal", csrf(playerSeat), json("characterId", pc.toString(), "text", "我查看木栏上的刮痕。"), null, PLAYER));
+            String proposal = proposals(proposed).get(0).getAsJsonObject().get("id").getAsString();
+            var before = storage.accessSnapshot();
+            assertEquals(0, hostState().getAsJsonArray("proposals").get(0).getAsJsonObject().getAsJsonArray("checkOptions").size());
+            String proposalReason = "观察刮痕的结果。";
+            for (String command : List.of("adjudicated-check", "proposal-link-check")) {
+                var rejected = hostPost(HOST + "/api/host/storage/domain", "domain", Map.of("action", command, "payload", "{}"), hostState(), UUID.randomUUID().toString());
+                assertEquals(409, rejected.statusCode());
+                assertEquals("PROPOSAL_COMMAND_REQUIRED", body(rejected).get("code").getAsString());
+            }
+            assertEquals(before.revision(), storage.current().revision());
+
+            var character = before.snapshot().domains().characters().getFirst();
+            var rules = before.snapshot().domains().material().restore();
+            var command = new Command(Schema2CharacterRuntime.ROLLED_CHECK, null, 0, null, null, null, GrowthChoices.EMPTY, null,
+                    new CheckInput(rules.checkRule(), "ABILITY", "ability.wisdom", null, 14, false, false, "内部判定依据"));
+            var standalone = json("characterId", pc.toString(), "characterVersion", Long.toString(character.history().current().version()));
+            standalone.add("command", CampaignDomainCodec.toJson(command));
+            String source = PlayerSpaceFixture.send(storage, "character-command", standalone).lastCommand().requestId();
+            var expected = storage.accessSnapshot().snapshot().domains().characters().getFirst().history().events().getLast().checkResult();
+            JsonObject fresh = hostState();
+            var eligible = fresh.getAsJsonArray("proposals").get(0).getAsJsonObject().getAsJsonArray("checkOptions");
+            assertEquals(source, eligible.get(0).getAsJsonObject().get("id").getAsString());
+            var fields = Map.of("proposalId", proposal, "sourceOperationId", source, "reason", proposalReason);
+            String requestId = UUID.randomUUID().toString();
+            ok(hostPost(HOST_PLAYERS + "proposal-link", "players/proposal-link", fields, fresh, requestId));
+            var linked = storage.accessSnapshot();
+            assertTrue(linked.snapshot().history().getLast().rolls().isEmpty());
+            ok(hostPost(HOST_PLAYERS + "proposal-link", "players/proposal-link", fields, fresh, requestId));
+            assertEquals(linked.revision(), storage.current().revision());
+
+            JsonObject receipt = proposals(ok(get(player, PLAYER + "/api/player/state"))).get(0).getAsJsonObject().getAsJsonObject("adjudication");
+            assertEquals("LINKED", receipt.get("mode").getAsString());
+            assertEquals(source, receipt.get("sourceOperationId").getAsString());
+            assertEquals(expected.firstD20(), receipt.getAsJsonArray("dice").get(0).getAsInt());
+            assertEquals(expected.total(), receipt.get("total").getAsInt());
+            assertFalse(receipt.toString().contains("内部判定依据"));
+            assertFalse(receipt.has("difficultyClass"));
+            assertTrue(proposals(ok(get(observer, PLAYER + "/api/player/state"))).isEmpty());
+
+            var again = ok(post(player, "proposal", csrf(playerSeat), json("characterId", pc.toString(), "text", "我听听隔壁的动静。"), null, PLAYER));
+            String secondProposal = proposals(again).get(0).getAsJsonObject().get("id").getAsString();
+            var skill = rules.rule("character.proficiency", "proficiency.skill.perception");
+            String skillKey = String.join("/", skill.moduleKey(), skill.ruleType(), skill.ruleKey());
+            var executed = host("proposal-execute", Map.of("proposalId", secondProposal, "ability", "ability.wisdom", "skill", skillKey,
+                    "dc", "12", "reason", "以感知检定判断是否听到动静。"));
+            assertEquals("SKILL_CHECK", executed.getAsJsonArray("proposals").get(0).getAsJsonObject().getAsJsonObject("adjudication").get("type").getAsString());
+            assertEquals(1, storage.accessSnapshot().snapshot().history().getLast().rolls().size());
+        }
+    }
+
+    private JsonObject approve(HttpClient player, String invitation, String name) throws Exception {
+        var anonymous = ok(get(player, PLAYER + "/api/player/session"));
+        var pending = ok(post(player, "join", csrf(anonymous), json("invitation", invitation, "nickname", name), null, PLAYER));
+        host("approve", Map.of("applicationId", csrf(pending), "memberId", ""));
+        return ok(get(player, PLAYER + "/api/player/state"));
+    }
+
+    private static JsonArray proposals(JsonObject response) { return response.getAsJsonObject("view").getAsJsonArray("proposals"); }
+
     private static HttpClient client(PlayerLoopLauncher launcher) { return HttpClient.newBuilder().sslContext(launcher.clientTrust()).cookieHandler(new CookieManager(null,CookiePolicy.ACCEPT_ALL)).connectTimeout(Duration.ofSeconds(5)).build(); }
     private JsonObject hostState() throws Exception {
         return ok(get(dm, HOST_PLAYERS + "state"));
@@ -97,17 +182,20 @@ class PlayerHttpIntegrationTest {
         return host(action, fields, hostState());
     }
     private JsonObject host(String action, Map<String, String> fields, JsonObject state) throws Exception {
+        JsonObject reply = ok(hostPost(HOST_PLAYERS + action, "players/" + action, fields, state, UUID.randomUUID().toString()));
+        assertFalse(reply.has("csrf"), () -> "Host " + action + " response contains csrf");
+        return reply;
+    }
+    private HttpResponse<String> hostPost(String url, String action, Map<String, String> fields, JsonObject state, String requestId) throws Exception {
         String epoch = state.get("epoch").getAsString();
         String revision = state.get("revision").getAsString();
         Map<String,List<String>> values=new LinkedHashMap<>();fields.forEach((k,v)->values.put(k,List.of(v)));
         String encoded=String.join("&",fields.entrySet().stream().map(e->encode(e.getKey())+"="+encode(e.getValue())).toList());
-        var request=HttpRequest.newBuilder(URI.create(HOST_PLAYERS+action)).header("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
+        var request=HttpRequest.newBuilder(URI.create(url)).header("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
                 .header("Origin",HOST).header("Sec-Fetch-Site","same-origin").header("Sec-Fetch-Mode","cors").header("Sec-Fetch-Dest","empty")
                 .header("X-CSRF-Token",state.get("csrf").getAsString()).header("X-Host-State-Epoch",epoch).header("X-Object-Row-Version",revision)
-                .header("X-Request-Id",UUID.randomUUID().toString()).header("X-Request-Digest",StorageRequestDigest.sha256("players/"+action,epoch,revision,values)).POST(HttpRequest.BodyPublishers.ofString(encoded)).build();
-        JsonObject reply = ok(dm.send(request, HttpResponse.BodyHandlers.ofString()));
-        assertFalse(reply.has("csrf"), () -> "Host " + action + " response contains csrf");
-        return reply;
+                .header("X-Request-Id",requestId).header("X-Request-Digest",StorageRequestDigest.sha256(action,epoch,revision,values)).POST(HttpRequest.BodyPublishers.ofString(encoded)).build();
+        return dm.send(request, HttpResponse.BodyHandlers.ofString());
     }
     private static HttpResponse<String> post(HttpClient client,String action,String csrf,JsonObject input,String connection,String origin) throws Exception {
         var request=HttpRequest.newBuilder(URI.create(PLAYER+"/api/player/"+action)).header("Content-Type","application/json").header("Origin",origin).header("Sec-Fetch-Site","same-origin").header("Sec-Fetch-Mode","cors").header("Sec-Fetch-Dest","empty").header("X-CSRF-Token",csrf);

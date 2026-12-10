@@ -55,7 +55,7 @@ async function main() {
     const field = (form, name) => host.locator('#' + form).locator('[name="' + name + '"]');
     const submit = form => host.locator('#' + form + ' button').click();
     const hostAction = async (action, trigger) => {
-      if (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack && !channelDivinity && !sculptSpells)
+      if (action === 'open' || (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack && !channelDivinity && !sculptSpells))
         return (await observeStorageAction(host, action, trigger, {})).body;
       // Participation polling can refresh the Host while a form submission is finishing.
       const [response] = await Promise.all([
@@ -78,7 +78,23 @@ async function main() {
       catch (failure) { throw new Error(`Host form #${form}: ${failure.message}`, {cause: failure}); }
     };
     const readHost = () => host.evaluate(async () => (await fetch('/api/host/storage/state')).json());
-    const readPlayer = page => page.evaluate(async () => (await fetch('/api/player/state')).json());
+    async function readPlayer(page) {
+      const deadline = Date.now() + 12000;
+      // The page polls independently. Only retry a read rejected by the per-seat read budget.
+      while (true) {
+        const {status, body} = await page.evaluate(async () => {
+          const reply = await fetch('/api/player/state', {cache: 'no-store'});
+          return {status: reply.status, body: await reply.json()};
+        });
+        if (status === 429 && body.code === 'PLAYER_RATE_LIMITED' && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          continue;
+        }
+        assert.equal(status, 200, `Player state returned HTTP ${status} ${body.code || ''}`);
+        assert.equal(body.status, 'OK');
+        return body;
+      }
+    }
     async function governance(action, trigger) {
       const [reply] = await Promise.all([
         host.waitForResponse(r => r.url() === hostOrigin + '/api/host/storage/players/' + action && r.request().method() === 'POST'),
@@ -249,6 +265,8 @@ async function main() {
       await field('domain-equipment', 'kind').selectOption('ITEM_ACQUIRED');
       const weaponKey = sneakAttack ? 'item.dagger' : ranged ? 'item.shortbow' : 'item.longsword';
       await selectRule('domain-equipment', 'item', weaponKey);
+      const expectedWeapon = sneakAttack ? '匕首' : ranged ? '短弓' : '长剑';
+      assert.equal(await field('domain-equipment', 'item').locator('option:checked').textContent(), expectedWeapon);
       const acquired = await domainAction('domain-equipment');
       const fighter = acquired.campaign.domain.characters.find(c => c.id === fighters[0]);
       weapon = fighter.state.equipment.find(i => i.item.ruleKey === weaponKey).itemId;
@@ -313,6 +331,9 @@ async function main() {
       const initial = (await domainAction(book)).campaign.domain;
       assert.equal(card(initial, wizard).level, 1);
       assert.equal(firstRankSlots(initial, wizard).current, 2);
+      await showCharacter(host, 'RULE', wizard);
+      await host.locator('#character-browser-scroll [data-character-id="' + wizard + '"]')
+        .getByText(/^法术书：.*燃烧之手/).waitFor();
       await host.locator('[data-pane="growth"]').click();
       await field(growth, 'characterId').selectOption(wizard);
       await selectRule(growth, 'class', 'class.wizard');
@@ -336,8 +357,10 @@ async function main() {
       const [rogue] = fighters;
       const initialExpertise = card((await readHost()).campaign.domain, rogue).expertise;
       await showCharacter(host, 'RULE', rogue);
-      await host.locator('#character-browser-scroll [data-character-id="' + rogue + '"]')
-        .getByText(/专精：.*熟练贡献 \+4/).waitFor();
+      const expertiseText = await host.locator('#character-browser-scroll [data-character-id="' + rogue + '"]')
+        .getByText(/^专精：/).textContent();
+      assert.match(expertiseText, /隐匿（熟练贡献 \+4）/);
+      assert.match(expertiseText, /盗贼工具（熟练贡献 \+4）/);
       await host.locator('[data-pane="growth"]').click();
       await field('domain-growth', 'characterId').selectOption(rogue);
       await selectRule('domain-growth', 'class', 'class.rogue');
@@ -514,7 +537,7 @@ async function main() {
     };
     if (sculptSpells) {
       const [wizard, ally, privateCharacter] = fighters;
-      const allyName = '前排战士', spellName = 'Burning Hands';
+      const allyName = '前排战士', spellName = '燃烧之手';
       const spellLabel = direction => `${spellName} · ${direction} · 1环`;
       const spellButton = direction => attacker.locator('#player-actions button').filter({hasText: spellLabel(direction)});
       const combat = 'domain-combat', castForm = 'domain-cast';
@@ -719,7 +742,7 @@ async function main() {
         assertSavedTargets([ally], []);
         assert.equal(slots(), 0);
         await nextWizardTurn();
-        const fireBolt = await playerCommand(`Fire Bolt · ${monsterName}`);
+        const fireBolt = await playerCommand(`火焰箭 · ${monsterName}`);
         assert.ok(['HIT', 'MISS'].includes(fireBolt.cantripResult.outcome));
         state = await readHost();
         assert.equal(slots(), 0);
@@ -1122,6 +1145,13 @@ async function main() {
         await button.waitFor();
         return clickPlayerCommand(attacker, button, label);
       }
+      async function syncHostAfterPlayerAction() {
+        const current = await readHost();
+        await host.getByRole('button', {name: '刷新席位', exact: true}).click();
+        await waitForHistoryCount(host, current.campaign.domain.roots.length);
+        await waitForStorageReady(host);
+        return current;
+      }
       const roleCard = attacker.locator('#player-cards .character-card').filter({
         has: attacker.getByRole('heading', {name: characters[0].name, exact: true})
       });
@@ -1130,38 +1160,52 @@ async function main() {
       const expertiseRows = expertise.locator('li');
       await expertiseRows.nth(1).waitFor();
       assert.deepEqual((await expertiseRows.allTextContents()).sort(), [
-        'Stealth（熟练贡献 +4）', 'Thieves’ tools（熟练贡献 +4）'
+        '盗贼工具（熟练贡献 +4）', '隐匿（熟练贡献 +4）'
       ]);
       await setCell(1, 1, {hideAllowed: true});
       await advanceTo(novice);
       assert.deepEqual(history().cunningActions, []);
       assert.ok(!(await labels(observer)).some(label => label.startsWith('灵巧动作')));
-      assert.ok(!(await labels(attacker)).some(label => label.startsWith('灵巧动作')));
+      // Let the actual page discard the previous turn's same-named action buttons before returning to the rogue.
+      await Promise.all([
+        attacker.waitForResponse(async reply => {
+          if (reply.url() !== playerOrigin + '/api/player/state' || reply.status() !== 200
+              || reply.request().headers()['x-player-connection'] !== attackerConnection) return false;
+          const {view} = await reply.json();
+          return view && !view.candidates.some(candidate => candidate.label.startsWith('灵巧动作'));
+        }),
+        attacker.bringToFront()
+      ]);
+      await attacker.locator('#player-actions').getByRole('button', {name: /^灵巧动作：/}).first().waitFor({state: 'detached'});
       const observerConnection = await takeControl(observer);
+      const observerCsrf = (await readPlayer(observer)).session.csrf;
       await advanceTo(rogue);
       assert.deepEqual(history().cunningActions, cunningKinds);
-      assert.ok((await labels(attacker)).includes('躲藏（动作）'));
-      const firstTurn = await budget();
-      const offeredHide = (await readPlayer(attacker)).view.candidates.find(candidate => candidate.label === '灵巧动作：躲藏');
+      const current = await readPlayer(attacker);
+      assert.ok(current.view.candidates.some(candidate => candidate.label === '躲藏（动作）'));
+      const firstTurn = current.view.cards.find(row => row.id === rogue).turnBudget;
+      const offeredHide = current.view.candidates.find(candidate => candidate.label === '灵巧动作：躲藏');
       assert.ok(offeredHide);
       const stolen = {connectionId: observerConnection, candidateId: offeredHide.id,
         precondition: offeredHide.precondition, requestId: await observer.evaluate(() => crypto.randomUUID())};
-      const denied = await postPlayer(observer, 'command', stolen, observerConnection);
+      const denied = await postPlayer(observer, 'command', stolen, observerConnection, observerCsrf);
       assert.deepEqual({status: denied.status, code: denied.code}, {status: 409, code: 'PLAYER_VIEW_EXPIRED'});
       assert.equal((await readHost()).campaign.domain.roots.length, domain().roots.length);
       const {request: exact, receipt: hideReceipt} = await rogueCommand('灵巧动作：躲藏');
+      assert.equal(exact.candidateId, offeredHide.id);
+      assert.equal(exact.precondition, offeredHide.precondition);
       assert.equal(hideReceipt.state, 'ACCEPTED');
       assert.equal(hideReceipt.outcome, 'COMPLETED');
       const {connectionId, ...identity} = exact;
-      const stale = await postPlayer(attacker, 'command', exact, connectionId);
+      const stale = await postPlayer(attacker, 'command', exact, connectionId, current.session.csrf);
       assert.deepEqual({status: stale.status, code: stale.code}, {status: 409, code: 'PLAYER_VIEW_EXPIRED'});
-      const original = await postPlayer(attacker, 'receipt', identity, connectionId);
+      const original = await postPlayer(attacker, 'receipt', identity, connectionId, current.session.csrf);
       assert.equal(original.status, 200);
       assert.deepEqual(original.receipt, hideReceipt);
-      const otherReceipt = await postPlayer(observer, 'receipt', identity, observerConnection);
+      const otherReceipt = await postPlayer(observer, 'receipt', identity, observerConnection, observerCsrf);
       assert.equal(otherReceipt.status, 200);
       assert.equal(otherReceipt.receipt.state, 'UNVERIFIED');
-      state = await readHost();
+      state = await syncHostAfterPlayerAction();
       assert.equal(state.campaign.domain.roots.at(-1).actor.memberId, members[0]);
       const hideEvent = lastEvent();
       const hide = battle().observation.checks.at(-1);
@@ -1192,13 +1236,13 @@ async function main() {
         await page.locator('#player-table').waitFor();
         assert.equal((await readPlayer(page)).session.playerKey, members[index]);
       }
-      await attacker.locator('#player-takeover').click();
+      await takeControl(attacker);
       assert.deepEqual(await budget(), {...firstTurn, bonusActionsRemaining: 0});
       await rogueCommand('疾走');
       assert.deepEqual(await budget(), {...firstTurn, actionsRemaining: 0, bonusActionsRemaining: 0,
         movementRemainingHalfFeet: firstTurn.movementRemainingHalfFeet * 2});
 
-      state = await readHost();
+      state = await syncHostAfterPlayerAction();
       await host.locator('[data-pane="combat"]').click();
       await endTurn();
       await advanceTo(rogue);
@@ -1210,7 +1254,7 @@ async function main() {
       await rogueCommand('疾走');
       assert.equal((await budget()).movementRemainingHalfFeet, fresh.movementRemainingHalfFeet * 3);
 
-      state = await readHost();
+      state = await syncHostAfterPlayerAction();
       await endTurn();
       await advanceTo(rogue);
       await field('domain-combat', 'kind').selectOption('CUNNING_DISENGAGE');
@@ -1331,12 +1375,12 @@ async function main() {
       const [wizard, cleric] = fighters;
       const ownCard = page => page.locator('#player-cards .character-card');
       const wizardCard = ownCard(attacker), clericCard = ownCard(observer);
-      const spellName = 'Fire Bolt', otherSpell = 'Sacred Flame', label = spellName + ' · ' + monsterName;
+      const spellName = '火焰箭', otherSpell = '圣火术', label = spellName + ' · ' + monsterName;
       await wizardCard.getByText('已知戏法', {exact: true}).click();
-      await wizardCard.getByText(/Fire Bolt.*可施放/).waitFor();
-      await wizardCard.getByText(/Mage Hand.*仅记录/).waitFor();
+      await wizardCard.getByText(/火焰箭.*可施放/).waitFor();
+      await wizardCard.getByText(/法师之手.*仅记录/).waitFor();
       await clericCard.getByText('已知戏法', {exact: true}).click();
-      await clericCard.getByText(/Guidance.*仅记录/).waitFor();
+      await clericCard.getByText(/神导术.*仅记录/).waitFor();
       assert.equal(await clericCard.getByText(otherSpell, {exact: false}).count(), 0);
 
       await advanceTo(cleric);
@@ -1380,7 +1424,7 @@ async function main() {
         assert.equal(after.roots.at(-1).actor.memberId, members[0]);
         await waitForHistoryCount(host, after.roots.length);
         const privateView = JSON.stringify((await readPlayer(observer)).view);
-        assert.ok(!/Fire Bolt|cantripResult|lastCantrip|spellAttack|selectedD20|finalArmorClass/.test(privateView));
+        assert.ok(!/火焰箭|Fire Bolt|cantripResult|lastCantrip|spellAttack|selectedD20|finalArmorClass/.test(privateView));
         await observer.locator('#player-receipt').waitFor({state: 'hidden'});
         await assertMonsterHiddenFromObserver();
         if (outcome.outcome === 'MISS') await endTurn();
@@ -1605,7 +1649,7 @@ async function main() {
 
       await field(monsterForm, 'actorId').selectOption(monster);
       await field(monsterForm, 'kind').selectOption('MONSTER_ATTACK');
-      const shortbow = field(monsterForm, 'attackAction').locator('option').filter({hasText: /Shortbow/});
+      const shortbow = field(monsterForm, 'attackAction').locator('option').filter({hasText: /短弓/});
       await field(monsterForm, 'attackAction').selectOption(await shortbow.getAttribute('value'));
       await field(monsterForm, 'targetId').selectOption(fighters[1]);
       const defender = state.campaign.domain.characters.find(character => character.id === fighters[1]);
@@ -1618,7 +1662,7 @@ async function main() {
       assert.equal(shot.finalArmorClass, baseAC + 2);
       assert.equal(actor(monster).actionsRemaining, 0);
       await host.locator('#domain-combat-summary .monster-attack-result')
-        .filter({hasText: /Shortbow/}).filter({hasText: `护甲等级 ${shot.finalArmorClass}`})
+        .filter({hasText: /短弓/}).filter({hasText: `护甲等级 ${shot.finalArmorClass}`})
         .filter({hasText: '半掩护（AC +2）'}).waitFor();
       await expectGoblin(attacker, '4, 1', true);
 
@@ -1664,7 +1708,7 @@ async function main() {
       const form = 'domain-monster';
       await field(form, 'actorId').selectOption(monster);
       await field(form, 'kind').selectOption('MONSTER_ATTACK');
-      const bowOption = field(form, 'attackAction').locator('option').filter({hasText: /Shortbow.*80\/320 尺/});
+      const bowOption = field(form, 'attackAction').locator('option').filter({hasText: /短弓.*80\/320 尺/});
       await field(form, 'attackAction').selectOption(await bowOption.getAttribute('value'));
       await field(form, 'targetId').selectOption(fighters[1]);
       state = await domainAction(form);
@@ -1676,7 +1720,7 @@ async function main() {
       assert.equal(actor(monster).actionsRemaining, 0);
       assert.equal(character(state.campaign.domain, fighters[1]).state.hitPoints, Math.max(0, observerHp - monsterShot.damageAmount));
       const combatSummary = host.locator('#domain-combat-summary');
-      await assertLongRange(monsterShot, combatSummary.locator('.monster-attack-result'), /远程攻击 · 85 尺（长射程） · Shortbow/);
+      await assertLongRange(monsterShot, combatSummary.locator('.monster-attack-result'), /远程攻击 · 85 尺（长射程） · 短弓/);
       await assertMonsterHiddenFromObserver();
 
       await advanceTo(fighters[0]);
@@ -1687,7 +1731,7 @@ async function main() {
       const arrows = beforeEquipment.filter(item => item.item.ruleKey === 'item.arrow' && item.location === 'CARRIED')
         .map(item => item.itemId).sort();
       assert.equal(arrows.length, 2);
-      const receipt = await playerCommand(new RegExp(`^射击 ${monsterName}（18, 1） · Shortbow · 85 尺（长射程）`));
+      const receipt = await playerCommand(new RegExp(`^射击 ${monsterName}（18, 1） · 短弓 · 85 尺（长射程）`));
       assert.deepEqual(Object.keys(receipt.attackResult).sort(), ['damage', 'dropped', 'hit']);
       const outcome = receipt.attackResult;
       await attacker.locator('#player-receipt').filter({hasText: `上次攻击${outcome.hit ? '命中' : '未命中'}，造成 ${outcome.damage} 点伤害，${outcome.dropped ? '击倒了目标' : '未击倒目标'}`}).waitFor();

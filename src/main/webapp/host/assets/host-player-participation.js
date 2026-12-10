@@ -8,7 +8,12 @@
   const messages = {PLAYER_DISABLED:'玩家 HTTPS 入口尚未配置。配置正确地址与受信任证书后，再开放加入。',PLAYER_UNAVAILABLE:'玩家参与暂不可用，请确认当前活动战役与入口配置。',PLAYER_RUN_UNAVAILABLE:'请先创建、打开或恢复一个战役。',PLAYER_RULES_UNAVAILABLE:'玩家参与需要含规则角色模块的战役。',
     STALE_VERSION:'现场已变化，本次设置未提交。已读取最新席位，请核对后明确操作。',STALE_REVISION:'现场已变化，本次设置未提交。已读取最新席位。',
     PLAYER_PENDING:'仍有需要处理的机会，不能在此时转交角色。请先处理当前待决事项。',DOMAIN_REJECTED:'当前状态不允许这项设置，请核对成员、角色和待处理行动。',
-    INVALID_REQUEST:'请核对必填字段与当前支持的设置。',STORAGE_UNAVAILABLE:'请先创建、打开或恢复一个战役。'};
+    INVALID_REQUEST:'请核对必填字段与当前支持的设置。',STORAGE_UNAVAILABLE:'请先创建、打开或恢复一个战役。',
+    PLAYER_INVALID_ADJUDICATION:'请核对检定属性、技能和 DC。',PLAYER_PROPOSAL_EXPIRED:'这项提案已失效，请核对角色控制后请玩家重新提出。',
+    PROPOSAL_ALREADY_DECIDED:'该提案已有检定结果，请刷新后核对。',CHECK_ALREADY_LINKED:'这次检定已用于其他提案。',
+    CHECK_LINK_INELIGIBLE:'此检定不符合当前提案的关联条件，请重新选择。',ACTION_FLOW_BUSY:'请先处理当前场景中仍在等待的行动。'};
+  const abilities = {'ability.strength':'力量','ability.dexterity':'敏捷','ability.constitution':'体质',
+    'ability.intelligence':'智力','ability.wisdom':'感知','ability.charisma':'魅力'};
   const text = value => String(value ?? '');
   function element(tag, className, value) { const node = document.createElement(tag); if (className) node.className = className; if (value !== undefined) node.textContent = text(value); return node; }
   function message(value) { $('host-players-message').textContent = value; }
@@ -71,7 +76,10 @@
       state = {...state,...data};
       render();
       synchronizeStorageView();
-      message(action === 'approve' ? '该申请已逐人核对并批准。接下来可分配玩家角色。' : action === 'proposal-execute' ? '裁定已明确执行，请核对实际业务结果。' : '玩家设置已更新。');
+      const history = $('host-player-proposals').querySelector('details');
+      if (history && (action === 'proposal-execute' || action === 'proposal-link')) history.open = true;
+      message(action === 'approve' ? '该申请已逐人核对并批准。接下来可分配玩家角色。'
+        : action === 'proposal-execute' || action === 'proposal-link' ? '检定结果已关联到提案，玩家可以查看回执。' : '玩家设置已更新。');
     } catch (failure) {
       message(sent && !failure.definitive ? '本次设置的结果尚未确认。请刷新并核对实际席位；不会自动重复提交。' : messages[failure.message] || '设置未完成，请核对当前战役与玩家状态。');
       await refresh(false);
@@ -152,29 +160,124 @@
     for(const input of $('host-player-share-members').querySelectorAll('input'))input.checked=Boolean(share?.audience?.memberIds?.includes(input.value));
     $('host-player-share-members').hidden=form.elements.audience.value!=='SELECTED';
   }
+  const ruleKey = rule => `${rule.moduleKey}/${rule.type}/${rule.key}`;
+  const checkRules = () => (domain()?.rules?.catalog || []).filter(rule => rule.enabled && rule.executable);
+  const skills = () => checkRules().filter(rule => rule.type === 'character.proficiency' && rule.category === 'SKILL');
+  function checkResult(check) {
+    const skill = check.skill && skills().find(rule => ruleKey(rule) === check.skill)?.name;
+    const kind = [abilities[check.ability], skill].filter(Boolean).join(' · ');
+    return `${kind} · ${check.success ? '成功' : '未成功'} · 原骰 ${check.dice.join('、')} · 总计 ${check.total}`;
+  }
+  function reasonField(form, draft = '') {
+    const label = element('label', '', '给玩家的裁定说明（最多 500 个字符）'), reason = element('textarea');
+    reason.name = 'reason'; reason.maxLength = 1000; reason.rows = 2; reason.required = true;
+    reason.value = [...draft].slice(0, 500).join(''); label.append(reason); form.append(label);
+    return reason;
+  }
+  function adjudicationForm(form, proposal, action, reason, readFields) {
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const normalized = reason.value.normalize('NFC');
+      if (!normalized.trim() || [...normalized].length > 500) {
+        message('裁定说明须填写 1 至 500 个字符。'); reason.focus(); return;
+      }
+      command(action, {proposalId:proposal.id, reason:normalized, ...readFields()});
+    });
+  }
+  function executeProposal(proposal) {
+    const form = element('form'), grid = element('div', 'player-adjudicate-grid');
+    const skillLabel = element('label', '', '技能'), skill = element('select'); skill.name = 'skill';
+    selectOptions(skill, skills().map(rule => ({...rule, id:ruleKey(rule)})), rule => rule.name, '仅属性检定');
+    skillLabel.append(skill);
+    const abilityLabel = element('label', '', '使用属性'), ability = element('select'); ability.name = 'ability';
+    selectOptions(ability, Object.entries(abilities).map(([id, name]) => ({id, name})), item => item.name);
+    skill.addEventListener('change', () => {
+      const selected = skills().find(rule => ruleKey(rule) === skill.value);
+      ability.disabled = Boolean(selected) && !checkRules().find(rule => rule.type === 'adventure.check')?.allowAlternateSkillAbility;
+      if (selected) ability.value = selected.abilityKey;
+    });
+    abilityLabel.append(ability);
+    const dcLabel = element('label', '', 'DC（仅主持人可见）'), dc = element('input');
+    dc.type = 'number'; dc.name = 'dc'; dc.min = '0'; dc.max = '30'; dc.step = '1'; dc.value = '10'; dc.required = true; dcLabel.append(dc);
+    grid.append(skillLabel, abilityLabel, dcLabel); form.append(element('h4', '', '为此提案执行检定'), grid);
+    const reason = reasonField(form, proposal.text), execute = element('button', '', '裁定并执行检定');
+    execute.type = 'submit'; form.append(execute);
+    adjudicationForm(form, proposal, 'proposal-execute', reason, () => ({ability:ability.value, skill:skill.value, dc:dc.value}));
+    return form;
+  }
+  function linkProposal(proposal) {
+    const form = element('form'), label = element('label', '', '提案之后已完成的检定'), source = element('select');
+    source.name = 'sourceOperationId'; source.required = true;
+    selectOptions(source, proposal.checkOptions, check => `第 ${check.sequence} 条 · ${checkResult(check)}`, '请选择一次检定');
+    label.append(source); form.append(element('h4', '', '关联已有检定'), label);
+    const reason = reasonField(form), link = element('button', 'player-secondary', '关联检定结果');
+    link.type = 'submit'; form.append(link);
+    adjudicationForm(form, proposal, 'proposal-link', reason, () => ({sourceOperationId:source.value}));
+    return form;
+  }
+  function proposalTitle(proposal) {
+    const member = participation().members.find(member => member.id === proposal.memberId);
+    const card = cards().find(card => card.id === proposal.characterId);
+    return `${member?.name || '玩家'} · ${card?.name || '玩家角色'}`;
+  }
   function renderProposals() {
-    const key=JSON.stringify({proposals:state.proposals,members:members().map(member=>[member.id,member.name]),
-      eligibility:(domain()?.characters || []).map(card=>[card.id,card.active,isFocused(card.id)]),focus:focusedSpace(),resolution:focusedScene()?.resolution});
-    if(key===proposalRenderKey)return;proposalRenderKey=key;
-    const container=$('host-player-proposals');container.replaceChildren(); const proposals=(state.proposals || []).filter(proposal=>proposal.state==='WAITING_DM');
-    if (!proposals.length) container.append(element('p','player-empty','暂无等待裁定的提案。'));
-    for (const proposal of proposals) {
-      const article=element('article','player-proposal'), member=members().find(member=>member.id===(proposal.memberId || proposal.playerKey)), card=cards().find(card=>card.id===proposal.characterId);
-      article.append(element('h4','',`${member?.name || '玩家'} · ${card?.name || '玩家角色'}`),element('span','player-label','提案 · 尚未执行'),element('p','',proposal.text));
-      const reject=element('button','player-secondary','拒绝本次提案');reject.type='button';reject.addEventListener('click',()=>command('proposal-reject',{proposalId:proposal.id}));article.append(reject);
-      const ruleCard=domain()?.characters.find(card=>card.id===proposal.characterId && card.active);
-      const canAdjudicate=ruleCard && isFocused(ruleCard.id) && focusedScene()?.resolution!=='RULES';
-      if(canAdjudicate){
-        const form=element('form'),title=element('h4','','属性检定裁定'),grid=element('div','player-adjudicate-grid');
-        const abilityLabel=element('label','','使用属性'),ability=element('select');ability.name='ability';
-        for(const [key,name] of [['strength','力量'],['dexterity','敏捷'],['constitution','体质'],['intelligence','智力'],['wisdom','感知'],['charisma','魅力']]){const option=element('option','',name);option.value='ability.'+key;ability.append(option);}abilityLabel.append(ability);
-        const dcLabel=element('label','','DC（仅主持人可见）'),dc=element('input');dc.type='number';dc.name='dc';dc.min='0';dc.max='30';dc.step='1';dc.value='10';dc.required=true;dcLabel.append(dc);grid.append(abilityLabel,dcLabel);
-        const reasonLabel=element('label','','裁定理由（最多 500 个字符）'),reason=element('textarea');reason.name='reason';reason.maxLength=1000;reason.rows=2;reason.required=true;reason.value=[...proposal.text].slice(0,500).join('');reasonLabel.append(reason);
-        const note=element('p','player-small','此类型只执行一次属性检定，不附加任意状态或结果。选择 DC 不保证成功。'),execute=element('button','','裁定并执行检定');execute.type='submit';
-        form.append(title,grid,reasonLabel,note,execute);form.addEventListener('submit',event=>{event.preventDefault();const normalizedReason=reason.value.normalize('NFC');if([...normalizedReason].length>500){message('裁定理由最多 500 个字符，请缩短后再执行。');reason.focus();return;}command('proposal-execute',{proposalId:proposal.id,ability:ability.value,dc:dc.value,reason:normalizedReason});});article.append(form);
-      }else article.append(element('p','player-small',ruleCard?'请将焦点切到该角色所在的世界节点或 DM 裁定场景，再执行此检定。':'这个角色可通过叙事回应或由 DM 在自由卡中裁定。'));
-      const narrative=element('form'),narrativeLabel=element('label','','仅回应叙事'),reply=element('textarea');reply.name='text';reply.maxLength=1000;reply.rows=2;reply.required=true;reply.placeholder='说明现场发生了什么，或补充需要玩家确认的情境。';narrativeLabel.append(reply);const respond=element('button','player-secondary','回应叙事，不执行检定');respond.type='submit';narrative.append(narrativeLabel,respond);narrative.addEventListener('submit',event=>{event.preventDefault();command('proposal-narrative',{proposalId:proposal.id,text:reply.value.normalize('NFC')});});article.append(narrative);container.append(article);
+    const scene = focusedScene();
+    const key = JSON.stringify({proposals:state.proposals, members:participation().members, cards:cards(),
+      eligibility:(domain()?.characters || []).map(card => [card.id, card.active, isFocused(card.id)]),
+      scene:[scene?.resolution, scene?.mode], scope:hostView?.storage?.runId});
+    if (key === proposalRenderKey) return;
+    proposalRenderKey = key;
+    const container = $('host-player-proposals'), proposals = state.proposals || [];
+    const drafts = new Map(Array.from(container.querySelectorAll('form[data-proposal]'), form =>
+      [form.dataset.proposal, Object.fromEntries(Array.from(form.elements).filter(field => field.name).map(field => [field.name, field.value]))]));
+    const showHistory = container.querySelector('details')?.open;
+    container.replaceChildren();
+    const pending = proposals.filter(proposal => proposal.state === 'WAITING_DM');
+    if (!pending.length) container.append(element('p', 'player-empty', '暂无等待裁定的提案。'));
+    for (const proposal of pending) {
+      const article = element('article', 'player-proposal');
+      article.append(element('h4', '', proposalTitle(proposal)), element('span', 'player-label', '提案 · 尚未裁定'), element('p', '', proposal.text));
+      const addForm = (form, action) => {
+        form.dataset.proposal = `${proposal.id}/${action}`;
+        for (const [name, value] of Object.entries(drafts.get(form.dataset.proposal) || {})) {
+          const field = form.elements[name];
+          if (field && (field.tagName !== 'SELECT' || Array.from(field.options).some(option => option.value === value))) field.value = value;
+          if (field && name === 'skill') field.dispatchEvent(new Event('change'));
+        }
+        article.append(form);
+      };
+      const ruleCard = domain()?.characters.find(card => card.id === proposal.characterId && card.active);
+      if (proposal.controlled && ruleCard && isFocused(ruleCard.id) && (scene?.resolution !== 'RULES' || scene.mode === 'EXPLORATION'))
+        addForm(executeProposal(proposal), 'execute');
+      else if (proposal.controlled && ruleCard)
+        article.append(element('p', 'player-small', '可在该角色所在的世界节点、DM 裁定场景或规则探索场景执行检定。'));
+      if (proposal.checkOptions?.length) addForm(linkProposal(proposal), 'link');
+      else if (proposal.controlled && ruleCard) article.append(element('p', 'player-small', '暂无可关联的已有检定。'));
+      if (!proposal.controlled) article.append(element('p', 'player-small', '角色控制已变化，请结束这项提案或请玩家重新提出。'));
+      const narrative = element('form'), narrativeLabel = element('label', '', '仅回应叙事'), reply = element('textarea');
+      reply.name = 'text'; reply.maxLength = 1000; reply.rows = 2; reply.required = true;
+      narrativeLabel.append(reply);
+      const respond = element('button', 'player-secondary', '回应叙事，不执行检定'); respond.type = 'submit';
+      const reject = element('button', 'player-secondary', '拒绝本次提案'); reject.type = 'button';
+      reject.addEventListener('click', () => command('proposal-reject', {proposalId:proposal.id}));
+      narrative.append(narrativeLabel, respond, reject);
+      narrative.addEventListener('submit', event => {
+        event.preventDefault(); command('proposal-narrative', {proposalId:proposal.id, text:reply.value.normalize('NFC')});
+      });
+      addForm(narrative, 'narrative'); container.append(article);
     }
+    const closed = proposals.filter(proposal => proposal.state !== 'WAITING_DM');
+    if (!closed.length) return;
+    const history = element('details'); history.open = Boolean(showHistory);
+    history.append(element('summary', '', `已处理的提案（${closed.length}）`));
+    for (const proposal of closed) {
+      const article = element('article', 'player-proposal-result'), result = proposal.adjudication;
+      article.append(element('h4', '', proposalTitle(proposal)), element('p', '', proposal.text));
+      if (result) article.append(element('p', '', `${result.mode === 'LINKED' ? '已关联已有检定' : '已执行检定'} · ${checkResult(result)}`), element('p', 'player-small', result.reason));
+      else article.append(element('p', 'player-small', proposal.responseText || '已拒绝'));
+      history.append(article);
+    }
+    container.append(history);
   }
   function render() {
     if (!state) return;

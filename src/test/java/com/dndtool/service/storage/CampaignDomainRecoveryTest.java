@@ -3,6 +3,8 @@ package com.dndtool.service.storage;
 import com.dndtool.persistence.storage.CampaignDomainRepository;
 import com.dndtool.persistence.storage.CampaignRepository;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.util.*;
@@ -73,6 +75,49 @@ class CampaignDomainRecoveryTest {
         }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + root.resolve("runs").resolve(run).resolve("run.db"))) {
             assertEquals("改写过去", new CampaignDomainRepository().read(connection).characters().getFirst().name());
+        }
+    }
+
+    @Test void olderCheckpointMustMatchAllVerifiedFactsEvenWithValidDigestsAndHistory() throws Exception {
+        Path root = temporary.resolve("checkpoint-binding");
+        String run, checkpoint;
+        long epoch;
+        try (var service = new CampaignStorageService(root)) {
+            String imported = service.importFile(CampaignLifecycleFixture.fileBytes()).fileKey();
+            var current = service.open(imported);
+            epoch = current.epoch();
+            run = service.status().runId();
+            checkpoint = service.status().saveFiles().stream().filter(key -> !key.equals(imported)).findFirst().orElseThrow();
+            JsonObject note = new JsonObject();
+            note.addProperty("text", "提交存档后的进度");
+            service.domainCommand(id(), epoch, current.revision(), "note", note);
+        }
+
+        Path path = root.resolve("saves").resolve(checkpoint + ".json");
+        JsonObject file = CampaignJson.read(Files.readAllBytes(path));
+        var fields = file.getAsJsonObject("domains").getAsJsonObject("manual").getAsJsonArray("characters")
+                .get(0).getAsJsonObject().getAsJsonObject("current").getAsJsonArray("fields");
+        fields.asList().stream().filter(field -> field.getAsJsonArray().get(0).getAsString().equals("hp.current"))
+                .findFirst().orElseThrow().getAsJsonArray().set(1, new JsonPrimitive("9"));
+        JsonObject integrity = file.remove("integrity").getAsJsonObject();
+        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
+        file.add("integrity", integrity);
+        byte[] forged = CampaignJson.canonical(file);
+        Files.write(path, forged);
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + root.resolve("runs").resolve(run).resolve("run.db"));
+             var sql = connection.prepareStatement("UPDATE core_save SET raw_digest = ?, byte_size = ? WHERE file_key = ?")) {
+            sql.setBytes(1, HexFormat.of().parseHex(CampaignJson.sha256(forged)));
+            sql.setLong(2, forged.length);
+            sql.setBytes(3, CampaignRepository.uuid(checkpoint));
+            assertEquals(1, sql.executeUpdate());
+        }
+
+        try (var service = new CampaignStorageService(root)) {
+            assertEquals("RESIDUAL", service.status().state());
+            assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> service.recover(run)).code());
+            var blocked = service.status();
+            assertEquals("BLOCKED", blocked.state());
+            assertEquals(epoch, blocked.epoch());
         }
     }
 }

@@ -20,6 +20,29 @@ import static org.junit.jupiter.api.Assertions.*;
 class CampaignRuleContextTest {
     private static final String CHECK_VARIANT_RELEASE = "11";
 
+    @Test void displayCatalogLocalizesNamesWithoutChangingFrozenRules() {
+        var material = material(BundledCampaignRules.STANDARD);
+        var catalog = material.restore().metadata();
+        var shortbow = catalogRule(catalog, "item.shortbow");
+        assertEquals("短弓", shortbow.name());
+        assertTrue(shortbow.executable());
+        assertEquals("Shortbow", material.rules().stream().filter(rule -> rule.identity().ruleKey().equals(shortbow.key()))
+                .findFirst().orElseThrow().definition().displayName());
+
+        var mageHand = catalogRule(catalog, "spell.mage_hand");
+        assertEquals("法师之手", mageHand.name());
+        assertFalse(mageHand.executable());
+        assertTrue(mageHand.description().contains("戏法"));
+        assertEquals("隐匿", catalogRule(catalog, "proficiency.skill.stealth").name());
+        assertEquals("石匠工具", catalogRule(catalog, "tool.mason_tools").name());
+
+        var weapon = catalogRule(catalog, "monster.skeleton").monsterAttacks().stream()
+                .filter(attack -> attack.action().entryKey().equals("shortbow")).findFirst().orElseThrow();
+        assertEquals("短弓", weapon.name());
+        assertEquals(80, weapon.normalRangeFeet());
+        assertEquals(material.binding(), catalog.binding());
+    }
+
     @Test void restoredContextsSupplyTheirOwnInitialGrantsAndCatalogSources() {
         var standard = material(BundledCampaignRules.STANDARD).restore();
         var savedVariant = material(BundledCampaignRules.CHECK_VARIANT);

@@ -18,6 +18,11 @@ public final class Schema2CombatRules {
     static final String SECOND_WIND_ROLL = "SECOND_WIND_HEALING";
     public static final int MAX_COMBATANTS = 64, MAX_FLOWS = 128, MAX_PATH = 64, MAX_FACTS = 4096;
     public static final int START_TIME_HEADROOM_MINUTES = (Schema2CombatHistory.MAX_EVENTS * 6 + 59) / 60 + 240;
+    private static final Set<String> UNAVAILABLE_MONSTER_ATTACK = Set.of(
+            "ACTION_FLOW_LIMIT_EXCEEDED", "ACTION_FLOW_RESERVATION_INSUFFICIENT", "S2_COMBAT_ACTION_UNAVAILABLE",
+            "S2_COMBAT_ACTOR_INACTIVE", "S2_COMBAT_TARGET_UNKNOWN", "S2_COMBAT_TOTAL_COVER",
+            "S2_COMBAT_OUT_OF_REACH", "S2_COMBAT_OUT_OF_RANGE", "S2_HEALTH_DEAD", "S2_HEALTH_REST_ACTIVE",
+            "S2_HEALTH_COMMAND", "S2_HEALTH_TIME_CAPACITY", "S2_TURN_UNDEAD_ACTION");
     public enum RangedDistance { NORMAL, LONG, OUT_OF_RANGE }
 
     public static RangedDistance rangedDistance(int distanceFeet, int normalRangeFeet, int longRangeFeet) {
@@ -243,6 +248,29 @@ public final class Schema2CombatRules {
                 complete ? null : knownPositions);
     }
 
+    /** Projects targets from a verified scene using the ordinary monster attack command checks. */
+    public List<UUID> monsterAttackTargets(Map<UUID, Context> roster, Battle battle, EntryIdentity action) {
+        UUID source = battle.activeActor();
+        if (battle.status() != Status.ACTIVE || battle.activeFlow() != null || source == null
+                || !Schema2MonsterRules.isMonster(battle, source)) return List.of();
+        Combatant attacker = combatant(battle, source);
+        var flowRules = new Schema2ActionFlowRules(this);
+        List<UUID> targets = new ArrayList<>();
+        for (Combatant defender : battle.combatants()) {
+            if (defender.side() == attacker.side()) continue;
+            Command command = Command.monsterAttack(source, defender.characterId(), action);
+            try {
+                requireCommandAvailable(roster, battle, command, null);
+                flowRules.prepare(roster, battle, command, null);
+                targets.add(defender.characterId());
+            } catch (IllegalArgumentException unavailable) {
+                String code = unavailable.getMessage();
+                if (code == null || !UNAVAILABLE_MONSTER_ATTACK.contains(code)) throw unavailable;
+            }
+        }
+        return List.copyOf(targets);
+    }
+
     static boolean positionKnown(Set<UUID> knownPositions, UUID subject) {
         return knownPositions == null || knownPositions.contains(subject);
     }
@@ -266,14 +294,7 @@ public final class Schema2CombatRules {
                 Schema2MeleeControlRules.validateActive(before, roster);
                 Schema2TurnUndeadRules.validateFrozen(roster, before);
             }
-            if (before.status() == Status.ENDED) throw invalid("S2_COMBAT_ENDED");
-            if(before.status()==Status.EXPLORATION && command.kind()!=Kind.SET_OBSERVATION_CELL && command.kind()!=Kind.SET_SCENE_EXIT && !worldCommand(command.kind()) && !explorationPosture(before,command.kind()) && !Schema2MonsterRestRules.handles(command.kind()) && command.kind()!=Kind.CAST && command.kind()!=Kind.END_CONCENTRATION && !Schema2ActionFlowRules.continuation(command.kind()))throw invalid("S2_COMBAT_REQUIRED");
-            if (before.version() >= MAX_FACTS - 1) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
-            boolean continuation = Schema2ActionFlowRules.continuation(command.kind()) || command.kind() == Kind.CHOOSE_MELEE_DEFENSE;
-            if (before.activeFlow() != null && !continuation && command.kind() != Kind.RELEASE_GRAPPLE) throw invalid("ACTION_FLOW_BUSY");
-            if (before.activeFlow() == null && continuation) throw invalid("ACTION_FLOW_TARGET_MISMATCH");
-            if (command.kind() == Kind.START) throw invalid("S2_COMBAT_EXISTS");
-            Schema2TurnUndeadRules.requireCommand(this, roster, before, command, knownPositions);
+            requireCommandAvailable(roster, before, command, knownPositions);
         } else if (command.kind() != Kind.START) throw invalid("S2_COMBAT_NOT_FOUND");
         if (Schema2ChannelDivinityRules.handles(command.kind()))
             return new Prepared(operationId, combatId, campaignId, roster, before, command, null, null,
@@ -290,6 +311,21 @@ public final class Schema2CombatRules {
                     Schema2EncounterOpeningRules.prepare(roster, basis, command, operationId));
         }
         return prepared;
+    }
+
+    private void requireCommandAvailable(Map<UUID, Context> roster, Battle battle, Command command, Set<UUID> knownPositions) {
+        Kind kind = command.kind();
+        if (battle.status() == Status.ENDED) throw invalid("S2_COMBAT_ENDED");
+        if (battle.status() == Status.EXPLORATION && kind != Kind.SET_OBSERVATION_CELL && kind != Kind.SET_SCENE_EXIT
+                && !worldCommand(kind) && !explorationPosture(battle, kind) && !Schema2MonsterRestRules.handles(kind)
+                && kind != Kind.CAST && kind != Kind.END_CONCENTRATION && !Schema2ActionFlowRules.continuation(kind))
+            throw invalid("S2_COMBAT_REQUIRED");
+        if (battle.version() >= MAX_FACTS - 1) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
+        boolean continuation = Schema2ActionFlowRules.continuation(kind) || kind == Kind.CHOOSE_MELEE_DEFENSE;
+        if (battle.activeFlow() != null && !continuation && kind != Kind.RELEASE_GRAPPLE) throw invalid("ACTION_FLOW_BUSY");
+        if (battle.activeFlow() == null && continuation) throw invalid("ACTION_FLOW_TARGET_MISMATCH");
+        if (kind == Kind.START) throw invalid("S2_COMBAT_EXISTS");
+        Schema2TurnUndeadRules.requireCommand(this, roster, battle, command, knownPositions);
     }
 
     public Resolution resolve(Prepared prepared, IntUnaryOperator dice) {

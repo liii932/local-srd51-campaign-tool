@@ -164,7 +164,7 @@ async function shortbow(table, fixture) {
   const roguePosition = combatant(before, fixture, rogue).position;
   const distanceFeet = Math.max(Math.abs(x - roguePosition.x), Math.abs(y - roguePosition.y)) * 5;
   const shot = actionButtons(page).getByRole('button', {name: /^射击 /})
-    .filter({hasText: `${names.skeleton}（${x}, ${y}） · Shortbow · ${distanceFeet} 尺（正常射程）`});
+    .filter({hasText: `${names.skeleton}（${x}, ${y}） · 短弓 · ${distanceFeet} 尺（正常射程）`});
   const receipt = await table.playerCommand('rogue', shot);
   assertAccepted(receipt);
   const after = await table.hostState();
@@ -221,8 +221,8 @@ async function burningHands(table, fixture) {
   const wolfHpBefore = monster(before, fixture, coneWolf).hitPoints;
   assert.ok(slotsBefore > 0 && clericHp > 0 && wolfHpBefore > 0);
 
-  const spell = 'Burning Hands';
-  await actionButtons(page).getByRole('button', {name: /^Burning Hands · 东 · 1环/}).click();
+  const spell = '燃烧之手';
+  await actionButtons(page).getByRole('button', {name: /^燃烧之手 · 东 · 1环/}).click();
   const targets = page.locator('#player-sculpt-targets');
   await targets.getByRole('checkbox', {name: names.cleric, exact: true}).check();
   assert.equal(await targets.getByRole('checkbox', {name: names.coneWolf, exact: true}).isChecked(), false);

@@ -72,6 +72,8 @@
 | 世界节点、位置与场景 | [运行合同](storage-vitality-loop.md) | `service/storage/CampaignSpaceCommands.java`、`CampaignSpacesIntegrationTest` |
 | 完整规则 archive format 2 DRAFT 角色片段 | [format 2 角色状态](rules/archive-format-2-character-state.md) | 历史内部片段由匹配版本保管。当前完整文件往返与不支持格式拒绝由 `CampaignCodecTest` 和 `StorageHttpIntegrationTest` 验证 |
 | 工作台、玩家页面和 API | [架构](architecture.md)与[运行合同](storage-vitality-loop.md) | 路由见 `src/main/webapp/WEB-INF/web.xml`。工作台与玩家页面分别由 `HostStorageServlet`、`PlayerServlet` 读取 `storage.html`、`player.html`。用 `HostHomeServletTest` 核对退役入口，用 `StorageHttpIntegrationTest` 和 `PlayerHttpIntegrationTest` 验证两侧的实际请求。 |
+| DM 命令行和战斗地图 | [战役工作台](storage-vitality-loop.md#战役工作台) | `host-command-line.js` 解析输入，`host-storage.js` 提交已有业务命令，`host-combat-map.js` 渲染焦点场景。浏览器验收见 `browser-dm-command-line.cjs` 和 `browser-combat-map.cjs`。 |
+| 内置与本机战役包 | [加载与编写战役包](campaign-packs.md) | `HostStorageServlet`、`CampaignStorageService` 和 `host-campaign-pack.js` 接通工作台与新战役初始化。狼舍示例位于 `src/main/resources/campaign-packs/phandelver-kennel.json`。 |
 | loopback、Session、CSRF、安全头 | [架构](architecture.md)；[安全](security.md) | `security/HostBoundaryFilter.java`、`security/HostRequestSecurityFilter.java`；API 注册见 `src/main/webapp/WEB-INF/web.xml`（仓库根） |
 | 构建、测试、WAR、部署、备份 | [测试](testing.md)；实际部署才读 [部署](deployment.md) / [备份恢复](backup-and-restore.md) | 仓库根 `pom.xml`、`config/`、`tools/`；使用独立临时 SQLite 根与候选容器 |
 | MySQL 退役准备与单路线实施 | [批次与关联责任](design/v2/mysql-retirement.md)、[依赖清单](design/v2/storage-data-map-and-rollout.md#mysql-dependency-inventory)、[能力映射](design/v2/domain-integration.md#sqlite-retained-capabilities)、[测试处置与验收](testing.md#mysql-free-acceptance) | 从 `pom.xml`、`CampaignDomainEngine` 和 `CampaignDomainCodec` 追到实际调用者与 WAR 条目；按批次验证默认构建、SQLite 业务和跨环境文件恢复 |

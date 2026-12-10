@@ -55,6 +55,13 @@ async function expect(path, status, method, headers, body) {
   assert.match((host.headers['set-cookie'] || []).join(';'), /DNDHOSTSESSION=.*Path=\/; HttpOnly; SameSite=Strict/);
   const page = await expect('/host/storage', 200);
   assert.match(page.text, /host-storage\.js/);
+  assert.match(page.text, /host-campaign-pack\.js/);
+  for (const control of ['domain-combat-start', 'domain-combat-next', 'host-player-proposals']) {
+    assert.ok(page.text.includes('id="' + control + '"'), 'Missing DM control ' + control);
+  }
+  const packScript = await expect('/host/assets/host-campaign-pack.js', 200);
+  assert.match(packScript.headers['content-type'], /javascript/);
+  assert.match(packScript.text, /phandelver-kennel/);
   const script = await expect('/host/assets/host-storage.js', 200);
   assert.match(script.headers['content-type'], /javascript/);
   assert.match(script.text, /DND_STORAGE_HTTP_V1/);

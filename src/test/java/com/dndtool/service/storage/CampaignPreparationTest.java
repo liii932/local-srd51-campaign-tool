@@ -3,6 +3,8 @@ package com.dndtool.service.storage;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.dndtool.service.storage.CampaignStorageService.Boundary;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -34,6 +36,24 @@ class CampaignPreparationTest {
             assertEquals("STORAGE_INTEGRITY", assertThrows(StorageException.class, () -> service.recover(id)).code());
             assertEquals("STORAGE_INTEGRITY", assertThrows(StorageException.class, () -> service.discardResidual(id)).code());
             assertArrayEquals(bytes, Files.readAllBytes(input));
+        }
+    }
+
+    @Test void reusedPreparationVerificationRejectsChangedPublishedInputBeforeCreatingDatabase() throws Exception {
+        try (var service = new CampaignStorageService(root(), boundary -> {
+            if (boundary != Boundary.AFTER_PREPARATION_PUBLISH) return;
+            try (var runs = Files.list(root().resolve("runs"))) {
+                Path published = runs.findFirst().orElseThrow();
+                Files.writeString(published.resolve("input.json"), "changed");
+            } catch (IOException failure) { throw new UncheckedIOException(failure); }
+        })) {
+            var rejected = assertThrows(StorageException.class, () -> CampaignRuleFixtures.create(service, "原始输入"));
+            assertEquals("STORAGE_INTEGRITY", rejected.code());
+            Path run = root().resolve("runs").resolve(service.status().runId());
+            assertEquals("changed", Files.readString(run.resolve("input.json")));
+            assertFalse(Files.exists(run.resolve("database-started.json")));
+            assertFalse(Files.exists(run.resolve("run.db")));
+            assertTrue(service.status().saveFiles().isEmpty());
         }
     }
 

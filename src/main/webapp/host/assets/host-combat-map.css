@@ -1,0 +1,26 @@
+#domain-combat-map {
+  margin-block: 16px;
+  padding: 16px;
+  border: 2px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+}
+#domain-combat-map-heading { margin: 0; }
+#domain-combat-map-status, #domain-combat-map-empty { font-size: .86rem; }
+#domain-combat-map-overview {
+  padding: 4px;
+  border: 1px solid #d4c5b9;
+  border-radius: 3px;
+  background: var(--paper);
+}
+#domain-combat-map-canvas { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+#domain-combat-map-coordinates { max-block-size: 18em; margin-bottom: 0; }
+#domain-combat-map-coordinates table { table-layout: fixed; }
+#domain-combat-map-coordinates th:first-child { width: 4em; white-space: nowrap; }
+#domain-combat-map-coordinates th:nth-child(3) { width: 7.4em; }
+#domain-combat-map-coordinates [data-current-turn] { color: var(--accent); font-weight: 650; }
+@media (max-width: 520px) {
+  #domain-combat-map { padding: 10px; }
+  #domain-combat-map-coordinates th, #domain-combat-map-coordinates td { padding-inline: 4px; }
+  #domain-combat-map-coordinates th:nth-child(3) { width: 6em; }
+}

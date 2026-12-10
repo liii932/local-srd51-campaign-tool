@@ -4,8 +4,13 @@ import com.dndtool.service.Schema2CharacterRuntime;
 import com.dndtool.service.Schema2CombatState.Command;
 import com.dndtool.service.Schema2CombatState.HealingAllocation;
 import com.dndtool.service.Schema2CombatState.Position;
+import com.dndtool.module.composition.Schema2CompositionKernel.FinalProficiency;
+import com.dndtool.module.composition.Schema2CompositionKernel.ProficiencyCategory;
+import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 
 import com.dndtool.service.CharacterNamePolicy;
+import com.dndtool.service.storage.CampaignAdjudicationCommands.CompletedCheck;
+import com.dndtool.service.storage.CampaignAdjudicationCommands.Outcome;
 import com.dndtool.service.storage.CampaignParticipationData.*;
 import com.dndtool.service.storage.CampaignStorageService.AccessSnapshot;
 import com.google.gson.*;
@@ -14,6 +19,7 @@ import java.security.*;
 import java.time.Clock;
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import static com.dndtool.service.Schema2ChannelDivinityRules.MAX_HEALING_POOL;
@@ -23,7 +29,7 @@ import static com.dndtool.service.Schema2CombatState.MAX_SCULPT_TARGETS;
 public final class PlayerGatewayService {
     public record Reply(JsonObject body, String sessionToken, String deviceToken) { }
     private static final long SESSION_MILLIS = 30 * 60_000L, DEVICE_MILLIS = 7 * 24 * 60 * 60_000L;
-    private static final int MAX_SESSIONS = 256, MAX_ATTEMPTS = 512;
+    private static final int MAX_SESSIONS = 256, MAX_ATTEMPTS = 512, MAX_PROPOSALS = 100, RECENT_CHECK_OPTIONS = 12;
     private final CampaignStorageService storage;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
@@ -35,8 +41,6 @@ public final class PlayerGatewayService {
                                    Map<String, PlayerCandidateFactory.SculptTarget> sculptTargets) { }
     private final Map<UUID, Writer> writers = new HashMap<>();
     private final List<Proposal> proposals = new ArrayList<>();
-    private final Map<String,JsonObject> adjudications = new HashMap<>();
-    private final Map<String,String> narrativeResponses = new HashMap<>();
     private String run = "", invitation;
     private long epoch, invitationExpires;
     private boolean opened;
@@ -50,7 +54,13 @@ public final class PlayerGatewayService {
         final Budget reads = new Budget(8,1), posts = new Budget(12,1), identityAttempts = new Budget(5,1.0/60), receipts = new Budget(8,0.5);
         Session(String token, String csrf, long expires) { this.token = token; this.csrf = csrf; this.expires = expires; }
     }
-    private record Proposal(String id, UUID memberId, UUID characterId, String text, String state) { }
+    private record Proposal(UUID id, UUID memberId, UUID characterId, String text, long submittedAfterSequence,
+                            long controlVersion, String state, String response) {
+        boolean pending() { return "WAITING_DM".equals(state); }
+        Proposal respond(String state, String response) {
+            return new Proposal(id, memberId, characterId, text, submittedAfterSequence, controlVersion, state, response);
+        }
+    }
     /** Bounded memory and no background timer: refill is measured only on the current request. */
     private static final class Budget {
         final double capacity,perSecond;double tokens;long last=-1;
@@ -164,11 +174,17 @@ public final class PlayerGatewayService {
                 case "proposal" -> {
                     fields(input, "characterId", "text"); AccessSnapshot access = authorize(session, false);
                     UUID character = UUID.fromString(uuid(input, "characterId"));
-                    if (!session.member.equals(access.snapshot().domains().participation().controller(character))) throw denied(403, "PLAYER_CONTROL_REQUIRED");
+                    var control = access.snapshot().domains().participation().control(character);
+                    if (control == null || !session.member.equals(control.memberId())) throw denied(403, "PLAYER_CONTROL_REQUIRED");
                     String message = text(input, "text");
                     try { CampaignManualData.text(message, 1, 1000); } catch (RuntimeException invalid) { throw denied(400, "PLAYER_INVALID_PROPOSAL"); }
-                    if (proposals.size() >= 100) throw denied(409, "PLAYER_PROPOSAL_CAPACITY");
-                    proposals.add(new Proposal(UUID.randomUUID().toString(), session.member, character, message, "WAITING_DM"));
+                    if (proposals.size() >= MAX_PROPOSALS) {
+                        var processed = proposals.stream().filter(proposal -> !proposal.pending()).findFirst()
+                                .orElseThrow(() -> denied(409, "PLAYER_PROPOSAL_CAPACITY"));
+                        proposals.remove(processed);
+                    }
+                    proposals.add(new Proposal(UUID.randomUUID(), session.member, character, message,
+                            access.snapshot().history().size(), control.version(), "WAITING_DM", null));
                 }
                 default -> throw denied(404, "PLAYER_REQUEST_DENIED");
             }
@@ -415,9 +431,8 @@ public final class PlayerGatewayService {
                 }
                 candidates.add(choice);
             }
-            view.add("candidates", candidates); JsonArray ownProposals = new JsonArray();
-            for (Proposal proposal : proposals) if (proposal.memberId.equals(session.member)) ownProposals.add(proposalJson(proposal));
-            view.add("proposals", ownProposals); body.add("view", view);
+            view.add("candidates", candidates);
+            view.add("proposals", proposalRows(access.snapshot().domains(), session.member)); body.add("view", view);
         }
         body.add("session", identity); session.expires = now() + SESSION_MILLIS; return body;
     }
@@ -434,7 +449,8 @@ public final class PlayerGatewayService {
             for (Session s : sessions.values()) if (s.status.equals("WAITING") && s.run.equals(run) && s.epoch == epoch && s.expires > now()) {
                 JsonObject row = new JsonObject(); row.addProperty("applicationId", s.csrf); row.addProperty("nickname", s.nickname); pending.add(row);
             }
-            body.add("applications", pending); JsonArray communications = new JsonArray(); for (Proposal p : proposals) communications.add(proposalJson(p)); body.add("proposals", communications);
+            body.add("applications", pending);
+            body.add("proposals", proposalRows(access.snapshot().domains(), null));
             // Portable business facts are safe on the existing protected Host surface.
             body.add("participation", new Gson().toJsonTree(access.snapshot().domains().participation()));
             return body;
@@ -444,7 +460,12 @@ public final class PlayerGatewayService {
     public JsonObject hostCommand(String action, JsonObject input, String requestId, long expectedEpoch, long revision) {
         return locked(() -> {
             refreshRun(); AccessSnapshot access = access();
-            if (access.epoch() != expectedEpoch || access.revision() != revision) throw new StorageException("STALE_REVISION", "Host participation view expired");
+            if (access.epoch() != expectedEpoch) throw new StorageException("STALE_EPOCH", "Host participation view expired");
+            if ("proposal-execute".equals(action) || "proposal-link".equals(action)) {
+                adjudicate(action, input, requestId, access, revision);
+                return hostState();
+            }
+            if (access.revision() != revision) throw new StorageException("STALE_REVISION", "Host participation view expired");
             switch (action) {
                 case "invite" -> { fields(input); opened = true; invitation = token(); invitationExpires = now() + 10 * 60_000L; }
                 case "close" -> { fields(input); invitation = null; }
@@ -466,32 +487,10 @@ public final class PlayerGatewayService {
                     fields(input, "applicationId"); Session pending = sessions.values().stream().filter(s -> s.status.equals("WAITING") && s.csrf.equals(text(input, "applicationId"))).findFirst().orElseThrow(() -> denied(409, "PLAYER_APPLICATION_EXPIRED")); pending.status = "REJECTED";
                 }
                 case "pause" -> { fields(input, "paused"); boolean paused = bool(input, "paused"); JsonObject local = access.localControl().deepCopy(); local.addProperty("paused", paused); storage.updateLocalPlayerControl(local); if (!paused) opened = true; }
-                case "proposal-reject" -> { fields(input, "proposalId"); replaceProposal(text(input, "proposalId"), "REJECTED"); }
+                case "proposal-reject" -> { fields(input, "proposalId"); respond(access, input, "REJECTED", null); }
                 case "proposal-narrative" -> {
-                    fields(input,"proposalId","text");String id=text(input,"proposalId"),response=CampaignManualData.text(text(input,"text"),1,1000);
-                    pendingProposal(id);replaceProposal(id,"NARRATIVE");narrativeResponses.put(id,response);
-                }
-                case "proposal-execute" -> {
-                    fields(input,"proposalId","ability","dc","reason");Proposal proposal=pendingProposal(text(input,"proposalId"));
-                    String ability=text(input,"ability"),dcText=text(input,"dc"),reason=CampaignManualData.text(text(input,"reason"),1,500);
-                    if(!Schema2CharacterRuntime.ABILITIES.contains(ability) || !dcText.matches("0|[1-9][0-9]?"))throw denied(400,"PLAYER_INVALID_ADJUDICATION");
-                    int dc=Integer.parseInt(dcText);if(dc>30)throw denied(400,"PLAYER_INVALID_ADJUDICATION");
-                    if(!proposal.memberId.equals(access.snapshot().domains().participation().controller(proposal.characterId)))throw denied(409,"PLAYER_PROPOSAL_EXPIRED");
-                    requireMember(access,proposal.memberId);
-                    var character=access.snapshot().domains().characters().stream().filter(c->c.id().equals(proposal.characterId)&&c.active()&&c.kind().equals("PC")).findFirst().orElseThrow(()->denied(409,"PLAYER_ADJUDICATION_UNSUPPORTED"));
-                    var command=new Schema2CharacterRuntime.Command(Schema2CharacterRuntime.ROLLED_CHECK,null,0,null,null,null,Schema2CharacterRuntime.GrowthChoices.EMPTY,null,
-                            new Schema2CharacterRuntime.CheckInput(access.snapshot().domains().material().restore().checkRule(),"ABILITY",ability,null,dc,false,false,reason));
-                    JsonObject check=new JsonObject();check.addProperty("characterId",proposal.characterId.toString());check.addProperty("characterVersion",Long.toString(character.history().current().version()));check.add("command",CampaignDomainCodec.toJson(command));
-                    for(String branch:List.of("success","failure")) {
-                        JsonObject effect=new JsonObject();effect.addProperty("targetId",proposal.characterId.toString());effect.add("healthEffect",JsonNull.INSTANCE);effect.add("itemId",JsonNull.INSTANCE);effect.addProperty("itemDelta","0");effect.addProperty("message",branch.equals("success")?"检定成功":"检定失败");check.add(branch,effect);
-                    }
-                    JsonObject decision=new JsonObject();decision.addProperty("proposalId",proposal.id);decision.addProperty("memberId",proposal.memberId.toString());decision.addProperty("proposalText",proposal.text);decision.addProperty("reason",reason);decision.addProperty("type","ABILITY_CHECK");decision.add("check",check);
-                    decision.add("focus", CampaignSpaceCommands.focusPayload(access.snapshot().domains()));
-                    storage.domainCommand(requestId,expectedEpoch,revision,"adjudicated-check",decision);
-                    var accepted=access().snapshot().domains();var root=accepted.roots().stream().filter(r->r.operationId().toString().equals(requestId)).findFirst().orElseThrow();
-                    var result=accepted.characters().stream().flatMap(c->c.history().events().stream()).filter(e->root.characterOperations().contains(e.operationId())&&e.checkResult()!=null).findFirst().orElseThrow().checkResult();
-                    JsonObject receipt=new JsonObject();receipt.addProperty("requestId",requestId);receipt.addProperty("state","ACCEPTED");receipt.addProperty("type","ABILITY_CHECK");receipt.addProperty("reason",reason);receipt.addProperty("total",result.total());receipt.addProperty("success",result.success());JsonArray dice=new JsonArray();dice.add(result.firstD20());if(result.secondD20()!=null)dice.add(result.secondD20());receipt.add("dice",dice);
-                    adjudications.put(proposal.id,receipt);replaceProposal(proposal.id,"EXECUTED");
+                    fields(input,"proposalId","text");
+                    respond(access, input, "NARRATIVE", CampaignManualData.text(text(input,"text"),1,1000));
                 }
                 case "control", "member", "share", "exploration" -> {
                     fields(input, "payload"); JsonObject payload = CampaignJson.read(text(input, "payload").getBytes(StandardCharsets.UTF_8));
@@ -505,11 +504,113 @@ public final class PlayerGatewayService {
         });
     }
 
-    private void replaceProposal(String id, String state) {
-        for (int i = 0; i < proposals.size(); i++) { Proposal p = proposals.get(i); if (p.id.equals(id)) { proposals.set(i, new Proposal(p.id,p.memberId,p.characterId,p.text,state)); return; } }
-        throw denied(409, "PLAYER_PROPOSAL_EXPIRED");
+    private void respond(AccessSnapshot access, JsonObject input, String state, String response) {
+        Proposal proposal = pendingProposal(access, UUID.fromString(uuid(input, "proposalId")));
+        proposals.set(proposals.indexOf(proposal), proposal.respond(state, response));
     }
-    private Proposal pendingProposal(String id) { return proposals.stream().filter(p->p.id.equals(id)&&p.state.equals("WAITING_DM")).findFirst().orElseThrow(()->denied(409,"PLAYER_PROPOSAL_EXPIRED")); }
+
+    private Proposal pendingProposal(AccessSnapshot access, UUID id) {
+        Proposal proposal = proposals.stream().filter(p -> p.id().equals(id) && p.pending()).findFirst()
+                .orElseThrow(() -> denied(409, "PLAYER_PROPOSAL_EXPIRED"));
+        CampaignAdjudicationCommands.requireUndecided(access.snapshot().domains().roots(), id);
+        return proposal;
+    }
+
+    private void adjudicate(String action, JsonObject input, String requestId, AccessSnapshot access, long revision) {
+        boolean linking = "proposal-link".equals(action);
+        if (linking) fields(input, "proposalId", "sourceOperationId", "reason");
+        else fields(input, "proposalId", "ability", "skill", "dc", "reason");
+        UUID proposalId = UUID.fromString(uuid(input, "proposalId"));
+        UUID operationId = UUID.fromString(CampaignJson.uuid(requestId));
+        String reason = CampaignManualData.text(text(input, "reason"), 1, 500);
+        String domainAction = linking ? CampaignAdjudicationCommands.LINK : CampaignAdjudicationCommands.EXECUTE;
+        var state = access.snapshot().domains();
+        var prior = state.roots().stream().filter(root -> root.operationId().equals(operationId)).findFirst().orElse(null);
+        if (prior != null) {
+            // The history loaded from a file precedes revision zero of the current run.
+            long originalRevision = access.revision() - (state.roots().size() - prior.sequence()) - 1;
+            if (!prior.kind().equals(domainAction) || originalRevision < 0 || revision != originalRevision
+                    || !sameAdjudication(CampaignAdjudicationCommands.outcome(state, prior), proposalId, input, reason, linking))
+                throw new StorageException("IDEMPOTENCY_CONFLICT", "The request ID belongs to a different proposal decision");
+            return;
+        }
+        if (access.revision() != revision) throw new StorageException("STALE_REVISION", "Host participation view expired");
+        Proposal proposal = pendingProposal(access, proposalId);
+        if (!holdsProposalControl(state, proposal)) throw denied(409, "PLAYER_PROPOSAL_EXPIRED");
+        var character = state.characters().stream().filter(c -> c.id().equals(proposal.characterId()) && c.active() && "PC".equals(c.kind()))
+                .findFirst().orElseThrow(() -> denied(409, "PLAYER_ADJUDICATION_UNSUPPORTED"));
+        JsonObject decision = new JsonObject();
+        decision.addProperty("proposalId", proposalId.toString());
+        decision.addProperty("memberId", proposal.memberId().toString());
+        decision.addProperty("proposalText", proposal.text());
+        decision.addProperty("reason", reason);
+        if (linking) {
+            decision.addProperty("characterId", proposal.characterId().toString());
+            decision.addProperty("submittedAfterSequence", Long.toString(proposal.submittedAfterSequence()));
+            decision.addProperty("controlVersion", Long.toString(proposal.controlVersion()));
+            decision.addProperty("sourceOperationId", uuid(input, "sourceOperationId"));
+        } else {
+            String skill = text(input, "skill");
+            decision.addProperty("type", skill.isEmpty() ? "ABILITY_CHECK" : "SKILL_CHECK");
+            decision.add("check", proposalCheck(state, character, input, skill, reason));
+        }
+        decision.add("focus", CampaignSpaceCommands.focusPayload(state));
+        storage.domainCommand(requestId, access.epoch(), revision, domainAction, decision);
+        proposals.remove(proposal);
+    }
+
+    private static boolean sameAdjudication(Outcome prior, UUID proposalId, JsonObject input, String reason, boolean linking) {
+        if (!prior.proposalId().equals(proposalId) || !prior.reason().equals(reason)) return false;
+        if (linking) return prior.sourceOperationId().toString().equals(uuid(input, "sourceOperationId"));
+        var check = prior.event().command().checkInput();
+        return check.abilityKey().equals(text(input, "ability")) && Integer.toString(check.difficultyClass()).equals(text(input, "dc"))
+                && ruleKey(check.proficiency()).equals(text(input, "skill"));
+    }
+
+    private static JsonObject proposalCheck(CampaignDomainData.State state, CampaignDomainData.Character character,
+            JsonObject input, String skill, String reason) {
+        String ability = text(input, "ability"), dc = text(input, "dc");
+        if (!Schema2CharacterRuntime.ABILITIES.contains(ability) || !dc.matches("0|[1-9][0-9]?") || Integer.parseInt(dc) > 30)
+            throw denied(400, "PLAYER_INVALID_ADJUDICATION");
+        var material = state.material().restore();
+        RuleIdentity proficiency = null;
+        if (!skill.isEmpty()) {
+            var matches = material.projection().projection().rules().stream().filter(FinalProficiency.class::isInstance)
+                    .map(FinalProficiency.class::cast).filter(rule -> rule.enabled() && rule.definition().category() == ProficiencyCategory.SKILL
+                            && ruleKey(rule.identity()).equals(skill)).toList();
+            if (matches.size() != 1) throw denied(400, "PLAYER_INVALID_ADJUDICATION");
+            proficiency = matches.getFirst().identity();
+        }
+        var checkInput = new Schema2CharacterRuntime.CheckInput(material.checkRule(), proficiency == null ? "ABILITY" : "SKILL",
+                ability, proficiency, Integer.parseInt(dc), false, false, reason);
+        var command = new Schema2CharacterRuntime.Command(Schema2CharacterRuntime.ROLLED_CHECK, null, 0, null, null, null,
+                Schema2CharacterRuntime.GrowthChoices.EMPTY, null, checkInput);
+        JsonObject check = new JsonObject();
+        check.addProperty("characterId", character.id().toString());
+        check.addProperty("characterVersion", Long.toString(character.history().current().version()));
+        check.add("command", CampaignDomainCodec.toJson(command));
+        for (String branch : List.of("success", "failure")) {
+            JsonObject effect = new JsonObject();
+            effect.addProperty("targetId", character.id().toString());
+            effect.add("healthEffect", JsonNull.INSTANCE);
+            effect.add("itemId", JsonNull.INSTANCE);
+            effect.addProperty("itemDelta", "0");
+            effect.addProperty("message", "success".equals(branch) ? "检定成功" : "检定失败");
+            check.add(branch, effect);
+        }
+        return check;
+    }
+
+    private static String ruleKey(RuleIdentity rule) {
+        return rule == null ? "" : rule.moduleKey() + "/" + rule.ruleType() + "/" + rule.ruleKey();
+    }
+
+    private static boolean holdsProposalControl(CampaignDomainData.State state, Proposal proposal) {
+        var participation = state.participation();
+        var control = participation.control(proposal.characterId());
+        return control != null && control.version() == proposal.controlVersion() && proposal.memberId().equals(control.memberId())
+                && participation.member(proposal.memberId()).active();
+    }
     private void revokeBindings(UUID member) {
         JsonObject local=access().localControl(); Set<String> revoked=new HashSet<>(); JsonArray bindings=new JsonArray();
         for(JsonElement element:array(local,"bindings")) {
@@ -519,9 +620,80 @@ public final class PlayerGatewayService {
         local.add("bindings",bindings);local.add("attempts",attempts);storage.updateLocalPlayerControl(local);writers.remove(member);
         sessions.values().removeIf(s->member.equals(s.member));
     }
-    private JsonObject proposalJson(Proposal p) {
-        JsonObject row = new JsonObject(); row.addProperty("id",p.id); row.addProperty("memberId",p.memberId.toString()); row.addProperty("characterId",p.characterId.toString()); row.addProperty("text",p.text); row.addProperty("state",p.state);
-        if(adjudications.containsKey(p.id))row.add("adjudication",adjudications.get(p.id).deepCopy());if(narrativeResponses.containsKey(p.id))row.addProperty("responseText",narrativeResponses.get(p.id));return row;
+    private JsonArray proposalRows(CampaignDomainData.State state, UUID member) {
+        var outcomes = CampaignAdjudicationCommands.outcomes(state, member);
+        Set<UUID> decided = new HashSet<>();
+        outcomes.forEach(outcome -> decided.add(outcome.proposalId()));
+        var communications = proposals.stream().filter(proposal -> (member == null || member.equals(proposal.memberId()))
+                && !decided.contains(proposal.id())).toList();
+        Map<UUID, List<CompletedCheck>> checks = Map.of();
+        if (member == null) {
+            var pending = communications.stream().filter(Proposal::pending).toList();
+            var characters = pending.stream().map(Proposal::characterId).collect(Collectors.toSet());
+            long cutoff = pending.stream().mapToLong(Proposal::submittedAfterSequence).min().orElse(state.roots().size());
+            checks = CampaignAdjudicationCommands.availableChecks(state, cutoff, characters);
+        }
+        JsonArray rows = new JsonArray();
+        for (Proposal proposal : communications) {
+            boolean controlled = !proposal.pending() || holdsProposalControl(state, proposal);
+            String status = member != null && !controlled ? "EXPIRED" : proposal.state();
+            JsonObject row = proposalRow(proposal.id(), proposal.memberId(), proposal.characterId(), proposal.text(), status);
+            if (proposal.response() != null) row.addProperty("responseText", proposal.response());
+            if (member == null && proposal.pending()) {
+                row.addProperty("controlled", controlled);
+                JsonArray options = new JsonArray();
+                if (controlled) checks.getOrDefault(proposal.characterId(), List.of()).stream()
+                        .filter(check -> check.matches(proposal.memberId(), proposal.characterId(), proposal.submittedAfterSequence()))
+                        .limit(RECENT_CHECK_OPTIONS).forEach(check -> options.add(checkOption(check)));
+                row.add("checkOptions", options);
+            }
+            rows.add(row);
+        }
+        for (Outcome outcome : outcomes) {
+            JsonObject row = proposalRow(outcome.proposalId(), outcome.memberId(), outcome.characterId(), outcome.text(), "EXECUTED");
+            JsonObject receipt = checkSummary(outcome.event());
+            receipt.addProperty("requestId", outcome.root().operationId().toString());
+            receipt.addProperty("sourceOperationId", outcome.sourceOperationId().toString());
+            receipt.addProperty("state", "ACCEPTED");
+            receipt.addProperty("mode", outcome.root().kind().equals(CampaignAdjudicationCommands.LINK) ? "LINKED" : "EXECUTED");
+            receipt.addProperty("reason", outcome.reason());
+            row.add("adjudication", receipt);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static JsonObject checkOption(CompletedCheck source) {
+        JsonObject option = checkSummary(source.event());
+        option.addProperty("id", source.root().operationId().toString());
+        option.addProperty("sequence", Long.toString(source.root().sequence()));
+        return option;
+    }
+
+    private static JsonObject checkSummary(Schema2CharacterRuntime.Event event) {
+        var input = event.command().checkInput();
+        var result = event.checkResult();
+        JsonObject summary = new JsonObject();
+        summary.addProperty("type", input.kind() + "_CHECK");
+        summary.addProperty("ability", input.abilityKey());
+        summary.addProperty("skill", ruleKey(input.proficiency()));
+        summary.addProperty("total", result.total());
+        summary.addProperty("success", result.success());
+        JsonArray dice = new JsonArray();
+        dice.add(result.firstD20());
+        if (result.secondD20() != null) dice.add(result.secondD20());
+        summary.add("dice", dice);
+        return summary;
+    }
+
+    private static JsonObject proposalRow(UUID id, UUID member, UUID character, String text, String state) {
+        JsonObject row = new JsonObject();
+        row.addProperty("id", id.toString());
+        row.addProperty("memberId", member.toString());
+        row.addProperty("characterId", character.toString());
+        row.addProperty("text", text);
+        row.addProperty("state", state);
+        return row;
     }
     private void validateCurrent(Session session, String writer, String precondition, AccessSnapshot current) {
         authorize(session, true); requireWriter(session, writer);
@@ -567,7 +739,7 @@ public final class PlayerGatewayService {
     private void expire() { sessions.values().removeIf(s -> s.expires <= now()); }
     private void refreshRun() {
         var status = storage.status();
-        if (!run.equals(status.runId()) || epoch != status.epoch()) { sessions.clear(); writers.clear(); proposals.clear(); adjudications.clear();narrativeResponses.clear();invitation = null; opened = false; run = status.runId(); epoch = status.epoch(); }
+        if (!run.equals(status.runId()) || epoch != status.epoch()) { sessions.clear(); writers.clear(); proposals.clear(); invitation = null; opened = false; run = status.runId(); epoch = status.epoch(); }
     }
     private AccessSnapshot access() {
         if (!"ACTIVE".equals(storage.status().state())) throw denied(409, "PLAYER_RUN_UNAVAILABLE");

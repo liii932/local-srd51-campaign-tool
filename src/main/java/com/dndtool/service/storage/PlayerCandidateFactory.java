@@ -85,7 +85,7 @@ public final class PlayerCandidateFactory {
                 for (ContestSkill skill : ContestSkill.values()) {
                     factory.add(Command.melee(Kind.CHOOSE_MELEE_DEFENSE, contest.targetId(), null,
                             flow.flowKey(), leaf.frameKey(), new MeleeInput(null, null, null, null, skill, null)),
-                            skill == ContestSkill.ATHLETICS ? "用力量（运动）防守" : "用敏捷（杂技）防守");
+                            skill == ContestSkill.ATHLETICS ? "用力量（运动）防守" : "用敏捷（体操）防守");
                 }
                 return List.copyOf(result);
             }
@@ -394,7 +394,8 @@ public final class PlayerCandidateFactory {
                             var cast = new CastInput(casting.identity(), spell, List.of(), null, level, null, direction);
                             var command = Command.cast(actor, cast);
                             if (!canOffer(command)) continue;
-                            String label = definition.displayName() + " · " + DIRECTIONS[(direction + 2) % 8] + " · " + level + "环";
+                            String label = CampaignRuleLabels.name(spell, definition.displayName())
+                                    + " · " + DIRECTIONS[(direction + 2) % 8] + " · " + level + "环";
                             var sculptTargets = Schema2SpellRules.sculptSpellTargets(roster, battle, actor, cast).stream()
                                     .filter(audience::contains)
                                     .map(id -> new SculptTarget(id, PlayerCampaignProjection.combatantName(domain, id)))

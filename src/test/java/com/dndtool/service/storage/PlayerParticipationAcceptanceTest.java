@@ -581,7 +581,7 @@ class PlayerParticipationAcceptanceTest {
             defender = f.approve("重新核对法师", defenderMember);
             f.takeover(shooter);
             f.takeover(defender);
-            assertReceipt("ACCEPTED", f.post(defender, "command", f.command(defender, f.option(defender, "Shield"))));
+            assertReceipt("ACCEPTED", f.post(defender, "command", f.command(defender, f.option(defender, "护盾术"))));
             assertEquals(slotsBefore - 1, f.wizardSlots(wizard));
             assertEquals(pending, f.latestAttack());
             assertReceipt("ACCEPTED", f.post(shooter, "command", f.command(shooter, f.option(shooter, "继续结算当前行动"))));
@@ -659,8 +659,13 @@ class PlayerParticipationAcceptanceTest {
             f.share(ShareKind.MONSTER, wolf, true, mage.member);
             f.takeover(mage);
             f.takeover(priest);
-            String fire = "Fire Bolt · " + REVEALED_WOLF, sacred = "Sacred Flame · " + REVEALED_WOLF;
-            assertAbsent(f.view(priest), REVEALED_WOLF, wolf, "Fire Bolt");
+            String fire = "火焰箭 · " + REVEALED_WOLF, sacred = "圣火术 · " + REVEALED_WOLF;
+            var mageCard = f.view(mage).getAsJsonArray("cards").get(0).getAsJsonObject();
+            assertTrue(mageCard.getAsJsonArray("knownCantrips").asList().stream()
+                    .anyMatch(spell -> spell.getAsJsonObject().get("name").getAsString().equals("火焰箭")));
+            assertTrue(mageCard.getAsJsonArray("equipment").asList().stream()
+                    .anyMatch(item -> item.getAsJsonObject().get("name").getAsString().equals("箭矢")));
+            assertAbsent(f.view(priest), REVEALED_WOLF, wolf, "火焰箭", "Fire Bolt", arrow);
             var before = f.storage.accessSnapshot();
             var cast = f.command(mage, f.option(mage, fire));
             var hostCommand = Command.cast(wizard, new CastInput(wizardState.knownCantrips().getFirst().cantripProfile(),
@@ -674,7 +679,7 @@ class PlayerParticipationAcceptanceTest {
             assertTrue(dice.isEmpty());
             dice.add(17, 6);
             var receipt = f.post(mage, "command", cast).body().getAsJsonObject("receipt");
-            var hit = object("spell", "Fire Bolt", "outcome", "HIT");
+            var hit = object("spell", "火焰箭", "outcome", "HIT");
             hit.addProperty("damage", 6);
             hit.addProperty("dropped", false);
             assertEquals(hit, receipt.get("cantripResult"));
@@ -706,7 +711,7 @@ class PlayerParticipationAcceptanceTest {
             dice.add(2, 8);
             var sacredCast = f.command(restored, f.option(restored, sacred));
             var sacredReceipt = f.post(restored, "command", sacredCast).body().getAsJsonObject("receipt");
-            var failed = object("spell", "Sacred Flame", "outcome", "FAILED_SAVE");
+            var failed = object("spell", "圣火术", "outcome", "FAILED_SAVE");
             failed.addProperty("damage", 8);
             failed.addProperty("dropped", true);
             assertEquals(failed, sacredReceipt.get("cantripResult"));
@@ -746,16 +751,16 @@ class PlayerParticipationAcceptanceTest {
             f.share(ShareKind.CHARACTER, defender, true, mage.member);
             f.takeover(mage);
             f.takeover(guard);
-            var request = f.command(mage, f.option(mage, "Fire Bolt · 护盾法师"));
+            var request = f.command(mage, f.option(mage, "火焰箭 · 护盾法师"));
             dice.add(9);
             var receipt = f.post(mage, "command", request).body().getAsJsonObject("receipt");
             assertEquals("WAITING", receipt.get("outcome").getAsString());
             assertFalse(receipt.has("cantripResult"));
             assertFalse(f.actor(caster).actionAvailable());
             assertTrue(dice.isEmpty());
-            assertReceipt("ACCEPTED", f.post(guard, "command", f.command(guard, f.option(guard, "Shield"))));
+            assertReceipt("ACCEPTED", f.post(guard, "command", f.command(guard, f.option(guard, "护盾术"))));
             assertReceipt("ACCEPTED", f.post(mage, "command", f.command(mage, f.option(mage, "继续结算当前行动"))));
-            var miss = object("spell", "Fire Bolt", "outcome", "MISS");
+            var miss = object("spell", "火焰箭", "outcome", "MISS");
             miss.addProperty("damage", 0);
             miss.addProperty("dropped", false);
             assertEquals(miss, f.view(mage).getAsJsonArray("cards").get(0).getAsJsonObject().get("lastCantrip"));
@@ -1154,7 +1159,7 @@ class PlayerParticipationAcceptanceTest {
             f.share(ShareKind.SCENE, scene, true, seat.member);
             f.share(ShareKind.CHARACTER, target, true, seat.member);
             f.takeover(seat);
-            String heal = "Cure Wounds：" + targetName;
+            String heal = "疗伤术：" + targetName;
             assertTrue(labels(f.view(seat)).contains(heal));
             var spell = Command.cast(cleric, new CastInput(f.rules.rule("character.spellcasting", "spellcasting.life_domain"),
                     f.rules.rule("adventure.spell", "spell.cure_wounds"), List.of(target), null));
@@ -1549,8 +1554,9 @@ class PlayerParticipationAcceptanceTest {
             var formerController = f.view(first);
             assertEquals(0, formerController.getAsJsonArray("cards").size());
             assertTrue(attackLabels(formerController).isEmpty());
-            assertWolfParticipant(formerController, "2, 1", false);
-            assertAbsent(formerController, fighter, FIGHTER, hidden, HIDDEN_WOLF);
+            assertTrue(participants(formerController).isEmpty());
+            assertEquals(0, formerController.getAsJsonObject("shared").getAsJsonArray("cards").size());
+            assertAbsent(formerController, fighter, FIGHTER, wolf, REVEALED_WOLF, hidden, HIDDEN_WOLF);
             var noSceneShare = f.view(second);
             assertCardOwner(noSceneShare, fighter);
             assertEquals(0, noSceneShare.getAsJsonObject("shared").getAsJsonArray("scenes").size());

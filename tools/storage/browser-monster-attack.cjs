@@ -210,7 +210,7 @@ async function main() {
       await turnFor(mover, attempt > 0);
       await combat('BEGIN_ATTACK');
       await combat('GRAPPLE', {targetId: carried, hand: 'MAIN_HAND'});
-      await action('domain', () => pending.getByRole('button', {name: '敏捷（杂技）', exact: true}).click());
+      await action('domain', () => pending.getByRole('button', {name: '敏捷（体操）', exact: true}).click());
     }
     assert.ok(grapple(), 'No grapple succeeded within twelve fresh turns');
     const grappleKey = grapple().grappleKey;

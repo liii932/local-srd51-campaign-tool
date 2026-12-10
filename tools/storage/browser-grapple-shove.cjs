@@ -46,7 +46,7 @@ async function main() {
   const summary = form('domain-combat-summary');
   const pending = form('domain-pending');
   const releaseButton = summary.getByRole('button', {name: '释放擒抱（无需动作）', exact: true});
-  const skills = {ATHLETICS: '力量（运动）', ACROBATICS: '敏捷（杂技）'};
+  const skills = {ATHLETICS: '力量（运动）', ACROBATICS: '敏捷（体操）'};
   let current;
   let owned = false;
   const domain = () => current.campaign.domain;
@@ -297,7 +297,7 @@ async function main() {
     const dragEntries = reopenedHistory.split('\n').filter(line => line.includes('拖带移动'));
     assert.ok(dragEntries.some(entry => entry.includes('进阶战士 位置 (2,2) → (1,2)') && entry.includes('练习守卫 位置 (3,2) → (2,2)')));
     assert.ok(dragEntries.some(entry => entry.includes('进阶战士 位置 (1,2) → (1,3)') && entry.includes('练习守卫 位置 (2,2) → (1,2)')));
-    assert.match(reopenedHistory, /力量（运动） d20=\d+.*敏捷（杂技） d20=\d+/);
+    assert.match(reopenedHistory, /力量（运动） d20=\d+.*敏捷（体操） d20=\d+/);
     assert.match(reopenedHistory, /分差（发起方减应对方） -?\d+ 点/);
 
     await turnFor(guard);

@@ -100,7 +100,9 @@ public final class CampaignDomainCommands {
                 boolean unplaced = CampaignSpaceCommands.position(before, subject) == null;
                 if (unplaced && !Set.of("ITEM_ACQUIRED", "ITEM_REMOVED", "ITEM_EQUIPPED", "ITEM_UNEQUIPPED", "CHARACTER_ADVANCED", "STATISTICS_ADVANCED", "SPELLBOOK_INITIALIZED", "SPELLBOOK_ADVANCED", "SPELLBOOK_PREPARED").contains(command.kind()))
                     throw new StorageException("SUBJECT_UNPLACED", "Place the character before executing game actions");
-                if (!unplaced && CampaignSpaceCommands.currentBattle(before) != null) throw new StorageException("RULE_SCENE_OWNER_REQUIRED", "Use the current rule scene for character actions");
+                if (!unplaced && CampaignSpaceCommands.currentBattle(before) != null
+                        && !CampaignAdjudicationCommands.allowsExplorationCheck(before, command))
+                    throw new StorageException("RULE_SCENE_OWNER_REQUIRED", "Use the current rule scene for character actions");
                 if (command.kind().equals("ITEM_ACQUIRED")) {
                     var e = command.equipmentInput();
                     command = new Schema2CharacterRuntime.Command(command.kind(), null, 0, null, null, null, command.growthChoices(), null, null,
@@ -112,10 +114,14 @@ public final class CampaignDomainCommands {
                 long elapsed = personalSecond(characters.get(characterIndex(characters, subject))) - personalSecond(target);
                 if (elapsed > 0) space = CampaignSpaceCommands.advance(before, elapsed);
             }
-            case "adjudicated-check" -> {
+            case CampaignAdjudicationCommands.EXECUTE -> {
                 var result = CampaignAdjudicationCommands.resolve(snapshot, input, operationId, dice);
                 characters = new ArrayList<>(result.state().characters()); positions = new ArrayList<>(result.state().positions()); items = new ArrayList<>(result.state().items());
                 subject = result.subjectId(); newText = CampaignDomainCodec.text(result.audit());
+            }
+            case CampaignAdjudicationCommands.LINK -> {
+                var audit = CampaignAdjudicationCommands.link(before, input);
+                subject = audit.link().characterId(); newText = CampaignDomainCodec.text(audit);
             }
             case "check-effects" -> {
                 var result = CampaignCheckEffects.resolve(snapshot, input, operationId, dice);

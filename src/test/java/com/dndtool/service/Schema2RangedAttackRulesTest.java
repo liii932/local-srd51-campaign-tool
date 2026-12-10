@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -417,6 +418,23 @@ class Schema2RangedAttackRulesTest {
         assertEquals(6, attack.damageAmount());
         assertFalse(game.actor(game.nearby).actionAvailable());
         assertTrue(game.actor(game.nearby).reactionAvailable());
+    }
+
+    @Test void monsterTargetProjectionUsesTheSelectedActionsReachOrMaximumRange() {
+        var boundary = new Game("fighter");
+        boundary.startWithSkeleton(new Position(64, 0), true);
+        assertEquals(Set.of(boundary.shooter, boundary.target), Set.copyOf(boundary.combat.monsterAttackTargets(
+                boundary.roster, boundary.battle, boundary.skeletonAction("shortbow"))));
+        assertTrue(boundary.combat.monsterAttackTargets(boundary.roster, boundary.battle,
+                boundary.skeletonAction("shortsword")).isEmpty());
+
+        var beyond = new Game("fighter");
+        beyond.startWithSkeleton(new Position(65, 0), true);
+        assertEquals(List.of(beyond.target), beyond.combat.monsterAttackTargets(
+                beyond.roster, beyond.battle, beyond.skeletonAction("shortbow")));
+        assertEquals("S2_MONSTER_ACTION_UNSUPPORTED", assertThrows(IllegalArgumentException.class,
+                () -> beyond.combat.monsterAttackTargets(beyond.roster, beyond.battle,
+                        beyond.skeletonAction("unpublished"))).getMessage());
     }
 
     private static final class Game {

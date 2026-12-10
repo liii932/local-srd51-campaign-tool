@@ -74,7 +74,7 @@ async function main() {
     async function createCampaign(name) {
       assert.equal(await form('storage-create-rules').inputValue(), 'standard');
       await field('storage-create', 'name').fill(name);
-      await action('create', () => form('storage-create').getByRole('button', {name: '创建战役', exact: true}).click());
+      await action('create', () => form('storage-create').getByRole('button', {name: '开始新战役', exact: true}).click());
       assert.equal(current.campaign.name, name);
       assert.deepEqual(await fs.readdir(path.join(root, 'runs')), [current.storage.runId], 'Browser run must be in the supplied root');
       const identity = {campaignId: current.campaign.campaignId, runId: current.storage.runId};

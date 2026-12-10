@@ -5,7 +5,7 @@
 
 ## 1. 构建候选
 
-应用版本按[版本号规范](../CONTRIBUTING.md#应用版本号)确定。使用发行制品 `dnd-tool-se-0.2.1.war`，或在仓库根从源码生成 `target/dnd-tool-se-0.17.0.war`。
+应用版本按[版本号规范](../CONTRIBUTING.md#应用版本号)确定。在仓库根从对应版本的源码生成 `target/dnd-tool-se-0.18.2.war`。
 按[测试指南](testing.md)选取受影响的应用测试和模组检查。应用结果可复用时，或本次只改规则包时，
 运行 `mvn -DskipTests package`。旧输出可能影响候选时，在打包命令中加入 `clean`。
 
@@ -198,7 +198,25 @@ loopback。应用启用了玩家入口时核对精确 8443 地址，并执行设
 服务方式使用已配置的服务。需要结束运行时在战役桌执行 END，核对保存完成和空闲状态，
 再操作 `shutdown.bat` 或停止服务。直接关浏览器或服务后，原 run 按残留流程处理。
 
+<a id="windows-dm-launcher"></a>
+
+### Windows 桌面启动 DM 工作台
+
+对使用 `startup.bat` 的交互式安装，可创建 Windows 桌面快捷方式（`.lnk`）。目标程序选 PowerShell 7.3 或更高版本的 `pwsh.exe`，使用下列参数，将各路径换成本机的绝对路径。Tomcat 安装目录同时用作 `CATALINA_BASE`，其 ROOT Context 应明确指定实际的 `DND_STORAGE_ROOT`。WAR 审计使用 Python 3.11 或更高版本和项目要求的 JDK。
+
+```text
+-NoLogo -NoProfile -File "<项目目录>\tools\storage\start-dm.ps1" -CatalinaBase "<Tomcat 目录>" -JavaHome "<JDK 目录>" -BackupRoot "<仓库外备份目录>" -Python "<Python 解释器>" -Desktop
+```
+
+如果现有玩家入口的证书保存在 Tomcat 目录外，在参数中加上 `-AdditionalBackupPaths "<证书目录>"`。在 PowerShell 终端将 `-Desktop` 换成 `-CheckOnly`，可核对选中的 WAR、活动 WAR 和实例状态。
+
+启动器按当前 `pom.xml` 选择 `target` 内的构建产物。请先打包希望使用的版本。候选与活动 WAR 的 SHA-256 相同时，启动器复用已运行的实例，或在实例停止时启动它。WAR 有变化时，启动器执行项目 WAR 审计，按上面的可回滚替换流程备份应用、配置和存储根，然后安装并再次核对哈希。正在运行战役时需要先在工作台保存并结束，再次双击即可更新。更新出错时按输出的备份位置执行下节回滚。
+
+启动器最多等待 5 分钟供 Tomcat 展开应用并就绪，工作台通过 HTTP 检查后打开 `http://127.0.0.1:8080/host/storage`。遇到需要恢复的战役，由 DM 在页面上选择下一步。当前网卡没有配置的玩家地址时，DM 仍可使用本机工作台，玩家 HTTPS 入口在对应网络上可用时再行核对。
+
 ## 6. 回滚
+
+桌面启动器将每次更换的原路径、备份位置及 WAR 哈希写入备份目录的 `deployment.json`。替换期间，Tomcat 根目录的 `.dm-war-deployment-pending.json` 记录同一组路径。看到该标记时，保持实例停止，按记录核对活动 WAR、展开目录、备份和暂存的旧应用。恢复到选定的完整部署并核验哈希后，再移走标记并启动。
 
 停止实例并保管失败候选及日志。在仓库外另外保管当前 SQLite 根，恢复相匹配的旧 WAR、
 展开目录、外部配置和已有备份，按恢复版本的合同校验活动 WAR 哈希和数据库或存储根。

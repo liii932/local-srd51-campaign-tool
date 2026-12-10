@@ -17,11 +17,15 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /** Closed, typed record documents. No class names, SQL, arbitrary objects or executable types are accepted. */
 public final class CampaignDomainCodec {
-    private static final Map<String, Class<?>> TYPES = new TreeMap<>();
-    private static final Map<Class<?>, String> TAGS = new HashMap<>();
+    private record RecordType(String tag, Class<?> type, RecordComponent[] components, Set<String> keys, Constructor<?> constructor) { }
+    private static final Map<String, RecordType> TYPES = new HashMap<>();
+    private static final Map<Class<?>, RecordType> RECORDS = new HashMap<>();
+    private static final Pattern SIGNED_INTEGER = Pattern.compile("0|-?[1-9][0-9]*");
     static {
         register("rule", Schema2CompositionKernel.class);
         register("material", ProductionSchema2Projection.class);
@@ -50,7 +54,22 @@ public final class CampaignDomainCodec {
         for (Class<?> nested : container.getDeclaredClasses())
             if (nested.isRecord() && Modifier.isPublic(nested.getModifiers())) type(prefix + "." + nested.getSimpleName(), nested);
     }
-    private static void type(String tag, Class<?> type) { TYPES.put(tag, type); TAGS.put(type, tag); }
+    private static void type(String tag, Class<?> type) {
+        RecordComponent[] components = type.getRecordComponents();
+        Set<String> keys = new HashSet<>(Set.of("type"));
+        Class<?>[] parameters = new Class<?>[components.length];
+        for (int i = 0; i < components.length; i++) {
+            keys.add(components[i].getName());
+            parameters[i] = components[i].getType();
+        }
+        try {
+            var record = new RecordType(tag, type, components, Set.copyOf(keys), type.getConstructor(parameters));
+            TYPES.put(tag, record);
+            RECORDS.put(type, record);
+        } catch (NoSuchMethodException failure) {
+            throw new IllegalStateException("Unsupported record constructor for " + tag, failure);
+        }
+    }
 
     public static byte[] encode(Object value) { return CampaignJson.canonical(toJson(value)); }
     public static String text(Object value) { return new String(encode(value), StandardCharsets.UTF_8); }
@@ -62,26 +81,41 @@ public final class CampaignDomainCodec {
         }
     }
     public static JsonElement toJson(Object value) {
+        return toJson(value, null);
+    }
+
+    /** The byte-budget check can omit subtrees whose exact canonical size is measured separately. */
+    static JsonElement toJson(Object value, Function<Object, JsonElement> substitute) {
         if (value == null) return JsonNull.INSTANCE;
+        if (substitute != null) {
+            JsonElement replacement = substitute.apply(value);
+            if (replacement != null) return replacement;
+        }
         if (value instanceof String s) { validText(s); return new JsonPrimitive(s); }
         if (value instanceof UUID id) return new JsonPrimitive(CampaignJson.uuid(id.toString()));
         if (value instanceof Integer || value instanceof Long) return new JsonPrimitive(value.toString());
         if (value instanceof Boolean b) return new JsonPrimitive(b);
         if (value instanceof Enum<?> e) return new JsonPrimitive(e.name());
         if (value instanceof Collection<?> list) {
-            JsonArray array = new JsonArray(); list.forEach(item -> array.add(toJson(item))); return array;
+            JsonArray array = new JsonArray(); list.forEach(item -> array.add(toJson(item, substitute))); return array;
         }
         if (value instanceof Map<?, ?> map) {
             List<JsonArray> rows = new ArrayList<>();
-            for (var e : map.entrySet()) { JsonArray row = new JsonArray(); row.add(toJson(e.getKey())); row.add(toJson(e.getValue())); rows.add(row); }
+            for (var e : map.entrySet()) {
+                JsonArray row = new JsonArray();
+                row.add(toJson(e.getKey(), substitute));
+                row.add(toJson(e.getValue(), substitute));
+                rows.add(row);
+            }
             rows.sort(Comparator.comparing(row -> new String(CampaignJson.canonical(row.get(0)), StandardCharsets.UTF_8)));
             JsonArray array = new JsonArray(); rows.forEach(array::add); return array;
         }
-        String tag = TAGS.get(value.getClass());
-        if (tag == null) throw CampaignJson.bad("Unsupported domain type");
-        JsonObject object = new JsonObject(); object.addProperty("type", tag);
+        RecordType record = RECORDS.get(value.getClass());
+        if (record == null) throw CampaignJson.bad("Unsupported domain type");
+        JsonObject object = new JsonObject(); object.addProperty("type", record.tag());
         try {
-            for (RecordComponent field : value.getClass().getRecordComponents()) object.add(field.getName(), toJson(field.getAccessor().invoke(value)));
+            for (RecordComponent field : record.components())
+                object.add(field.getName(), toJson(field.getAccessor().invoke(value), substitute));
         } catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
         return object;
     }
@@ -126,7 +160,7 @@ public final class CampaignDomainCodec {
         if (target == UUID.class) return UUID.fromString(CampaignJson.uuid(string(value)));
         if (target == long.class || target == Long.class || target == int.class || target == Integer.class) {
             String text = string(value);
-            if (!text.matches("0|-?[1-9][0-9]*")) throw CampaignJson.bad("Expected canonical signed integer string");
+            if (!SIGNED_INTEGER.matcher(text).matches()) throw CampaignJson.bad("Expected canonical signed integer string");
             long number = Long.parseLong(text);
             if (target == int.class || target == Integer.class) return Math.toIntExact(number);
             return number;
@@ -140,17 +174,15 @@ public final class CampaignDomainCodec {
             return Arrays.stream(target.getEnumConstants()).filter(e -> ((Enum<?>) e).name().equals(name)).findFirst().orElseThrow(() -> CampaignJson.bad("Unknown enum value"));
         }
         if (!value.isJsonObject()) throw CampaignJson.bad("Expected typed record");
-        JsonObject object = value.getAsJsonObject(); Class<?> actual = TYPES.get(CampaignJson.string(object, "type"));
-        if (actual == null || !target.isAssignableFrom(actual) || !actual.isRecord()) throw CampaignJson.bad("Unexpected record discriminator");
-        RecordComponent[] components = actual.getRecordComponents();
-        Set<String> names = new HashSet<>(Set.of("type")); for (var c : components) names.add(c.getName());
-        if (!object.keySet().equals(names)) throw CampaignJson.bad("Unknown or missing record fields");
-        Object[] arguments = new Object[components.length]; Class<?>[] parameterTypes = new Class<?>[components.length];
+        JsonObject object = value.getAsJsonObject(); RecordType actual = TYPES.get(CampaignJson.string(object, "type"));
+        if (actual == null || !target.isAssignableFrom(actual.type())) throw CampaignJson.bad("Unexpected record discriminator");
+        if (!object.keySet().equals(actual.keys())) throw CampaignJson.bad("Unknown or missing record fields");
+        RecordComponent[] components = actual.components();
+        Object[] arguments = new Object[components.length];
         for (int i = 0; i < components.length; i++) {
             arguments[i] = read(object.get(components[i].getName()), components[i].getGenericType(), depth + 1);
-            parameterTypes[i] = components[i].getType();
         }
-        return actual.getConstructor(parameterTypes).newInstance(arguments);
+        return actual.constructor().newInstance(arguments);
     }
     private static String string(JsonElement value) {
         if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) throw CampaignJson.bad("Expected string");

@@ -19,6 +19,45 @@ class CampaignCodecTest {
         assertEquals("{\"a\":\"测试\",\"b\":\"quote\\\"slash\\\\\"}", new String(CampaignJson.canonical(JsonParser.parseString("{\"b\":\"quote\\\"slash\\\\\",\"a\":\"测试\"}")), StandardCharsets.UTF_8));
     }
 
+    @Test void commandBudgetMatchesCompleteArchiveWithNewAndRetainedFacts() {
+        Snapshot initial = CampaignLifecycleFixture.snapshot();
+        Snapshot before = new Snapshot(initial.campaignId(), "é 测试 😀 \" \\", initial.domains());
+        assertEquals(codec.encode(new Document(CampaignLifecycleFixture.FILE, before)).length, codec.validateFileBudget(before));
+
+        JsonObject input = new JsonObject();
+        input.addProperty("text", before.name());
+        var domains = new CampaignDomainCommands().apply(before, "note", input,
+                UUID.fromString("00000000-0000-4000-8000-000000000006"), "c".repeat(64),
+                sides -> { throw new AssertionError("Note does not roll"); });
+        Snapshot after = new Snapshot(before.campaignId(), before.name(), domains);
+        assertSame(before.history().getFirst(), after.history().getFirst());
+        byte[] bytes = codec.encode(new Document(CampaignLifecycleFixture.FILE, after));
+        assertEquals(bytes.length, codec.validateFileBudget(after));
+        assertEquals(bytes.length, codec.validateFileBudget(codec.decode(bytes).snapshot()));
+    }
+
+    @Test void commandBudgetRejectsAlteredHistoryAfterMeasuringTheOriginal() {
+        Snapshot original = CampaignLifecycleFixture.snapshot();
+        codec.validateFileBudget(original);
+        JsonObject domains = CampaignDomainCodec.toJson(original.domains()).getAsJsonObject();
+        JsonArray roots = domains.getAsJsonArray("roots");
+        roots.get(roots.size() - 1).getAsJsonObject().addProperty("after", "forged");
+        Snapshot altered = new Snapshot(original.campaignId(), original.name(),
+                CampaignDomainCodec.fromJson(domains, CampaignDomainData.State.class));
+        assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> codec.validateFileBudget(altered)).code());
+    }
+
+    @Test void canonicalSizeAcceptsExactLimitAndCountsAnAdditionalUtf8CodePoint() {
+        String prefix = "é测试😀\"\\";
+        int padding = CampaignJson.MAX_BYTES - CampaignJson.canonical(new JsonPrimitive(prefix)).length;
+        String text = prefix + "x".repeat(padding);
+        assertEquals(CampaignJson.MAX_BYTES, CampaignJson.canonicalSize(new JsonPrimitive(text)));
+        CampaignJson.requireByteBudget(CampaignJson.canonicalSize(new JsonPrimitive(text)));
+        long overBudget = CampaignJson.canonicalSize(new JsonPrimitive(text + "😀"));
+        assertEquals(CampaignJson.MAX_BYTES + 4L, overBudget);
+        assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> CampaignJson.requireByteBudget(overBudget)).code());
+    }
+
     @Test void strictReaderRejectsInvalidUtf8BomDuplicateKeysTrailingContentUnknownFieldsAndLoneSurrogates() {
         for (byte[] bad : List.of(new byte[]{(byte) 0xc3, 0x28}, "\ufeff{}".getBytes(StandardCharsets.UTF_8), "{\"x\":1,\"x\":2}".getBytes(StandardCharsets.UTF_8), "{} {}".getBytes(StandardCharsets.UTF_8), "{\"x\":\"\\ud800\"}".getBytes(StandardCharsets.UTF_8))) assertThrows(StorageException.class, () -> CampaignJson.read(bad));
         JsonObject root = CampaignJson.read(CampaignLifecycleFixture.fileBytes()); root.addProperty("unknown", true);

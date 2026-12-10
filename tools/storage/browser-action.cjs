@@ -85,15 +85,25 @@ async function observeStorageAction(page, name, trigger, timing, timeout = 12000
   try {
     phase('trigger'); await trigger();
     phase('post-response'); const response = await within(post, `POST /${name}`);
-    phase('post-body'); const body = await response.json();
+    const minimalLoad = ['open', 'pack-load', 'pack-upload', 'recover'].includes(name) && response.ok();
+    phase('post-body');
+    let body;
+    if (minimalLoad) {
+      assert.equal(response.status(), 204);
+      assert.equal(response.headers()['preference-applied'], 'return=minimal');
+    } else body = await response.json();
     timing.postMs = Date.now() - started - (timing.postRequestMs || 0);
     const epoch = response.request().headers()['x-host-state-epoch'];
-    timing.epochChanged = Boolean(body.storage) && String(body.storage.epoch) !== epoch;
-    timing.stateRefreshRequired = !response.ok() || timing.epochChanged;
+    timing.epochChanged = Boolean(body?.storage) && String(body.storage.epoch) !== epoch;
+    timing.stateRefreshRequired = minimalLoad || !response.ok() || timing.epochChanged;
     if (timing.stateRefreshRequired) {
       phase('session-refresh'); const refreshed = await within(state, 'GET /state');
       assert.equal(refreshed.status(), 200, `${name} did not refresh its session`);
       await refreshed.finished();
+      if (minimalLoad) {
+        body = await refreshed.json();
+        timing.epochChanged = String(body.storage.epoch) !== epoch;
+      }
       timing.stateMs = Date.now() - started - (timing.stateRequestMs || 0);
     }
     phase('render');
@@ -101,7 +111,7 @@ async function observeStorageAction(page, name, trigger, timing, timeout = 12000
     assert.equal(posts.size, 1, `${name} must submit once without retrying`);
     assert.equal(states.size, timing.stateRefreshRequired ? 1 : 0,
       `${name} must refresh the session only after an epoch change or a failed command`);
-    assert.equal(response.status(), 200, `${name} failed: ${JSON.stringify(body)}`);
+    assert.equal(response.status(), minimalLoad ? 204 : 200, `${name} failed: ${JSON.stringify(body)}`);
     assert.equal(body.status, 'OK', `${name} returned an invalid state response`);
     return {body, request: new URLSearchParams(response.request().postData())};
   } finally {

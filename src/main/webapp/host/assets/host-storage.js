@@ -26,6 +26,8 @@
     STORAGE_INTEGRITY: '战役材料未通过一致性核验，现有文件和运行已保留。请检查存储材料。',
     FILE_CONFLICT: '这个文件身份已经存在，或暂存材料不一致。现有文件已保留。',
     INVALID_FILE: '文件或字段未通过完整校验，请检查所选文件和输入。',
+    INVALID_CAMPAIGN_PACK: '战役包格式或预设内容无效，请检查文件。',
+    CAMPAIGN_PACK_UNAVAILABLE: '所选内置战役包不可用。',
     INVALID_DOMAIN_DOCUMENT: '操作字段与当前支持的规则不符，请检查选择。',
     RULE_LIBRARY_COMMIT_UNKNOWN: '规则库提交结果未知，请查证原操作。',
     RULE_LIBRARY_BLOCKED: '规则库已有待查证的写入。',
@@ -88,7 +90,8 @@
   }
   const progressMessage = action => ({create: '正在准备战役与首份完整保存…', open: '正在核验并打开战役…', recover: '正在核验并恢复未结束战役…',
     save: '正在保存完整战役文件…', end: '正在保存并结束战役…',
-    import: '正在核验并导入完整战役…', delete: '正在删除所选保存文件…', discard: '正在放弃所选未结束运行…', domain: '正在提交行动并读取结果…'})[action] || '正在处理操作…';
+    import: '正在核验并导入完整战役…', delete: '正在删除所选保存文件…', discard: '正在放弃所选未结束运行…',
+    domain: '正在提交行动并读取结果…', 'pack-load': '正在加载内置战役包…', 'pack-upload': '正在核验并加载战役包…'})[action] || '正在处理操作…';
   function refreshSavedFileActions() {
     const key = byId('storage-files').value;
     const file = view.savedCampaigns.find(entry => entry.fileKey === key);
@@ -120,6 +123,7 @@
     const center = byId('workspace-center-scroll');
     campaignLogScroll = {top: center.scrollTop, left: center.scrollLeft};
     center.inert = true;
+    byId('domain-combat-controls').inert = true;
     overlay.hidden = false;
     byId('campaign-log-toggle').setAttribute('aria-expanded', 'true');
     byId('campaign-log-close').focus({preventScroll: true});
@@ -131,6 +135,7 @@
     overlay.hidden = true;
     byId('campaign-log-toggle').setAttribute('aria-expanded', 'false');
     center.inert = false;
+    byId('domain-combat-controls').inert = false;
     if (campaignLogScroll) {
       center.scrollTop = campaignLogScroll.top;
       center.scrollLeft = campaignLogScroll.left;
@@ -176,6 +181,7 @@
     byId('storage-discard').disabled = recoverable.length === 0;
     downloadLink(byId('storage-last-download'), lastSaved && view.storage.saveFiles.includes(lastSaved) ? lastSaved : null);
     if (!active) {
+      byId('domain-combat-controls').hidden = true;
       byId('storage-history').replaceChildren();
       renderCharacterBrowser();
       return;
@@ -192,10 +198,12 @@
   const battleStatus = value => ({ACTIVE: '战斗中', EXPLORATION: '探索', ENDED: '已关闭'})[value] || '场景';
   const locationName = value => ({CARRIED: '携带', WORN: '穿戴', MAIN_HAND: '主手', OFF_HAND: '副手', BOTH_HANDS: '双手', GROUND: '地面'})[value] || value;
   const ruleCategory = value => ({'character.class': '职业', 'character.class_progression': '职业成长', 'character.race': '种族', 'character.subrace': '亚种', 'character.subrace_hit_points': '亚种生命值', 'character.background': '背景',
-    'character.subclass': '子职', 'character.feature': '职业特性', 'character.feat': '专长', 'character.resource': '资源', 'character.proficiency': '技能熟练',
+    'character.subclass': '子职', 'character.feature': '职业特性', 'character.feat': '专长', 'character.resource': '资源', 'character.proficiency': '熟练',
     'character.language': '语言', 'character.tool': '工具', 'character.rest': '休息', 'equipment.item': '装备', 'adventure.check': '检定', 'adventure.health': '健康',
-    'adventure.vital_effect': 'DM 生命效果', 'adventure.combat': '战斗', 'adventure.weapon_attack': '攻击', 'adventure.movement': '移动', 'adventure.spell': '法术',
-    'adventure.spellcasting': '施法', 'character.wizard_spellcasting': '法师施法', 'adventure.environment': '环境', 'adventure.monster': '怪物'})[value] || '规则资料';
+    'adventure.vital_effect': 'DM 生命效果', 'adventure.combat': '战斗', 'equipment.weapon_attack': '武器攻击', 'adventure.movement': '移动', 'adventure.spell': '法术',
+    'character.spellcasting': '施法', 'character.wizard_spellcasting': '法师施法', 'character.class_cantrips': '职业戏法',
+    'catalog.language_set': '语言选项', 'catalog.tool_set': '工具选项', 'catalog.proficiency_set': '熟练选项',
+    'adventure.environment': '环境', 'adventure.monster': '怪物'})[value] || '规则资料';
   const domain = () => view.campaign?.domain;
   const roster = () => domain()?.characters || [];
   const manualData = () => domain()?.manual;
@@ -211,10 +219,10 @@
   }
   const typedEntry = entry => ({type: 'rule.EntryIdentity', rule: typedRule(entry.rule),
     moduleKey: entry.moduleKey, collectionKey: entry.collectionKey, entryKey: entry.entryKey});
+  const entryValue = entry => JSON.stringify([ruleValue(entry.rule), entry.moduleKey, entry.collectionKey, entry.entryKey]);
   const monsterAttacks = identity => identity ? ruleFromValue(ruleValue(identity))?.monsterAttacks || [] : [];
   const monsterAttackName = action => monsterAttacks(action.rule)
-    .find(choice => choice.action.entryKey === action.entryKey && choice.action.collectionKey === action.collectionKey
-      && choice.action.moduleKey === action.moduleKey)?.name || action.entryKey;
+    .find(choice => entryValue(choice.action) === entryValue(action))?.name || action.entryKey;
   const monsterAttackInput = action => ({type: 'scene.MonsterAttackInput', action: typedEntry(action)});
   function ruleName(identity) {
     if (!identity) return '无';
@@ -267,6 +275,7 @@
     for (const select of document.querySelectorAll('.node-choice')) options(select, (domain().nodes || []).map(node => node.id), id => domain().nodes.find(node => node.id === id).name);
     refreshCreationSubraces();
     refreshCreationClassChoices();
+    refreshCheckAvailability();
     refreshCharacterChoices();
     refreshCheckAbility();
     refreshCheckAbility(byId('domain-group-check'));
@@ -380,6 +389,22 @@
     subject.parentElement.hidden = !history;
     if (!history) subject.value = 'GENERAL';
   }
+  function refreshCheckAvailability() {
+    const {kind, resolution, withEffects} = byId('domain-check').elements;
+    const battle = focusedBattle(), restricted = Boolean(battle);
+    kind.querySelector('option[value="TOOL"]').disabled = restricted;
+    resolution.querySelector('option[value="PASSIVE_CHECK_RESOLVED"]').disabled = restricted;
+    withEffects.disabled = restricted;
+    if (restricted && kind.value === 'TOOL') kind.value = 'ABILITY';
+    if (restricted && resolution.value === 'PASSIVE_CHECK_RESOLVED') resolution.value = 'CHECK_RESOLVED';
+    const blocked = checkBlock(battle);
+    const note = byId('check-availability');
+    note.textContent = blocked || (restricted ? '当前规则场景可掷属性或技能检定。' : '');
+    note.hidden = !note.textContent;
+    const submit = byId('check-submit');
+    submit.disabled = Boolean(blocked);
+    submit.textContent = resolution.value === 'PASSIVE_CHECK_RESOLVED' ? '结算被动检定' : '服务器掷骰检定';
+  }
   function refreshCharacterChoices() {
     for (const form of document.querySelectorAll('#storage-domain form')) {
       const character = form.elements.characterId ? allPeople().find(character => character.id === form.elements.characterId.value) : roster().find(item => item.id === form.elements.actorId?.value);
@@ -398,30 +423,86 @@
     refreshArcaneRecovery();
     refreshGrowthCantrips();
   }
+  function monsterOperationBlock(battle, monster, history, kind, rest) {
+    if (!monster) return '请先在当前场景中安置怪物。';
+    if (pendingIn(battle.combatId)) return '请先完成等待中的反应或行动结算。';
+    const name = personName(monster.monsterId);
+    if (monster.hitPoints === 0) return `${name}当前无法行动。`;
+    if (kind === 'BEGIN_MONSTER_REST' || kind === 'COMPLETE_MONSTER_REST') {
+      if (battle.status !== 'EXPLORATION') return '怪物只能在探索时休息。';
+      if (kind === 'BEGIN_MONSTER_REST' && (rest || monster.turned)) return '该怪物当前无法开始休息。';
+      if (kind === 'COMPLETE_MONSTER_REST' && !rest) return '该怪物没有进行中的休息。';
+      return '';
+    }
+    if (battle.status !== 'ACTIVE') return '请先开始战斗。';
+    const active = currentTurnActor(battle);
+    if (!active) return '当前没有行动者。';
+    if (active !== monster.monsterId) return `当前轮到${personName(active)}行动。请等待${name}的回合。`;
+    if (monster.turned) return `${name}正受到驱散影响，无法攻击或吐息。`;
+    const budget = history.turnBudgets?.[active];
+    if (budget?.surprised) return `${name}受惊，首个回合无法使用普通动作。`;
+    if (budget?.actionsRemaining === 0) return `${name}本回合没有剩余普通动作。`;
+    return '';
+  }
   function refreshMonsterForm(form) {
-    const battle = battleFor(form.elements.combatId.value);
-    const monster = battle?.monsters.find(monster => monster.monsterId === form.elements.actorId.value);
+    const fields = form.elements, history = battleHistory(fields.combatId.value), battle = history?.current;
+    const monster = battle?.monsters.find(entry => entry.monsterId === fields.actorId.value);
     const attacks = monsterAttacks(monster?.monster);
-    const breath = monster?.actionUses || [];
-    options(form.elements.attackAction, attacks.map((_, index) => String(index)), value => {
-      const choice = attacks[Number(value)];
+    const breathUses = monster?.actionUses || [];
+    const attackOption = fields.kind.querySelector('option[value="MONSTER_ATTACK"]');
+    const breathOption = fields.kind.querySelector('option[value="MONSTER_BREATH"]');
+    attackOption.disabled = !attacks.length;
+    breathOption.disabled = !breathUses.length;
+    fields.kind.disabled = !monster;
+    const preferredKind = [...fields.kind.options].find(option => option.value === form.dataset.preferredKind && !option.disabled);
+    fields.kind.value = preferredKind?.value || (!monster || attacks.length ? 'MONSTER_ATTACK'
+      : breathUses.length ? 'MONSTER_BREATH' : 'BEGIN_MONSTER_REST');
+
+    const attackChoices = monster && monster.monsterId === currentTurnActor(battle) ? history.monsterAttackChoices || [] : [];
+    const targetsByAction = new Map(attackChoices.map(choice => [entryValue(choice.action), choice.targets]));
+    const attacksByAction = new Map(attacks.map(choice => [entryValue(choice.action), choice]));
+    const previousAction = fields.attackAction.value;
+    const attackTurn = attackChoices.length ? `${battle.combatId}/${battle.turnNumber}/${monster.monsterId}` : '';
+    const newAttackTurn = attackTurn !== form.dataset.attackTurn;
+    form.dataset.attackTurn = attackTurn;
+    options(fields.attackAction, [...attacksByAction.keys()], key => {
+      const choice = attacksByAction.get(key);
       return choice.normalRangeFeet ? `${choice.name} · 射程 ${choice.normalRangeFeet}/${choice.longRangeFeet} 尺` : choice.name;
     });
-    options(form.elements.breathAction, breath.map((_, index) => String(index)), value => {
-      const action = breath[Number(value)];
+    if (!attacksByAction.has(previousAction) || (newAttackTurn && !targetsByAction.get(previousAction)?.length)) {
+      const firstAvailable = attackChoices.find(choice => choice.targets.length > 0);
+      if (firstAvailable) fields.attackAction.value = entryValue(firstAvailable.action);
+    }
+    const attackChoice = attacksByAction.get(fields.attackAction.value);
+    const targets = targetsByAction.get(fields.attackAction.value) || [];
+    options(fields.targetId, targets, personName);
+    options(fields.breathAction, breathUses.map((_, index) => String(index)), value => {
+      const action = breathUses[Number(value)];
       return `${action.action.entryKey}${action.available ? ' · 可用' : ' · 已用'}`;
     });
-    options(form.elements.targetId, weaponTargets(form.elements.combatId.value, monster?.monsterId), personName);
-    const kind = form.elements.kind.value;
+    const breathUse = breathUses[Number(fields.breathAction.value)];
+    const kind = fields.kind.value;
     const attack = kind === 'MONSTER_ATTACK', exhale = kind === 'MONSTER_BREATH';
-    const fields = {attackAction: attack, targetId: attack, breathAction: exhale, direction: exhale, restKind: !attack && !exhale};
-    for (const [name, visible] of Object.entries(fields)) {
-      const input = form.elements[name];
-      input.closest('label').hidden = !visible;
-      input.disabled = !visible;
+    const beginRest = kind === 'BEGIN_MONSTER_REST';
+    const visibleFields = {attackAction: attack, targetId: attack, breathAction: exhale, direction: exhale, restKind: beginRest};
+    for (const [name, visible] of Object.entries(visibleFields)) {
+      fields[name].closest('label').hidden = !visible;
+      fields[name].disabled = !visible;
     }
-    form.querySelector('button').disabled = !monster || battle.flows.some(flow => flow.status === 'ACTIVE')
-      || (attack && !attacks.length) || (exhale && !breath.length);
+    fields.attackAction.disabled ||= !attackChoice;
+    fields.targetId.disabled ||= targets.length === 0;
+
+    const rest = battle?.monsterRests?.find(entry => entry.monsterId === monster?.monsterId && entry.status === 'ACTIVE');
+    const range = attackChoice?.reachFeet ? `触及 ${attackChoice.reachFeet} 尺。`
+      : attackChoice ? `射程 ${attackChoice.normalRangeFeet}/${attackChoice.longRangeFeet} 尺。` : '';
+    const blocked = monsterOperationBlock(battle, monster, history, kind, rest)
+      || (attack && !targets.length ? `${range}当前没有可攻击的敌对目标。` : '')
+      || (exhale && !breathUse?.available ? '所选吐息尚未充能。' : '');
+    byId('domain-monster-note').textContent = blocked || (attack ? `${range}选择目标，消耗一次普通动作。` : '');
+    const button = form.querySelector('button');
+    button.textContent = attack ? '执行怪物攻击' : exhale ? '使用锥形吐息' : beginRest ? '开始怪物休息' : '完成怪物休息';
+    button.disabled = Boolean(blocked) || (attack && !fields.targetId.value);
+    return {battle, attackChoice, breathUse, rest, blocked};
   }
   function refreshArcaneRecovery() {
     const form = byId('domain-rest'), character = selectedCharacter(form), current = character?.state;
@@ -455,7 +536,8 @@
   }
   function refreshCheckBranches() {
     if (!domain()) return;
-    const form = byId('domain-check'), executor = selectedCharacter(form), enabled = form.elements.withEffects.checked;
+    const form = byId('domain-check'), executor = selectedCharacter(form);
+    const enabled = form.elements.withEffects.checked && !form.elements.withEffects.disabled;
     byId('check-branches-note').hidden = !enabled;
     const active = roster().filter(character => character.active && inFocus(character.id));
     for (const branch of form.querySelectorAll('[data-check-branch]')) {
@@ -498,7 +580,13 @@
     }
     return null;
   }
+  const currentTurnActor = battle => battle?.status === 'ACTIVE' ? battle.initiative[battle.activeOrdinal]?.characterId : null;
   const pendingIn = id => Boolean(battleFor(id)?.flows.some(flow => flow.status === 'ACTIVE'));
+  const focusedCheckActors = () => roster().filter(actor => actor.active && inFocus(actor.id));
+  function checkBlock(battle) {
+    if (pendingIn(battle?.combatId)) return '请先完成等待中的反应或行动结算。';
+    return battle?.status === 'ACTIVE' ? '请在规则场景恢复探索后再进行检定。' : '';
+  }
   function placementScene() {
     const ref = domain()?.space.focus.space;
     if (ref?.kind !== 'SCENE' || pendingIn(ref.id)) return null;
@@ -817,6 +905,7 @@
       text(card, 'p', '已知戏法：' + known.join('、'));
     }
     if (current.spellbook) {
+      text(card, 'p', `法术书：${current.spellbook.learned.map(entry => ruleName(entry.spell)).join('、') || '无'}`);
       text(card, 'p', `已准备法术：${current.spellbook.prepared.map(ruleName).join('、') || '无'}`);
       const day = current.spellbook.lastArcaneRecoveryDay;
       text(card, 'p', day === null || day === undefined ? '奥术回想：尚未使用' : `奥术回想使用日：第 ${day} 日`);
@@ -1154,10 +1243,11 @@
     return battle?.initiative[battle.activeOrdinal]?.characterId === actorId ? history?.weaponTargets || [] : [];
   }
   const meleeLabels = {GRAPPLE: '擒抱', SHOVE_PRONE: '推倒', SHOVE_PUSH: '推开 5 尺', ESCAPE_GRAPPLE: '挣脱擒抱'};
-  const meleeSkills = {ATHLETICS: '力量（运动）', ACROBATICS: '敏捷（杂技）'};
+  const meleeSkills = {ATHLETICS: '力量（运动）', ACROBATICS: '敏捷（体操）'};
   const grappleEndLabels = {RELEASED: '主动释放', ESCAPED: '挣脱', GRAPPLER_INCAPACITATED: '擒抱者失能',
     TARGET_DIED: '受擒者死亡', OUT_OF_REACH: '超出触及范围', DEPARTED: '离开场景'};
   const replacementKinds = ['GRAPPLE', 'SHOVE_PRONE', 'SHOVE_PUSH'];
+  const characterAttackKinds = ['BEGIN_ATTACK', 'FORFEIT_ATTACKS', ...replacementKinds];
   const liveGrapples = battle => (battle?.meleeControl?.grapples || []).filter(grapple => !grapple.endReason);
   const meleeInput = values => ({type: 'scene.MeleeInput', sequenceKey: null, attackOrdinal: null, grappleKey: null,
     hand: null, skill: null, destination: null, ...values});
@@ -1173,6 +1263,71 @@
       message('执行焦点已变化，请重新读取当前行动。'); return;
     }
     return domainCommand('combat-command', {combatId: battle.combatId, combatVersion: String(battle.version), command}, expected);
+  }
+  function openingActor(battle) {
+    return battle.combatants.find(actor => roster().some(character => character.id === actor.characterId))?.characterId;
+  }
+  function combatPreparation() {
+    const {nodes, space: {scenes, focus: {space: focus}}} = domain();
+    const dmScene = placementScene();
+    if (dmScene) return {label: '打开裁定模式', summary: `${dmScene.name} · DM 裁定${sceneMode(dmScene.mode)}`,
+      field: '#domain-scene-mode [name="mode"]'};
+    const readyScene = scenes.find(scene => {
+      if (scene.mode === 'CLOSED' || scene.resolution !== 'RULES') return false;
+      const battle = battleFor(scene.id);
+      return battle?.status === 'ACTIVE' || (battle?.status === 'EXPLORATION' && battle.combatants.length >= 2 && openingActor(battle));
+    });
+    if (readyScene) return {label: '选择规则场景', summary: '将已准备的规则场景设为执行焦点。',
+      ref: {kind: 'SCENE', id: readyScene.id}, field: '#domain-focus-set'};
+    const label = '准备战斗场景';
+    if (focus?.kind === 'WORLD') {
+      const scene = scenes.find(scene => scene.nodeId === focus.id && scene.resolution === 'RULES'
+        && scene.mode === 'EXPLORATION' && !pendingIn(scene.id));
+      if (scene) return {label, summary: '在锚点安置参战者，再勾选主体入场。', sceneId: scene.id,
+        field: '#domain-scene-enter [name="sceneId"]'};
+      return {label, summary: '建立规则场景并安排至少两名参战者入场。', field: '#domain-scene-create [name="name"]'};
+    }
+    if (nodes.length) return {label, summary: '先将世界地点设为执行焦点，再建立规则场景。',
+      ref: {kind: 'WORLD', id: nodes[0].id}, field: '#domain-focus-set'};
+    return {label, summary: '先建立世界地点，再创建规则场景并安排参战者。', field: '#domain-node [name="name"]'};
+  }
+  function showCombatPreparation() {
+    const {ref, sceneId, field} = combatPreparation();
+    document.querySelector('[data-pane="world"]').click();
+    if (ref) {
+      byId('domain-space-choice').value = spaceKey(ref);
+      renderSpaceBrowser();
+    } else if (sceneId) {
+      byId('domain-scene-enter').elements.sceneId.value = sceneId;
+      renderSpaceEntrySubjects();
+    }
+    document.querySelector(field).focus();
+  }
+  function renderCombatControls(battle) {
+    byId('domain-combat-controls').hidden = false;
+    const opening = battle?.status === 'EXPLORATION';
+    const pending = pendingIn(battle?.combatId), actorId = currentTurnActor(battle);
+    const ready = opening && battle.combatants.length >= 2 && Boolean(openingActor(battle));
+    const prepare = byId('domain-combat-prepare'), start = byId('domain-combat-start'), next = byId('domain-combat-next');
+    prepare.hidden = Boolean(battle);
+    start.hidden = !opening;
+    start.disabled = !ready || pending;
+    next.hidden = !actorId;
+    next.disabled = pending;
+    byId('domain-combat-opening-settings').hidden = !ready || pending;
+    byId('domain-combat-show-pending').hidden = !pending;
+    if (!battle) {
+      const preparation = combatPreparation();
+      prepare.textContent = preparation.label;
+      byId('domain-combat-turn').textContent = preparation.summary;
+      return;
+    }
+    const summary = [spaceName({kind: 'SCENE', id: battle.combatId})];
+    if (actorId) summary.push(`第 ${battle.round} 轮`, `当前行动者 ${personName(actorId)}`);
+    else summary.push(opening ? '探索' : '当前无行动者');
+    if (pending) summary.push('等待反应或结算');
+    else if (opening && !ready) summary.push('请安置至少两名参与者，其中至少一名为规则角色');
+    byId('domain-combat-turn').textContent = summary.join(' · ');
   }
   function pendingButton(parent, label, battle, command) {
     const expected = focusToken(), button = text(parent, 'button', label);
@@ -1206,6 +1361,7 @@
     const expandedOrders = new Set([...summary.querySelectorAll('.opening-initiative[open]')].map(order => order.dataset.combatId));
     summary.replaceChildren(); pending.replaceChildren();
     const activeBattle = focusedBattle();
+    renderCombatControls(activeBattle);
     for (const select of document.querySelectorAll('.combat-choice'))
       options(select, activeBattle ? [activeBattle.combatId] : [], id => spaceName({kind: 'SCENE', id}));
     refreshCombatActors();
@@ -1405,11 +1561,16 @@
       const battle = battleFor(form.elements.combatId.value);
       form.querySelector('button').disabled = !battle || Boolean(battle.flows.some(flow => flow.status === 'ACTIVE'));
       const ids = battle?.combatants.map(actor => actor.characterId) || [];
+      const active = currentTurnActor(battle);
       for (const select of form.querySelectorAll('.combat-actor-choice')) {
         options(select, ids, personName);
-        if (select.name === 'actorId' && battle?.status === 'ACTIVE' && battle.initiative?.[battle.activeOrdinal]) select.value = battle.initiative[battle.activeOrdinal].characterId;
+        if (select.name === 'actorId' && active) select.value = active;
       }
-      for (const select of form.querySelectorAll('.monster-choice')) options(select, (battle?.monsters || []).map(monster => monster.monsterId), personName);
+      for (const select of form.querySelectorAll('.monster-choice')) {
+        const monsters = (battle?.monsters || []).map(monster => monster.monsterId);
+        options(select, monsters, personName);
+        if (monsters.includes(active)) select.value = active;
+      }
       for (const select of form.querySelectorAll('.zone-choice')) options(select, (battle?.environmentZones || []).filter(zone => !zone.endedOperationId).map(zone => zone.zoneKey), id => {
         const zone = battle.environmentZones.find(zone => zone.zoneKey === id); return `${ruleName(zone.rule)} · ${zone.center.x}, ${zone.center.y}`;
       });
@@ -1476,8 +1637,8 @@
       section.open = false;
       list.replaceChildren();
       delete list.dataset.scope;
+      return;
     }
-    if (section.hidden) return;
     const participants = battle.combatants.map(actor => {
       const id = actor.characterId, monster = battle.monsters.find(entry => entry.monsterId === id);
       const character = roster().find(entry => entry.id === id);
@@ -1571,6 +1732,7 @@
     const form = byId('domain-combat'), battle = battleFor(form.elements.combatId.value);
     const monster = battle?.monsters.find(m => m.monsterId === form.elements.actorId.value);
     const nimble = monster && ruleFromValue(ruleValue(monster.monster))?.nimbleEscape;
+    const hasMonsterAttack = monsterAttacks(monster?.monster).length > 0;
     const history = battleHistory(form.elements.combatId.value);
     const activeActor = battle?.initiative[battle.activeOrdinal]?.characterId;
     const surprised = history?.turnBudgets?.[activeActor]?.surprised;
@@ -1580,6 +1742,7 @@
     const actions = battle?.status === 'EXPLORATION' ? exploration : battle?.status === 'ACTIVE'
       ? [...combatActions.keys()].filter(kind => !kind.startsWith('EXPLORATION_') && kind !== 'REENTER_COMBAT'
         && (activeActor || dmCombatActions.includes(kind))
+        && (!monster || (!characterAttackKinds.includes(kind) && (kind !== 'ATTACK' || hasMonsterAttack)))
         && (kind !== 'WITHDRAW' || activeSelected && history?.withdrawAvailable)
         && (kind !== 'ACTION_SURGE' || battleHistory(battle.combatId)?.actionSurgeAvailable)
         && (kind !== 'TURN_UNDEAD' || activeSelected && history?.turnUndeadAvailable)
@@ -1589,6 +1752,7 @@
     options(form.elements.kind, actions, kind => combatActions.get(kind));
     form.elements.kind.disabled = actions.length === 0;
     const kind = form.elements.kind.value;
+    const monsterAttack = kind === 'ATTACK' && Boolean(monster);
     refreshPreserveLife(battle, history, kind === 'PRESERVE_LIFE');
     if (battle?.status === 'EXPLORATION') {
       const occupants = battle.combatants.filter(actor => roster().some(character => character.id === actor.characterId)
@@ -1601,7 +1765,7 @@
     const actor = battle?.combatants.find(actor => actor.characterId === form.elements.actorId.value);
     const replacement = replacementKinds.includes(kind), shove = kind === 'SHOVE_PUSH', drag = kind === 'DRAG_GRAPPLE';
     const escape = kind === 'ESCAPE_GRAPPLE', sequence = actor?.sequence;
-    options(form.elements.targetId, kind === 'ATTACK' ? weaponTargets(form.elements.combatId.value, actor?.characterId)
+    options(form.elements.targetId, kind === 'ATTACK' && !monsterAttack ? weaponTargets(form.elements.combatId.value, actor?.characterId)
       : battle?.combatants.map(actor => actor.characterId) || [], personName);
     const target = battle?.combatants.find(actor => actor.characterId === form.elements.targetId.value);
     const destination = shove ? shoveDestination(actor, target) : null;
@@ -1610,7 +1774,9 @@
       const grapple = grapples.find(entry => entry.grappleKey === id);
       return `${personName(drag ? grapple.targetId : grapple.grapplerId)} · ${locationName(grapple.hand)}`;
     });
-    form.querySelector('button').disabled = actions.length === 0 || pending || (kind === 'REENTER_COMBAT' && battle.combatants.length < 2)
+    const button = form.querySelector('button');
+    button.textContent = monsterAttack ? '选择怪物攻击与目标' : '执行战斗行动';
+    button.disabled = actions.length === 0 || pending || (kind === 'REENTER_COMBAT' && battle.combatants.length < 2)
       || (replacement && (!sequence || sequence.closed)) || ((drag || escape) && !grapples.length)
       || (kind === 'PRESERVE_LIFE' && !healingAllocations(history.preserveLifeLimit));
     byId('domain-combat-note').textContent = pending ? '请先在上方处理反应或继续结算，再进行下一次行动。'
@@ -1621,6 +1787,7 @@
       : kind === 'WITHDRAW' ? '当前行动者将从撤出格离开战斗，回到此场景所在的世界地点。'
       : kind === 'CONFIRM_CEASEFIRE' ? '确认交战已经停止，按各参与者此时的位置和生命状态恢复探索。'
       : kind === 'BEGIN_ATTACK' ? '消耗一次动作，按已取得的能力开始攻击序列。每次攻击可使用武器，或改为擒抱或推撞。'
+      : monsterAttack ? '在“怪物动作与恢复”选择攻击动作和目标。'
       : kind === 'ATTACK' ? '选择目标和持用的武器。每击使用一次攻击额度，短弓须双手持用且每次射击消耗一支携带的箭。'
       : ['HIDE', 'NIMBLE_HIDE', 'CUNNING_HIDE'].includes(kind) ? '在允许躲藏的格位掷一次隐匿，分别与敌人的被动察觉比较。'
       : kind === 'SEARCH' ? '花一次普通动作进行感知（察觉）检定，更新此行动者对隐藏敌人的观察。'
@@ -1644,7 +1811,8 @@
     const scene = domain()?.space.scenes.find(entry => entry.id === battle?.combatId);
     form.elements.x.max = String((scene?.width ?? 201) - 1);
     form.elements.y.max = String((scene?.height ?? 201) - 1);
-    const visibleFields = {actorId: !dmCombatActions.includes(kind), targetId: kind === 'ATTACK' || replacement, itemId: kind === 'ATTACK', hand: kind === 'GRAPPLE',
+    const characterAttack = kind === 'ATTACK' && !monsterAttack;
+    const visibleFields = {actorId: !dmCombatActions.includes(kind), targetId: characterAttack || replacement, itemId: characterAttack, hand: kind === 'GRAPPLE',
       grappleKey: drag || escape, escapeSkill: escape, x: movement || kind === 'SET_SCENE_EXIT', y: movement || kind === 'SET_SCENE_EXIT', path: movement, dragPath: drag,
       seconds: kind === 'EXPLORATION_ADVANCE_TIME'};
     for (const [name, visible] of Object.entries(visibleFields)) {
@@ -1944,11 +2112,21 @@
     let submitted = false, accepted = false, rejected = false, preferredFile = null;
     try {
       const request = await signedPost(action, epoch, revision, fields, upload, crypto.randomUUID());
+      const refreshSession = ['recover', 'open', 'pack-load', 'pack-upload'].includes(action);
+      if (refreshSession) request.headers.Prefer = 'return=minimal';
       submitted = true;
       const response = await fetch(endpoint + action, request);
       rejected = !response.ok && response.status < 500;
+      if (refreshSession && response.status === 204) {
+        accepted = true;
+        await load();
+        if (action === 'recover') message(view.storage.state === 'ACTIVE' ? '战役已恢复。' : '恢复处理已完成。');
+        else if (action === 'open') message('已打开所选战役。');
+        else message('战役包已加载，战役已就绪。');
+        return;
+      }
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw responseFailure(body);
+      if (!response.ok || body?.status !== 'OK' || !body.storage) throw responseFailure(body || {});
       accepted = true;
       if (body.savedFile) lastSaved = body.savedFile;
       preferredFile = body.savedFile || body.importedFile || null;
@@ -1961,16 +2139,19 @@
       if (action === 'domain' && fields.action?.[0] === 'manual-create' && body.commandResult?.subjectId) manualSelected = body.commandResult.subjectId;
       if (String(body.storage.epoch) !== String(epoch)) await load(preferredFile);
       else { view = body; render(preferredFile); }
-      message(body.commandResult?.replayed ? '已确认先前操作，战役记录没有重复。'
+      const feedback = body.commandResult?.replayed ? '已确认先前操作，战役记录没有重复。'
         : action === 'end' ? '战役已保存并结束，可以再次打开。' : action === 'save' ? '战役已保存。'
+        : action === 'pack-load' || action === 'pack-upload' ? '战役包已加载，战役已就绪。'
         : action === 'import' ? '文件已核验并导入，请选择打开。' : action === 'delete' ? '所选文件已删除。'
         : action === 'discard' ? '所选运行已放弃，已存战役文件保留。'
         : action === 'domain' && Boolean(focusedBattle()?.flows.some(flow => flow.status === 'ACTIVE'))
-          ? '行动已提交，请先处理“下一步与反应”。' : '战役已更新。');
+          ? '行动已提交，请先处理“下一步与反应”。' : '战役已更新。';
+      message(feedback);
       if (action === 'domain' && !byId('domain-pending-section').closest('[data-panel]').hidden
           && Boolean(focusedBattle()?.flows.some(flow => flow.status === 'ACTIVE'))) {
         byId('domain-pending-section').scrollIntoView({block: 'nearest'});
       }
+      return {feedback, receipt: body.commandResult};
     } catch (failure) {
       let refreshed = false;
       try { await load(preferredFile); refreshed = true; } catch (_) { /* Keep the last visible state; no command is retried. */ }
@@ -1978,9 +2159,11 @@
         blockedRuleOperationId = failure.operationId;
         renderRuleOperations();
       }
-      message(accepted ? `操作已提交；${refreshed ? '已重新读取当前战役。' : '尚未读回当前状态，请重新进入页面确认进度。'}`
+      const feedback = accepted ? `操作已提交；${refreshed ? '已重新读取当前战役。' : '尚未读回当前状态，请重新进入页面确认进度。'}`
         : submitted && !rejected ? `本次操作的结果尚未确认；${refreshed ? '已重新读取当前战役，请核对进度后再操作。' : '暂时无法读取状态，请重新进入页面确认进度。'}`
-        : `${failureText(failure)}${refreshed ? ' 已重新读取当前战役。' : ''}`);
+        : `${failureText(failure)}${refreshed ? ' 已重新读取当前战役。' : ''}`;
+      message(feedback);
+      return {feedback};
     } finally { setBusy(false); }
   }
   function form(id, action) {
@@ -2233,6 +2416,76 @@
       growthChoices: {type: 'character.GrowthChoices', subclass: null, abilityIncreases: [], feat: null, proficiencyChoices: [], cantrips: [], fightingStyle: null, expertise: []},
       restInput: null, checkInput: null, equipmentInput: null, healthInput: null, combatInput: null, spellbookInput: null};
   }
+  function characterCheckPayload(character, values, abilityKey) {
+    return {characterId: character.id, characterVersion: String(character.version), command: {...baseCharacter(values.resolution),
+      checkInput: {type: 'character.CheckInput', rule: typedRule(values.rule), kind: values.kind, abilityKey,
+        proficiency: values.kind === 'ABILITY' ? null : typedRule(values.proficiency), difficultyClass: values.difficultyClass,
+        advantage: values.advantage === 'on', disadvantage: values.disadvantage === 'on', adjudication: values.adjudication,
+        subject: values.subject || 'GENERAL'}}};
+  }
+
+  function commandActor(actors, selector) {
+    const byId = actors.find(actor => actor.id === selector);
+    if (byId) return byId;
+    const byName = actors.filter(actor => actor.name === selector);
+    if (byName.length === 0) throw new Error('找不到指定角色。使用 actors 核对名称和 UUID。');
+    if (byName.length > 1) throw new Error('有同名角色。使用 actors 核对并指定 UUID。');
+    return byName[0];
+  }
+
+  async function runDmCommand({name, args}) {
+    if (busy || !view?.campaign) throw new Error('请等待当前操作结束，并确认战役已就绪。');
+    if (name === 'map') {
+      const map = byId('domain-combat-map');
+      if (!map) throw new Error('地图暂不可用。');
+      document.querySelector('[data-pane="combat"]').click();
+      map.focus();
+      return '已打开战斗地图。';
+    }
+    const battle = focusedBattle();
+    const active = currentTurnActor(battle);
+    if (name === 'actors') {
+      if (active) return `当前行动者 ${personName(active)} · ${active}`;
+      const blocked = checkBlock(battle);
+      if (blocked) return blocked;
+      const eligible = focusedCheckActors();
+      return eligible.map(actor => `${actor.name} · ${actor.id}`).join('\n') || '当前焦点没有已安置的规则角色。';
+    }
+    if (name === 'move' || name === 'end-turn') {
+      if (!active) throw new Error('当前焦点没有正在进行的战斗回合。');
+      if (pendingIn(battle.combatId)) throw new Error('请先完成等待中的反应或行动结算。');
+      const actor = commandActor(battle.combatants.map(({characterId: id}) => ({id, name: personName(id)})), args[0]);
+      if (actor.id !== active) throw new Error(`当前行动者为 ${personName(active)}，请重新核对。`);
+      const moving = name === 'move';
+      const value = baseCombat(moving ? 'MOVE' : 'END_TURN', active);
+      if (moving) value.path = readGridPath(args[1]).map(cell => ({type: 'scene.Position', ...cell}));
+      const result = await sendCombat(battle, value);
+      if (!result?.receipt) return result?.feedback;
+      if (!moving) return `${actor.name}的回合已结束。${result.feedback}`;
+      if (pendingIn(battle.combatId)) return result.feedback;
+      const actual = placeFor(active)?.grid;
+      const [destination] = value.path;
+      return actual && String(actual.x) === destination.x && String(actual.y) === destination.y
+        ? `${actor.name}已移到 ${cellLabel(actual)}。`
+        : `${actor.name}未到达 ${cellLabel(destination)}。${actual ? `当前位于 ${cellLabel(actual)}。` : ''}`;
+    }
+    if (name === 'check') {
+      const blocked = checkBlock(battle);
+      if (blocked) throw new Error(blocked);
+      const [selector, ability, difficultyClass] = args;
+      if (!abilities.includes(ability)) throw new Error('未知属性。使用 help 查看支持的属性。');
+      const character = commandActor(battle ? focusedCheckActors() : roster(), selector);
+      if (!character.active || !inFocus(character.id)) throw new Error('指定角色须已启用并安置于当前执行焦点。');
+      const rules = catalog().filter(rule => rule.type === 'adventure.check' && rule.enabled && rule.executable);
+      if (rules.length !== 1) throw new Error('当前规则组合没有唯一的检定规则。请在“装备与检定”中选择。');
+      const values = {resolution: 'CHECK_RESOLVED', rule: rules[0], kind: 'ABILITY', difficultyClass, adjudication: 'DM 命令行属性检定'};
+      const result = await domainCommand('character-command', characterCheckPayload(character, values, 'ability.' + ability));
+      const event = roster().find(actor => actor.id === character.id)?.history?.events
+        ?.find(event => event.operationId === result?.receipt?.requestId);
+      return event?.checkResult ? `${character.name} · ${describeCheckResult(event)}` : result?.feedback;
+    }
+    throw new Error('请输入 help 查看可用命令。');
+  }
   function domainForm(id, action, build) {
     byId(id).addEventListener('submit', event => {
       event.preventDefault();
@@ -2297,14 +2550,11 @@
     return branch;
   }
   domainForm('domain-check', (_, values) => values.withEffects === 'on' ? 'check-effects' : 'character-command', (form, values) => {
+    const blocked = checkBlock(focusedBattle());
+    if (blocked) throw new Error(blocked);
     const character = selectedCharacter(form);
     if (!character) throw new Error('请先创建或选择检定角色。');
-    const input = {characterId: character.id, characterVersion: String(character.version), command: {...baseCharacter(values.resolution),
-      checkInput: {type: 'character.CheckInput', rule: typedRule(values.rule), kind: values.kind,
-        abilityKey: form.elements.ability.value,
-        proficiency: values.kind === 'ABILITY' ? null : typedRule(values.proficiency), difficultyClass: values.difficultyClass,
-        advantage: values.advantage === 'on', disadvantage: values.disadvantage === 'on', adjudication: values.adjudication,
-        subject: values.subject || 'GENERAL'}}};
+    const input = characterCheckPayload(character, values, form.elements.ability.value);
     if (values.withEffects === 'on') { input.success = conditionalBranch('success', values); input.failure = conditionalBranch('failure', values); }
     return input;
   });
@@ -2399,9 +2649,58 @@
       manualName: values.checkType === 'MANUAL' ? values.manualName : null, manualModifier: values.checkType === 'MANUAL' ? values.manualModifier : null,
       rollMode: values.rollMode, dc: values.difficultyClass, targets, success, failure};
   });
+  function openCombatPanel() {
+    document.querySelector('[data-pane="combat"]').click();
+  }
+  function showCombatOpening() {
+    openCombatPanel();
+    byId('domain-combat').elements.kind.value = 'REENTER_COMBAT';
+    refreshCombatForm();
+    const opening = byId('domain-opening');
+    opening.open = true;
+    opening.querySelector('summary').focus();
+  }
+  function showPendingCombat() {
+    openCombatPanel();
+    byId('domain-pending-section').focus();
+  }
+  function submitCombatOpening(battle, command) {
+    try { readOpening(command); }
+    catch (failure) { showCombatOpening(); message(failure.message); return; }
+    return sendCombat(battle, command);
+  }
+  byId('domain-combat-prepare').addEventListener('click', showCombatPreparation);
+  byId('domain-combat-opening-settings').addEventListener('click', showCombatOpening);
+  byId('domain-combat-show-pending').addEventListener('click', showPendingCombat);
+  byId('domain-combat-start').addEventListener('click', async () => {
+    const battle = focusedBattle();
+    const result = await submitCombatOpening(battle, baseCombat('REENTER_COMBAT', openingActor(battle)));
+    if (!result?.receipt) return;
+    if (pendingIn(battle.combatId)) showPendingCombat();
+    else {
+      openCombatPanel();
+      byId('domain-combat-map').scrollIntoView({block: 'nearest'});
+      byId('domain-combat-next').focus({preventScroll: true});
+    }
+  });
+  byId('domain-combat-next').addEventListener('click', async () => {
+    const battle = focusedBattle();
+    const result = await sendCombat(battle, baseCombat('END_TURN', currentTurnActor(battle)));
+    if (result?.receipt && pendingIn(battle.combatId)) showPendingCombat();
+    else byId('domain-combat-next').focus({preventScroll: true});
+  });
   byId('domain-combat').addEventListener('submit', event => {
     event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)), battle = battleFor(values.combatId);
     if (!battle) { message('请先开始战斗。'); return; }
+    if (values.kind === 'ATTACK' && battle.monsters.some(monster => monster.monsterId === values.actorId)) {
+      const form = byId('domain-monster'), fields = form.elements;
+      fields.combatId.value = battle.combatId;
+      fields.actorId.value = values.actorId;
+      form.dataset.preferredKind = 'MONSTER_ATTACK';
+      refreshMonsterForm(form);
+      (fields.attackAction.disabled ? form.querySelector('h3') : fields.attackAction).focus();
+      return;
+    }
     const drag = values.kind === 'DRAG_GRAPPLE';
     const value = baseCombat(drag ? 'MOVE' : values.kind, values.actorId || null);
     if (values.kind === 'PRESERVE_LIFE') {
@@ -2435,15 +2734,8 @@
       } catch (failure) { message(failure.message); return; }
     }
     if (values.kind === 'EXPLORATION_ADVANCE_TIME') value.seconds = values.seconds;
-    if (values.kind === 'REENTER_COMBAT') {
-      try { readOpening(value); }
-      catch (failure) {
-        byId('domain-opening').open = true;
-        message(failure.message);
-        return;
-      }
-    }
-    sendCombat(battle, value);
+    if (values.kind === 'REENTER_COMBAT') submitCombatOpening(battle, value);
+    else sendCombat(battle, value);
   });
   byId('domain-cantrip').elements.spell.addEventListener('change', refreshCantripCast);
   byId('domain-cantrip').addEventListener('submit', event => {
@@ -2469,23 +2761,20 @@
     sendCombat(battle, {...baseCombat('CAST', values.actorId), castInput});
   });
   byId('domain-monster').addEventListener('submit', event => {
-    event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)), battle = battleFor(values.combatId);
-    const monster = battle?.monsters.find(monster => monster.monsterId === values.actorId);
-    if (!battle || !monster) { message('请选择当前场景中的怪物。'); return; }
+    event.preventDefault();
+    const form = event.currentTarget;
+    const {battle, attackChoice, breathUse, rest, blocked} = refreshMonsterForm(form);
+    if (blocked) { message(blocked); return; }
+    const values = Object.fromEntries(new FormData(form));
     const value = baseCombat(values.kind, values.actorId);
     if (values.kind === 'MONSTER_ATTACK') {
-      const action = monsterAttacks(monster.monster)[Number(values.attackAction)]?.action;
-      if (!action || !values.targetId) { message('请选择可执行的怪物攻击和目标。'); return; }
+      if (!values.targetId) { message('请选择怪物攻击目标。'); return; }
       value.targetId = values.targetId;
-      value.monsterAttackInput = monsterAttackInput(action);
+      value.monsterAttackInput = monsterAttackInput(attackChoice.action);
     } else if (values.kind === 'MONSTER_BREATH') {
-      const entry = monster.actionUses[Number(values.breathAction)]?.action;
-      if (!entry) { message('所选怪物没有可执行吐息。'); return; }
-      value.breathInput = {type: 'scene.BreathInput', direction: values.direction, action: typedEntry(entry)};
+      value.breathInput = {type: 'scene.BreathInput', direction: values.direction, action: typedEntry(breathUse.action)};
     } else {
-      const rest = battle.monsterRests.find(rest => rest.monsterId === values.actorId && rest.status === 'ACTIVE');
-      value.monsterRestInput = {type: 'scene.MonsterRestInput', restKey: values.kind === 'COMPLETE_MONSTER_REST' ? rest?.restKey || null : null,
-        kind: values.kind === 'COMPLETE_MONSTER_REST' ? rest?.kind || values.restKind : values.restKind};
+      value.monsterRestInput = {type: 'scene.MonsterRestInput', restKey: rest?.restKey || null, kind: rest?.kind || values.restKind};
     }
     sendCombat(battle, value);
   });
@@ -2555,9 +2844,7 @@
   for (const select of document.querySelectorAll('.domain-character,.combat-actor-choice,.monster-choice'))
     select.addEventListener('change', select === combatActor ? refreshCombatForm : refreshCharacterChoices);
   byId('check-with-effects').addEventListener('change', refreshCheckBranches);
-  byId('domain-check').elements.resolution.addEventListener('change', event => {
-    byId('check-submit').textContent = event.target.value === 'PASSIVE_CHECK_RESOLVED' ? '结算被动检定' : '服务器掷骰检定';
-  });
+  byId('domain-check').elements.resolution.addEventListener('change', refreshCheckAvailability);
   byId('domain-rest').elements.kind.addEventListener('change', refreshArcaneRecovery);
   for (const id of ['domain-check', 'domain-group-check']) {
     const form = byId(id);
@@ -2581,7 +2868,12 @@
   byId('domain-combat').elements.kind.addEventListener('change', refreshCombatForm);
   byId('domain-healing-targets').addEventListener('input', refreshCombatForm);
   const monsterForm = byId('domain-monster');
-  monsterForm.elements.kind.addEventListener('change', () => refreshMonsterForm(monsterForm));
+  monsterForm.elements.kind.addEventListener('change', event => {
+    monsterForm.dataset.preferredKind = event.currentTarget.value;
+    refreshMonsterForm(monsterForm);
+  });
+  for (const field of ['attackAction', 'targetId', 'breathAction'])
+    monsterForm.elements[field].addEventListener('change', () => refreshMonsterForm(monsterForm));
   byId('domain-combat').elements.targetId.addEventListener('change', refreshCombatForm);
   byId('storage-create-rules').addEventListener('change', refreshCreateButton);
   byId('storage-create').elements.name.addEventListener('input', refreshCreateButton);
@@ -2657,6 +2949,8 @@
       await command('import', {fileSha256: [fileSha256]}, bytes);
     } catch (_) { setBusy(false); message('无法读取所选文件，请重新选择完整战役 JSON 文件。'); }
   });
+  window.attachDmCommandLine(byId('dm-command-line'), runDmCommand);
+  window.attachHostCampaignPack(byId('campaign-package-controls'), command);
   setBusy(true, '正在读取战役…');
   document.addEventListener('dnd:storage-refresh', async () => {
     if (busy) return;
