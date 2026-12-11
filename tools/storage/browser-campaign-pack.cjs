@@ -8,7 +8,7 @@ const {spawn} = require('node:child_process');
 const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 const {chromium} = require('playwright');
-const {observeStorageAction, waitForStorageReady} = require('./browser-action.cjs');
+const {observeStorageAction, showCharacter, waitForStorageReady} = require('./browser-action.cjs');
 
 const project = path.resolve(__dirname, '../..');
 const sample = path.join(project, 'src/main/resources/campaign-packs/phandelver-kennel.json');
@@ -37,6 +37,23 @@ async function exercise(page) {
   const shieldSpell = page.locator('#domain-spellbook [name=learned] option[value$="/spell.shield"]');
   assert.equal(await shieldItem.textContent(), '盾牌');
   assert.equal(await shieldSpell.textContent(), '护盾术');
+
+  const expectedCards = [
+    {name: '苔影', className: '游荡者', feature: '偷袭'},
+    {name: '晨钟', className: '牧师', feature: '生命领域法术与生命门徒', resource: '牧师一环法术位 2/2', cantrip: '圣火术'},
+    {name: '墨羽', className: '法师', feature: '奥术回想', resource: '法师一环法术位 2/2', cantrip: '火焰箭'},
+    {name: '石盾', className: '战士', feature: '回气', resource: '战士回气次数 1/1'}
+  ];
+  const card = page.locator('#storage-characters article');
+  for (const {name, className, feature, resource, cantrip} of expectedCards) {
+    const character = game.characters.find(entry => entry.name === name);
+    assert.ok(character, `Missing kennel character ${name}`);
+    await showCharacter(page, 'RULE', character.id);
+    await card.getByText(`职业：${className} 1`, {exact: true}).waitFor();
+    await card.getByText(/^特性：/).filter({hasText: feature}).waitFor();
+    if (resource) await card.getByText(/^资源：/).filter({hasText: resource}).waitFor();
+    if (cantrip) await card.getByText(/^已知戏法：/).filter({hasText: `${cantrip}（${className} · 可施放）`}).waitFor();
+  }
 
   const wolf = game.space.monsters.find(monster => monster.name === '守洞狼');
   const fighter = game.characters.find(character => character.name === '石盾');
@@ -340,7 +357,7 @@ async function main() {
     assert.ok(ready, 'Disposable application failed to start');
     browser = await chromium.launch({headless: true, executablePath: process.env.DND_BROWSER_EXECUTABLE});
     await exercise(await browser.newPage());
-    console.log('Campaign packs passed: built-in, map preparation, initiative, wolf attack, map-selected move, end, file upload, independent identities, single-submit weapon attack and rejected shield.');
+    console.log('Campaign packs passed: built-in, Chinese character cards, map preparation, initiative, wolf attack, map-selected move, end, file upload, independent identities, single-submit weapon attack and rejected shield.');
   } finally {
     clearTimeout(timeout);
     if (browser) await browser.close();

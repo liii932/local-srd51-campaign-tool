@@ -591,7 +591,7 @@ async function main() {
       await advanceTo(wizard);
       assert.equal(slots(), 3);
       const ownCard = attacker.locator('#player-cards .character-card');
-      assert.ok((await readPlayer(attacker)).view.cards[0].features.includes('Sculpt Spells'));
+      assert.ok((await readPlayer(attacker)).view.cards[0].features.includes('法术塑形'));
       if (sculptPrivacy) {
         async function observedNorthCast(expectedTargets) {
           await spellButton('北').waitFor();
@@ -832,8 +832,8 @@ async function main() {
       const casterCard = await playerCard(attacker, cleric), allyCard = await playerCard(observer, ally);
       assert.equal(casterCard.currentHp, card(before, cleric).hitPoints + 1);
       assert.equal(allyCard.currentHp, card(before, ally).hitPoints + 1);
-      assert.deepEqual(casterCard.resources.find(resource => resource.label === 'Cleric Channel Divinity'),
-        {label: 'Cleric Channel Divinity', current: 0, maximum: 1, unlimited: false});
+      assert.deepEqual(casterCard.resources.find(resource => resource.label === '牧师引导神力'),
+        {label: '牧师引导神力', current: 0, maximum: 1, unlimited: false});
       for (const [i, projection] of [casterCard, allyCard].entries())
         await seats[i].locator('#player-cards .character-stats').getByText(`${projection.currentHp} / ${projection.maximumHp}`, {exact: true}).waitFor();
       const duplicate = await postPlayer(attacker, 'command', healed.request, attackerConnection, csrf);

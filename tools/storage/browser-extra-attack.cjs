@@ -137,7 +137,8 @@ async function main() {
     }
     await page.locator('[data-pane="people"]').click();
     await showCharacter(page, 'RULE', fighter);
-    assert.match(await form('storage-characters').locator('article').filter({hasText: fighterName}).innerText(), /Extra Attack/);
+    await form('storage-characters').locator('article').filter({hasText: fighterName})
+      .getByText(/特性：.*额外攻击/).waitFor();
 
     await page.locator('[data-pane="actions"]').click();
     await field('domain-equipment', 'characterId').selectOption(fighter);

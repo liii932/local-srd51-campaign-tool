@@ -1,16 +1,20 @@
 package com.dndtool.service.storage;
 
 import com.dndtool.module.composition.ProductionSchema2Projection;
+import com.dndtool.module.composition.Schema2CompositionKernel.CharacterSourceDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.ClassCantripsDefinition;
+import com.dndtool.module.composition.Schema2CompositionKernel.ClassProgressionDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.EntryIdentity;
 import com.dndtool.module.composition.Schema2CompositionKernel.FeatureDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.ItemDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.LanguageDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.MonsterActionEntry;
 import com.dndtool.module.composition.Schema2CompositionKernel.ProficiencyDefinition;
+import com.dndtool.module.composition.Schema2CompositionKernel.ResourceDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.module.composition.Schema2CompositionKernel.SpellDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.SpellcastingDefinition;
+import com.dndtool.module.composition.Schema2CompositionKernel.SubclassDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.ToolDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.WeaponAttackDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.WizardSpellcastingDefinition;
@@ -36,7 +40,9 @@ class CampaignRuleLabelsTest {
     private static final RuleIdentity EXPERTISE = new RuleIdentity(CHARACTER_MODULE, "character.feature", "feature.rogue_expertise");
     private static final Map<String, Integer> EXPECTED_COUNTS = Map.ofEntries(
             Map.entry("character.proficiency", 37), Map.entry("character.tool", 4), Map.entry("equipment.item", 17),
-            Map.entry("adventure.spell", 28), Map.entry("character.language", 16), Map.entry("character.feature", 1),
+            Map.entry("adventure.spell", 28), Map.entry("character.language", 16), Map.entry("character.feature", 15),
+            Map.entry("character.class", 4), Map.entry("character.class_progression", 4),
+            Map.entry("character.subclass", 3), Map.entry("character.resource", 7),
             Map.entry("catalog.language_set", 1), Map.entry("catalog.tool_set", 1), Map.entry("catalog.proficiency_set", 4),
             Map.entry("equipment.weapon_attack", 6), Map.entry("character.spellcasting", 1),
             Map.entry("character.wizard_spellcasting", 1), Map.entry("character.class_cantrips", 2));
@@ -59,8 +65,11 @@ class CampaignRuleLabelsTest {
             var definition = row.definition();
             var identity = row.identity();
             if (!EXPECTED_COUNTS.containsKey(identity.ruleType())) continue;
-            if (definition instanceof FeatureDefinition && !identity.equals(EXPERTISE)) continue;
             String description = switch (definition) {
+                case CharacterSourceDefinition value -> value.description();
+                case ClassProgressionDefinition value -> value.description();
+                case SubclassDefinition value -> value.description();
+                case ResourceDefinition value -> value.description();
                 case ProficiencyDefinition value -> value.description();
                 case ItemDefinition value -> value.description();
                 case LanguageDefinition value -> value.description();
@@ -104,6 +113,19 @@ class CampaignRuleLabelsTest {
         assertEquals("Shield", CampaignRuleLabels.name(null, "Shield"));
         assertEquals("Hunting bow", CampaignRuleLabels.name(monsterWeapon("goblin", "shortbow"), "Hunting bow"));
         assertNull(CampaignRuleLabels.description(shield, null));
+    }
+
+    @Test void translatesBuiltInClassFeatureAndSlotNamesByTheirExactSources() {
+        var wizard = new RuleIdentity(CHARACTER_MODULE, "character.class", "class.wizard");
+        var evocation = new RuleIdentity(CHARACTER_MODULE, "character.subclass", "subclass.evocation");
+        var recovery = new RuleIdentity(MAGIC, "character.feature", "feature.wizard_arcane_recovery");
+        var slot = new RuleIdentity(CHARACTER_MODULE, "character.resource", "resource.wizard.slot1");
+        assertEquals("法师", CampaignRuleLabels.name(wizard, "Wizard (bounded application)"));
+        assertEquals("塑能学派", CampaignRuleLabels.name(evocation, "Evocation"));
+        assertEquals("奥术回想", CampaignRuleLabels.name(recovery, "Arcane Recovery"));
+        assertEquals("法师一环法术位", CampaignRuleLabels.name(slot, "Wizard Slot1"));
+        assertEquals("Court Mage", CampaignRuleLabels.name(wizard, "Court Mage"));
+        assertEquals("Our own recovery rule.", CampaignRuleLabels.description(recovery, "Our own recovery rule."));
     }
 
     @Test void preservesNameAndDescriptionFromAnAuthorOverride() throws IOException {

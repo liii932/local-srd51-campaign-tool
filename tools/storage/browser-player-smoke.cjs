@@ -43,7 +43,26 @@ async function main(){
   async function playerSetting(action,trigger){const response=host.waitForResponse(response=>response.url()===HOST+'/api/host/storage/players/'+action&&response.request().method()==='POST');await trigger();const result=await response,body=await result.json();assert.equal(result.status(),200,body.code);assert.equal(body.status,'OK');await host.locator('#host-players[aria-busy="false"]').waitFor();return body;}
   const readHost=()=>host.evaluate(async()=>{const response=await fetch('/api/host/storage/state',{cache:'no-store'});return response.json();});
   const readPlayers=()=>host.evaluate(async()=>{const response=await fetch('/api/host/storage/players/state',{cache:'no-store'});return response.json();});
-  const readPlayer=page=>page.evaluate(async()=>{const response=await fetch('/api/player/state',{cache:'no-store'});return response.json();});
+  async function readPlayer(page) {
+    const deadline = Date.now() + 12000;
+    // The page polls independently and shares the per-seat read budget.
+    while (true) {
+      const {status, body} = await page.evaluate(async () => {
+        const response = await fetch('/api/player/state', {cache: 'no-store'});
+        return {status: response.status, body: await response.json().catch(() => null)};
+      });
+      if (status === 429 && body?.code === 'PLAYER_RATE_LIMITED' && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+      const result = `Player state returned HTTP ${status}${body?.code ? ' ' + body.code : ''}`;
+      assert.equal(status, 200, result);
+      assert.equal(body?.status, 'OK', result);
+      assert.equal(body.session?.status, 'APPROVED', `${result}: expected an approved player session`);
+      assert.ok(body.view, `${result}: missing approved player view`);
+      return body;
+    }
+  }
   async function pane(name){await host.locator(`[data-pane="${name}"]`).click();await host.locator(`[data-panel="${name}"]`).waitFor();}
   async function rule(selector,key){const value=await host.locator(selector).locator('option').evaluateAll((options,key)=>options.find(option=>option.value.endsWith('/'+key))?.value,key);assert.ok(value);await host.locator(selector).selectOption(value);}
   async function screenshot(page,name,width,height){await page.setViewportSize({width,height});const layout=await page.evaluate(()=>({width:innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}));report.layouts.push({...layout,name});assert.ok(layout.document<=width&&layout.body<=width,'Horizontal overflow at '+name);await page.screenshot({path:path.join(output,name),fullPage:true});report.screenshots.push(name);}
@@ -233,6 +252,34 @@ async function main(){
   await linkReceipt.getByText('DM 已关联检定', {exact:true}).waitFor();
   assert.deepEqual((await readPlayer(secondTab)).view.proposals.find(item => item.text === linkedIntent).adjudication, acceptedReceipt);
   report.checks.push('A real rules-exploration check was selected from the DM proposal, linked without new dice, and visible only to its author after reload');
+
+  phase = 'localized campaign history after Host reload';
+  const otherMember = host.locator('#host-player-members .player-member').filter({hasText:`控制：${OTHER}`});
+  await playerSetting('member', () => otherMember.getByRole('button', {name:'撤销这个成员的授权', exact:true}).click());
+  const {roots} = (await readHost()).campaign.domain;
+  await host.reload();
+  await waitForStorageReady(host);
+  await waitForHistoryCount(host, roots.length);
+  await host.locator('#campaign-log-toggle').click();
+  await host.locator('#campaign-log-overlay').waitFor();
+  const rows = await host.locator('#storage-history > li').allInnerTexts();
+  const recent = roots.slice(-100);
+  assert.equal(rows.length, recent.length);
+  const labels = {
+    'adjudicated-check': '裁定并执行检定', 'proposal-link-check': '关联检定结果',
+    'member-add': '新增玩家成员', 'member-update': '更新玩家成员', 'control-set': '设置角色控制权',
+    'share-set': '设置共享范围', 'exploration-set': '设置探索许可'
+  };
+  for (const [kind, label] of Object.entries(labels)) {
+    const matching = recent.filter(root => root.kind === kind);
+    assert.ok(matching.length, `Expected persisted ${kind} history`);
+    for (const {sequence} of matching) {
+      const row = rows.find(text => text.startsWith(`${sequence}. `));
+      assert.equal(row?.split(' · ', 1)[0], `${sequence}. ${label}`);
+    }
+  }
+  await host.locator('#campaign-log-close').click();
+  report.checks.push('The visible Host campaign log displayed Chinese names for all seven persisted player and proposal operations after reload');
 
   phase='end owned fixture';await hostAction('end',()=>host.locator('#storage-end').click());
   assert.equal((await readHost()).storage.state,'IDLE');assert.deepEqual(await fs.readdir(path.join(root,'runs')),[]);

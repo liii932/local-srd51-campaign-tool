@@ -123,7 +123,7 @@ async function main() {
     await page.locator('[data-pane="people"]').click();
     await showCharacter(page, 'RULE', fighter);
     await form('storage-characters').locator('article').filter({hasText: fighterName})
-      .getByText(/特性：.*Improved Critical/).waitFor();
+      .getByText(/特性：.*精通重击/).waitFor();
 
     await page.locator('[data-pane="actions"]').click();
     await field('domain-equipment', 'characterId').selectOption(fighter);

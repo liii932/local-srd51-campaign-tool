@@ -1282,6 +1282,9 @@
   function operationName(kind) {
     return ({'character-create': '创建角色', 'character-profile': '调整角色资料', 'character-command': '角色操作',
       'combat-command': '战斗行动', 'node-create': '建立地点', 'node-link': '连接地点', position: '调整位置', item: '物品记录', note: '便笺',
+      'adjudicated-check': '裁定并执行检定', 'proposal-link-check': '关联检定结果',
+      'member-add': '新增玩家成员', 'member-update': '更新玩家成员', 'control-set': '设置角色控制权',
+      'share-set': '设置共享范围', 'exploration-set': '设置探索许可',
       'manual-create': '创建自由卡', 'manual-profile': '更新自由卡资料', 'manual-field': '更新自由卡数值', 'manual-class': '更新自由卡职业等级',
       'manual-proficiency': '更新自由卡熟练', 'manual-item': '更新自由卡物品', 'focus-set': '切换焦点', 'scene-create': '建立场景',
       'scene-enter': '进入场景', 'scene-leave': '离开场景', 'scene-mode': '转换场景模式', 'scene-close': '关闭场景',

@@ -109,7 +109,7 @@ async function turnUndead(table, fixture) {
   assert.equal(combatant(after, fixture, cleric).actionsRemaining, 0);
   const card = await ownCard(table, fixture, 'cleric');
   assert.equal(card.turnBudget.actionsRemaining, 0);
-  assert.equal(card.resources.find(entry => entry.label === 'Cleric Channel Divinity').current, 0);
+  assert.equal(card.resources.find(entry => entry.label === '牧师引导神力').current, 0);
   await playerReceipt(table.players.cleric).filter({hasText: `驱散亡灵已完成 · ${names.skeleton} ${save.success ? '豁免成功' : '被驱散'}`}).waitFor();
   await table.host.locator('.turn-undead-result').filter({hasText: `${save.total} 对 DC ${save.difficultyClass}`}).waitFor();
 

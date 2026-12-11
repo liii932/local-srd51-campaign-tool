@@ -115,7 +115,7 @@ async function main() {
         .find(option => option.endsWith('/' + classKey));
       assert.ok(value, `Missing selectable rule ${classKey}`);
       await classes.selectOption(value);
-      if (classKey === 'class.fighter') await field('domain-create', 'fightingStyleKey').selectOption({label: 'Defense'});
+      if (classKey === 'class.fighter') await field('domain-create', 'fightingStyleKey').selectOption({label: '防御'});
       await action('domain', () => button('domain-create').click());
     }
     const fighter = card(fighterName).id;
@@ -152,7 +152,7 @@ async function main() {
     await posture('倒地').waitFor();
 
     await kind.selectOption('MOVE');
-    await note.filter({hasText: '匍匐，每格消耗 10 尺移动力'}).waitFor();
+    await note.filter({hasText: '匍匐'}).filter({hasText: /每格.*消耗\s*10\s*尺移动力/}).waitFor();
     await field('domain-combat', 'x').fill('2');
     await field('domain-combat', 'y').fill('1');
     const crawl = await submitCombat();
@@ -177,6 +177,7 @@ async function main() {
     assert.equal(stood.reactionAvailable, standing.reactionAvailable);
 
     await kind.selectOption('MOVE');
+    await note.filter({hasText: /每格消耗\s*5\s*尺移动力/}).waitFor();
     assert.doesNotMatch(await note.textContent(), /匍匐/);
     await field('domain-combat', 'x').fill('3');
     await field('domain-combat', 'y').fill('1');
@@ -213,7 +214,8 @@ async function main() {
     assert.equal(sceneSecond(), beforeDropSecond);
 
     await kind.selectOption('EXPLORATION_MOVE');
-    await note.filter({hasText: '匍匐，每格按 10 尺计入当前速度上限'}).waitFor();
+    await note.filter({hasText: '匍匐'}).filter({hasText: /每格按\s*10\s*尺计入当前速度上限/})
+      .filter({hasText: /推进场景时钟\s*6\s*秒/}).waitFor();
     await page.setViewportSize({width: 1440, height: 1050});
     await assertViewportFits();
     await page.setViewportSize({width: 390, height: 844});
@@ -255,7 +257,8 @@ async function main() {
     assert.equal(combatant(fighter).reactionAvailable, explorationBudget.reactionAvailable);
 
     await kind.selectOption('EXPLORATION_MOVE');
-    await note.filter({hasText: '每格按 5 尺计入当前速度上限'}).waitFor();
+    await note.filter({hasText: /每格按\s*5\s*尺计入当前速度上限/})
+      .filter({hasText: /推进场景时钟\s*6\s*秒/}).waitFor();
     await field('domain-combat', 'path').fill('8,1\n7,1\n6,1\n5,1\n4,1\n3,1');
     await submitCombat();
     assert.deepEqual(combatant(fighter).position, {x: 3, y: 1});

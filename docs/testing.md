@@ -94,7 +94,7 @@ python3 rule-packages/srd51-runtime/build-bundles.py --check
 ```bash
 candidates="$(mktemp -d)"
 python3 rule-packages/srd51-runtime/build-bundles.py --output-dir "$candidates" dm-runtime-check-variant
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.3.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
   --module @srd51-runtime --module @srd51-characters --module @srd51-magic \
   --module "$candidates/dm-runtime-check-variant.zip" --case fixed-damage --case skill-check \
   rule-packages/srd51-runtime/scenarios/check-variant.json
@@ -257,7 +257,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    源的一致性及 DRAFT 作者向量。以下为 Bash 示例，Windows 使用对应候选路径及本机 Python。
 
    ```bash
-   war=target/dnd-tool-se-0.18.3.war
+   war=target/dnd-tool-se-0.18.4.war
    scenarios=rule-packages/srd51-runtime/scenarios
    python3 rule-packages/srd51-runtime/build-bundles.py --check
    python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" "$scenarios/standard.json"
@@ -418,7 +418,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 生产代码或打包资源变化后，从候选对应源码的根目录运行。使用 Python 3.11+ 和环境中的 JDK 21+（`java`、`javac`、`jdeps`）。
 
 ```bash
-python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.18.3.war
+python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.18.4.war
 ```
 
 保存命令、退出码及 JSON 输出，记录字节数、SHA-256、全部 ZIP 条目数、应用类和嵌套 JAR 数。
@@ -532,7 +532,7 @@ Ctrl+C 仅停止这个隔离验证实例；未 END 的运行下次启动必须�
 在 8080 空闲且已配置 Playwright 的环境运行 `node tools/storage/browser-campaign-pack.cjs /var/tmp`。脚本自建临时存储并启动专属测试进程，
 检查内置开团、先攻与行动者、守洞狼啮咬的合法目标与动作消耗、从地图选格后提交移动、结束保存、本机文件上传和新实例身份。上传的狼舍还核对无效装备的错误原因及整场状态不变，再用单次普通攻击核对一个请求、一个历史事件、动作消耗和命令输出中的实际伤害与生命值。
 
-使用 `CampaignRuleLabelsTest` 核对内置规则的中文名称、可见说明、同名物品及法术的区分，以及第三方或改名条目的原文。使用 `CampaignPackTest` 检查包格式、预设、保存重开和首存中断恢复。使用
+浏览器还会逐张翻阅狼舍角色卡，核对四种职业、代表性特性和资源，以及牧师、法师的戏法来源。使用 `CampaignRuleLabelsTest` 核对标准组合与检定变体的内置译名和可见说明，区分同名物品与法术，并保留第三方或作者改写的原文。使用 `CampaignPackTest` 检查包格式、预设、保存重开和首存中断恢复。使用
 `StorageHttpIntegrationTest#campaignPackHttpUsesProtectedDistinctLoadAndUploadRoutes` 检查内置与上传入口的请求校验。
 
 验证自由卡检定草稿时，用 `tools/storage/run-local.sh` 启动全新隔离存储根，再向浏览器脚本传入同一目录。
@@ -772,7 +772,7 @@ QR 像素核验还需独立 Python 环境中的
 指定包含这两个包的临时目录。解码实际页面截图并比对本次邀请链接，不向报告输出邀请值。
 脚本不使用通用 `ignoreHTTPSErrors`；此证据只覆盖隔离原型交互。
 其单次旅程覆盖申请/批准、本人卡、合法候选、响应丢失后只读查证、从提案发起检定、关联原骰、回执可见性、共享撤回、
-暂停、双标签接管及结束。截图/证书/日志和临时库不入 Git/WAR。
+暂停、双标签接管及结束。刷新 DM 页面后，按战役记录的序号核对玩家管理、提案裁定和检定关联的中文名称。截图/证书/日志和临时库不入 Git/WAR。
 若前段已成功而邀请阶段中止，可用 `--resume-after-roster` 续跑；脚本先核对固定角色、
 装备、版本和空参与状态，任何检查点差异都拒绝继续，不重放已完成的建队操作。
 
@@ -783,7 +783,7 @@ QR 像素核验还需独立 Python 环境中的
 
 ```bash
 mvn -DskipTests package
-war=target/dnd-tool-se-0.18.3.war
+war=target/dnd-tool-se-0.18.4.war
 python3 -B tools/storage/audit-war.py "$war"
 python3 -B rule-packages/srd51-runtime/scenarios/verify-four-player-combat.py --war "$war"
 mvn '-Dtest=CampaignParticipationIntegrationTest,CampaignCombatHandoffIntegrationTest,CampaignChannelDivinityIntegrationTest,CampaignSculptSpellsIntegrationTest,CampaignRogueCombatIntegrationTest,Schema2CompositionRejectionTest,CampaignRuleBindingIntegrationTest#variantRejectsBadUnselectedBranchAndStaleVersionsThenRecoversOneCommit+standardOpenRejectsDifferentOriginalsAndForgedProjectionEvenUnderTheSameModuleVersions' test
@@ -896,7 +896,7 @@ node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable
 
 ```bash
 mvn '-Dtest=CampaignSculptSpellsIntegrationTest,CampaignImprovedCriticalIntegrationTest,Schema2KnownCantripCombatTest,Schema2ReactionSpellRulesTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.3.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
   --case wizard-evocation --case wizard-sculpt-spells --case wizard-shield-reaction \
   --case burning-hands --case known-combat-cantrips rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/wizard-store --sculpt-spells
@@ -952,7 +952,7 @@ WAR 须额外包含玩家与主持参与界面、局部 QR 编码器、玩家边
 
 ```bash
 mvn '-Dtest=CampaignChannelDivinityIntegrationTest,Schema2TurnUndeadRulesTest,Schema2SpellSaveDamageRequestDigestTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.3.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
   --case cleric-preserve-life --case cleric-turn-undead rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/cleric-store --channel-divinity
 ```
