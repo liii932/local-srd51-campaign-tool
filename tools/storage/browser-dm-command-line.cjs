@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {observeStorageAction, waitForStorageReady} = require('./browser-action.cjs');
+const {observeStorageAction, waitForStorageReady, waitForHistoryCount} = require('./browser-action.cjs');
 const {createNode, focusSpace, placeAtFocus, createScene, enterScene} = require('./browser-spaces.cjs');
 
 const origin = 'http://127.0.0.1:8080';
@@ -40,8 +40,26 @@ async function main() {
     const field = (id, name) => form(id).locator(`[name="${name}"]`);
     const submit = id => action('domain', () => form(id).locator('button[type="submit"], button:not([type])').click());
     const input = form('dm-command');
+    const output = form('dm-command-output');
+    const outputToggle = form('dm-command-output-toggle');
+    const outputScroll = form('dm-command-result');
+    const outputRows = page.locator('#dm-command-feedback > li');
+    const logToggle = form('campaign-log-toggle');
+    const logOverlay = form('campaign-log-overlay');
+    const logScroll = form('storage-history');
+    const logRows = page.locator('#storage-history > li');
+    const commandHelp = form('dm-command-help-toggle');
+    const scroll = form('workspace-center-scroll');
     const enter = async command => { await input.fill(command); await input.press('Enter'); };
-    const feedback = async (text) => form('dm-command-feedback').filter({hasText: text}).waitFor();
+    const feedback = text => outputRows.last().filter({hasText: text}).waitFor();
+    const scrollToTop = pane => pane.evaluate(element => { element.scrollTop = 0; });
+    const assertAtBottom = async pane => {
+      const {top, max} = await pane.evaluate(element => ({
+        top: element.scrollTop, max: element.scrollHeight - element.clientHeight
+      }));
+      assert.ok(max > 0, 'The test must exercise an overflowing pane');
+      assert.ok(Math.abs(top - max) <= 1, `Expected scroll position ${max}, received ${top}`);
+    };
     const create = page.getByRole('form', {name: '空白战役'}).getByRole('button', {name: '开始新战役', exact: true});
     await create.waitFor();
     assert.equal(await create.isDisabled(), true);
@@ -50,16 +68,42 @@ async function main() {
     assert.deepEqual(await fs.readdir(path.join(root, 'runs')), [created.storage.runId]);
 
     const beforeHelp = writes.length;
+    assert.equal(await output.isVisible(), false);
+    assert.equal(await outputToggle.getAttribute('aria-expanded'), 'false');
+    await scroll.evaluate(element => { element.scrollTop = 120; });
+    const scrollTop = await scroll.evaluate(element => element.scrollTop);
+    const formArea = await scroll.boundingBox();
     await enter('help');
     await form('dm-command-help').waitFor();
-    assert.equal(await form('dm-command-help-toggle').getAttribute('aria-expanded'), 'true');
+    assert.equal(await commandHelp.getAttribute('aria-expanded'), 'true');
+    assert.equal(await outputToggle.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(await scroll.boundingBox(), formArea);
+    await page.keyboard.press('Escape');
+    assert.equal(await output.isVisible(), false);
+    assert.equal(await commandHelp.getAttribute('aria-expanded'), 'false');
+    assert.equal(await input.evaluate(element => element === document.activeElement), true);
+    await commandHelp.click();
+    await form('dm-command-help').waitFor();
+    await commandHelp.click();
+    assert.equal(await output.isVisible(), false);
     await enter('exec ls');
     await feedback(/help/);
+    assert.equal(await form('dm-command-help').isVisible(), false);
     await enter('check "探路者 艾拉" wisdom 31');
     await feedback(/0–30/);
+    assert.deepEqual(await outputRows.allTextContents(), ['请输入 help 查看可用命令。', 'DC 须为 0–30 的整数。']);
+    await outputToggle.click();
+    assert.equal(await output.isVisible(), false);
+    await outputToggle.click();
+    await feedback(/0–30/);
+    await form('dm-command-output-close').click();
+    assert.equal(await outputToggle.evaluate(element => element === document.activeElement), true);
+    assert.equal(await input.inputValue(), 'check "探路者 艾拉" wisdom 31');
+    assert.equal(await scroll.evaluate(element => element.scrollTop), scrollTop);
+    assert.deepEqual(await scroll.boundingBox(), formArea);
     assert.equal(writes.length, beforeHelp, 'Help and invalid commands must never send a write');
 
-    const characters = ['探路者 艾拉', '守卫'];
+    const characters = ['探路者 艾拉', '<em>守卫</em>'];
     let current;
     for (const [index, name] of characters.entries()) {
       await field('domain-create', 'name').fill(name);
@@ -105,7 +149,21 @@ async function main() {
     const beforeActors = writes.length;
     await enter('actors');
     await feedback(/探路者 艾拉/);
-    assert.match(await form('dm-command-feedback').textContent(), /守卫/);
+    assert.ok((await outputRows.last().textContent()).includes(characters[1]));
+    assert.equal(await outputRows.last().locator('em').count(), 0);
+    await commandHelp.click();
+    await form('dm-command-help').waitFor();
+    await page.keyboard.press('Escape');
+    await outputToggle.click();
+    await feedback(/探路者 艾拉/);
+    await logToggle.click();
+    await logOverlay.waitFor();
+    assert.equal(await output.isVisible(), false);
+    await outputToggle.click();
+    assert.equal(await logOverlay.isVisible(), false);
+    await feedback(/探路者 艾拉/);
+    await page.keyboard.press('Escape');
+    assert.equal(await outputToggle.getAttribute('aria-expanded'), 'false');
     assert.equal(writes.length, beforeActors);
     current = await action('domain', () => enter(`check ${ids[0]} wisdom 11`));
     await feedback(/DC 11/);
@@ -222,9 +280,83 @@ async function main() {
     await enter('map');
     await form('domain-combat-map').waitFor();
     assert.equal(await form('domain-combat-map').evaluate(map => document.activeElement === map), true);
+    assert.equal(await output.isVisible(), false);
+    const grid = await form('domain-combat-map-canvas').boundingBox();
+    await outputToggle.click();
+    await feedback(/已打开战斗地图/);
+    assert.deepEqual(await form('domain-combat-map-canvas').boundingBox(), grid);
+    await page.keyboard.press('Escape');
+    assert.equal(await output.isVisible(), false);
+
+    // Read-only commands exercise the real form and overflow without adding audited operations.
+    for (let index = 0; index < 100; index++) {
+      await enter('actors');
+      await feedback(/^当前行动者 /);
+    }
+    const recentOutput = await outputRows.allTextContents();
+    assert.equal(recentOutput.length, 100);
+    assert.ok(recentOutput.every(row => row.startsWith('当前行动者 ')));
+    await assertAtBottom(outputScroll);
+    await scrollToTop(outputScroll);
+    await form('dm-command-output-close').click();
+    await outputToggle.click();
+    await assertAtBottom(outputScroll);
+    await scrollToTop(outputScroll);
+    await enter('actors');
+    await feedback(/^当前行动者 /);
+    await assertAtBottom(outputScroll);
+    assert.equal(await outputRows.count(), 100);
     assert.equal(writes.length, beforeMap);
+
+    // Extend only the browser's copy of the state to test the display limit without database writes.
+    let notes = 101, totalRoots;
+    await page.route(prefix + 'state', async route => {
+      const response = await route.fetch();
+      const state = await response.json();
+      const roots = state.campaign.domain.roots;
+      const sequence = Number(roots.at(-1)?.sequence ?? 0);
+      for (let index = 1; index <= notes; index++) {
+        roots.push({kind: 'note', sequence: sequence + index, after: `滚动夹具第 ${index} 条`});
+      }
+      totalRoots = roots.length;
+      await route.fulfill({response, json: state});
+    });
+    const refreshLog = async () => {
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('dnd:storage-refresh')));
+      await logRows.last().filter({hasText: `滚动夹具第 ${notes} 条`}).waitFor({state: 'attached'});
+      await waitForHistoryCount(page, totalRoots);
+      await waitForStorageReady(page);
+    };
+    await refreshLog();
+    assert.equal(await logRows.count(), 100);
+    assert.match(await logRows.first().textContent(), /滚动夹具第 2 条$/);
+    await logToggle.click();
+    await logOverlay.waitFor();
+    assert.equal(await output.isVisible(), false);
+    await assertAtBottom(logScroll);
+    await scrollToTop(logScroll);
+    await form('campaign-log-close').click();
+    await logToggle.click();
+    await assertAtBottom(logScroll);
+    await scrollToTop(logScroll);
+    notes++;
+    await refreshLog();
+    assert.equal(await logRows.count(), 100);
+    assert.match(await logRows.first().textContent(), /滚动夹具第 3 条$/);
+    await assertAtBottom(logScroll);
+    await outputToggle.click();
+    assert.equal(await logOverlay.isVisible(), false);
+    await assertAtBottom(outputScroll);
+    assert.equal(writes.length, beforeMap);
+    await page.unroute(prefix + 'state');
+
+    await action('end', () => form('storage-end').click());
+    assert.equal(await outputToggle.isVisible(), false);
+    assert.equal(await output.isVisible(), false);
+    assert.deepEqual(await outputRows.allTextContents(), ['暂无命令输出。']);
+    assert.equal(await logRows.count(), 0);
     assert.deepEqual(pageErrors, []);
-    console.log('DM command line and combat controls verified exploration checks, first initiative, movement, pending reactions, round wrap, and map navigation');
+    console.log('DM command line verified 100-row scrollback for output and campaign log, exploration checks, first initiative, movement, pending reactions, round wrap, and map navigation');
   } finally { await browser.close(); }
 }
 

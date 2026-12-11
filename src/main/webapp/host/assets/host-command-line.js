@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+  const outputLimit = 100;
   const usage = {
     help: 'help',
     actors: 'actors',
@@ -33,50 +34,105 @@
     return {name, args};
   }
 
-  window.attachDmCommandLine = (form, run) => {
+  window.attachDmCommandLine = (form, run, onOpen) => {
     const input = form.elements.command;
-    const help = form.querySelector('#dm-command-help');
-    const toggle = form.querySelector('#dm-command-help-toggle');
-    const feedback = form.querySelector('#dm-command-feedback');
-    const showHelp = open => {
-      help.hidden = !open;
-      toggle.setAttribute('aria-expanded', String(open));
-    };
+    const helpToggle = form.querySelector('#dm-command-help-toggle');
+    const output = document.getElementById('dm-command-output');
+    const outputToggle = document.getElementById('dm-command-output-toggle');
+    const closeButton = document.getElementById('dm-command-output-close');
+    const result = document.getElementById('dm-command-result');
+    const help = document.getElementById('dm-command-help');
+    const feedback = document.getElementById('dm-command-feedback');
+    const notice = document.createElement('li');
+    notice.className = 'is-notice';
     let submitting = false;
-    toggle.addEventListener('click', () => showHelp(help.hidden));
+    let scope;
+
+    function showOutput(open, showHelp = false) {
+      if (open) onOpen();
+      output.hidden = !open;
+      help.hidden = !open || !showHelp;
+      feedback.hidden = !help.hidden;
+      outputToggle.setAttribute('aria-expanded', String(open));
+      helpToggle.setAttribute('aria-expanded', String(open && showHelp));
+      if (open) result.scrollTop = showHelp ? 0 : result.scrollHeight;
+    }
+    function closeOutput() {
+      const returnFocus = output.contains(document.activeElement);
+      showOutput(false);
+      if (returnFocus) outputToggle.focus({preventScroll: true});
+    }
+    function showNotice(text) {
+      notice.textContent = text;
+      feedback.append(notice);
+    }
+    function appendOutput(text, isError = false, open = true) {
+      if (!scope) return;
+      notice.remove();
+      if (feedback.childElementCount >= outputLimit) feedback.firstElementChild.remove();
+      const row = document.createElement('li');
+      if (isError) row.className = 'is-error';
+      row.textContent = text;
+      feedback.append(row);
+      if (open) showOutput(true);
+      else if (!output.hidden && help.hidden) result.scrollTop = result.scrollHeight;
+    }
+
+    helpToggle.addEventListener('click', () => showOutput(help.hidden, true));
+    outputToggle.addEventListener('click', () => {
+      showOutput(output.hidden);
+      if (!output.hidden) closeButton.focus({preventScroll: true});
+    });
+    closeButton.addEventListener('click', closeOutput);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !output.hidden) {
+        event.preventDefault();
+        closeOutput();
+      }
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!output.hidden && !form.contains(event.target) && !output.contains(event.target)
+          && !outputToggle.contains(event.target)) showOutput(false);
+    });
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (submitting) return;
       const restoreFocus = document.activeElement === input;
-      feedback.textContent = '';
+      const submittedScope = scope;
       try {
         const command = parse(input.value);
         if (command.name === 'help') {
-          showHelp(true);
+          showOutput(true, true);
           input.value = '';
           return;
         }
         submitting = true;
-        feedback.textContent = '正在处理命令…';
+        if (command.name !== 'map') showNotice('正在处理命令…');
+        showOutput(command.name !== 'map');
         const outcome = await run(command);
-        feedback.textContent = outcome || '命令未提交，请重新核对当前战役。';
+        if (submittedScope !== scope) return;
+        if (!outcome) throw new Error('命令未提交，请重新核对当前战役。');
+        appendOutput(outcome, false, false);
         input.value = '';
       } catch (error) {
-        feedback.textContent = error.message || '命令未完成，请检查当前战役。';
+        if (submittedScope !== scope) return;
+        appendOutput(error.message || '命令未完成，请检查当前战役。', true);
       } finally {
         submitting = false;
-        if (restoreFocus && document.activeElement === document.body) input.focus();
+        if (submittedScope === scope && restoreFocus && document.activeElement === document.body) input.focus();
       }
     });
-    let scope;
     document.addEventListener('dnd:storage-view', event => {
-      const next = event.detail.storage.runId;
+      const {storage, campaign} = event.detail;
+      const next = campaign ? `${storage.runId}:${campaign.campaignId}` : null;
       if (next !== scope) {
         scope = next;
         input.value = '';
-        feedback.textContent = '';
-        showHelp(false);
+        feedback.replaceChildren();
+        showNotice('暂无命令输出。');
+        showOutput(false);
       }
     });
+    return {closeOutput, appendOutput};
   };
 })();

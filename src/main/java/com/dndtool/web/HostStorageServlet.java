@@ -21,6 +21,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -46,6 +47,12 @@ public final class HostStorageServlet extends HttpServlet {
     private static final Set<String> CAMPAIGN_COMMANDS = Set.of("/create", "/open", "/recover", "/save", "/end", "/import",
             "/delete", "/discard", "/domain", "/pack-load", "/pack-upload");
     private static final Set<String> IDENTITY_FIELDS = Set.of("moduleKey", "releaseVersion");
+    private static final Set<String> WEAPON_ATTACK_REJECTION_REASONS = Set.of(
+            "ACTION_FLOW_BUSY", "ACTION_FLOW_LIMIT_EXCEEDED", "ACTION_FLOW_RESERVATION_INSUFFICIENT",
+            "S2_COMBAT_ACTION_UNAVAILABLE", "S2_COMBAT_ACTOR_INACTIVE", "S2_COMBAT_AMMUNITION_UNAVAILABLE",
+            "S2_COMBAT_CHARACTER_NOT_FOUND", "S2_COMBAT_NOT_CURRENT_TURN", "S2_COMBAT_OUT_OF_RANGE",
+            "S2_COMBAT_OUT_OF_REACH", "S2_COMBAT_REQUIRED", "S2_COMBAT_TARGET", "S2_COMBAT_TARGET_UNKNOWN",
+            "S2_COMBAT_TOTAL_COVER", "S2_COMBAT_WEAPON_NOT_PREPARED", "S2_HEALTH_DEAD", "S2_MONSTER_ACTION_UNSUPPORTED");
     private record StateResponse(CampaignStorageService.Status storage, List<CampaignStorageService.SavedCampaign> savedCampaigns,
             CampaignStorageService.CampaignView campaign, Object result) { }
 
@@ -77,6 +84,7 @@ public final class HostStorageServlet extends HttpServlet {
     }
 
     @Override protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        boolean weaponAttack = false;
         try {
             String action = request.getPathInfo();
             if (action == null || !CAMPAIGN_COMMANDS.contains(action) && !RULE_COMMANDS.contains(action)) {
@@ -137,7 +145,10 @@ public final class HostStorageServlet extends HttpServlet {
                         String domainAction = single(fields, "action");
                         if (CampaignAdjudicationCommands.requiresProposal(domainAction))
                             throw new StorageException("PROPOSAL_COMMAND_REQUIRED", "This command requires the Host proposal endpoint");
-                        yield service.domainCommand(requestId, epoch, revision, domainAction, domainPayload(single(fields, "payload")));
+                        JsonObject payload = domainPayload(single(fields, "payload"));
+                        weaponAttack = "combat-command".equals(domainAction) && payload.get("command") instanceof JsonObject command
+                                && new JsonPrimitive("ATTACK").equals(command.get("kind"));
+                        yield service.domainCommand(requestId, epoch, revision, domainAction, payload);
                     }
                     case "/save" -> service.save(requestId, epoch, revision);
                     case "/end" -> service.end(requestId, epoch, revision);
@@ -155,7 +166,10 @@ public final class HostStorageServlet extends HttpServlet {
         } catch (LocalRuleLibraryException failure) {
             ruleError(response, failure);
         } catch (StorageException failure) {
-            error(response, "INVALID_CAMPAIGN_PACK".equals(failure.code()) ? 400 : 409, failure.code());
+            String code = failure.code(), message = failure.getMessage();
+            String reason = weaponAttack && "DOMAIN_REJECTED".equals(code) && message != null
+                    && WEAPON_ATTACK_REJECTION_REASONS.contains(message) ? message : null;
+            error(response, "INVALID_CAMPAIGN_PACK".equals(code) ? 400 : 409, code, reason);
         } catch (Schema2Exception failure) {
             compositionError(response, failure);
         } catch (IllegalArgumentException failure) {
@@ -380,9 +394,17 @@ public final class HostStorageServlet extends HttpServlet {
     }
 
     private static void error(HttpServletResponse response, int status, String code) throws IOException {
+        error(response, status, code, null);
+    }
+
+    private static void error(HttpServletResponse response, int status, String code, String reason) throws IOException {
+        JsonObject body = new JsonObject();
+        body.addProperty("status", "ERROR");
+        body.addProperty("code", code);
+        if (reason != null) body.addProperty("reason", reason);
         response.setStatus(status);
         response.setContentType("application/json; charset=UTF-8");
-        response.getWriter().write("{\"status\":\"ERROR\",\"code\":" + JsonSupport.quote(code) + "}");
+        response.getWriter().write(JSON.toJson(body));
     }
 
     private static void writeRuleResult(HttpServletResponse response, Object result) throws IOException {

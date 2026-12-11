@@ -92,7 +92,7 @@ async function main() {
     await page.locator('[data-pane="people"]').click();
     await showCharacter(page, 'RULE', fighter);
     await form('storage-characters').locator('article').filter({hasText: fighterName})
-      .getByText(/特性：.*Second Wind/).waitFor();
+      .getByText(/特性：.*回气/).waitFor();
 
     const world = await createNode(page, action, '回气训练营');
     await focusSpace(page, action, 'WORLD', world);

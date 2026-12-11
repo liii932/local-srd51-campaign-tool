@@ -31,7 +31,8 @@ DM 入口的 `/` 和 `/host` 均返回 `303`，转到 `/host/storage`。操作�
 - 规则角色可在探索中或本人战斗回合[主动卧倒、双倍成本爬行和起身](docs/rules/schema-2-prone.md)；探索卧倒不耗时，移动与起身各推进六秒，战斗起身花半速；复用倒地攻防、OA 与 Ready 移动，姿态和未决路径随完整文件恢复；
 - 建立世界节点、路线及有界网格场景，显式入退场、旅行与切换唯一执行焦点；后台时钟、角色、效果与未决动作冻结；
 - 点击“开始狼舍战役”即可使用四名预设 PC、一只守洞狼、一个战场和两个相连的世界节点。也可从本机 JSON 文件创建独立战役。[战役包](docs/campaign-packs.md) · [DM 工作台试跑指南](docs/dm-workbench-playtest.md)
-- 在工作台左栏管理规则库与玩家，右栏翻阅角色卡。DM 和玩家看到的内置熟练、专精、物品和法术使用同一套中文译名。中栏可用命令行做属性检定、结束当前回合，或打开战斗地图查看格位。[战役工作台](./docs/storage-vitality-loop.md#战役工作台)
+- 在工作台左栏管理规则库与玩家，右栏翻阅角色卡。DM 和玩家的角色卡使用相同的内置规则译名，包括职业、特性、资源、熟练、专精、物品和法术。中栏顶部固定显示战役信息、DM 命令行和页签，底部可展开命令输出和战役记录。战斗地图固定在页签下方，点选目的格后从表单执行移动。[战役工作台](./docs/storage-vitality-loop.md#战役工作台)
+- DM 为角色选“攻击”、目标和持用的武器后即可执行。首击自动开始攻击动作，额外攻击沿用剩余次数。命令输出显示命中结果、伤害、目标生命值变化或失败原因。命令输出和战役记录各显示最近 100 条，展开时定位到最新一条。[狼舍试跑](./docs/dm-workbench-playtest.md#角色的普通攻击)
 - 角色可双手持短弓，逐支用箭。骷髅可在自己的回合射击。射程、近身敌人和护盾术都实际参与命中判定。[短弓与远程攻击](docs/rules/schema-2-ranged-attacks.md)
 - 狼与地狱犬都可在本人回合或借机时啮咬。狼命中后目标做 DC 11 力量豁免，失败倒地。主持人可在借机或护盾术窗口保存重开，在战役记录查看原骰和姿态。[怪物近战与借机攻击](docs/rules/schema-2-monster-attacks.md)
 - 保存有限怪物吐息/充能、持续效果、DM 抗魔区域、唯一安置、简单物品、角色状态与消息根历史；
@@ -153,13 +154,13 @@ Host 接口与完整战役文件
 ## 构建与测试
 
 从源码生成应用 WAR 可在仓库根目录运行 `mvn -DskipTests package`，产物为
-`target/dnd-tool-se-0.18.2.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
+`target/dnd-tool-se-0.18.4.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
 JUnit 用例，例如启动逻辑用 `mvn '-Dtest=StorageApplicationListenerTest' test`。
 
 可运行规则模组用已有应用 WAR 运行作者场景。以下命令核对该 WAR 随附标准组合的巨剑攻击、伤害及目标剩余 HP。
 
 ```sh
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.2.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
   --case weapon-damage rule-packages/srd51-runtime/scenarios/standard.json
 ```
 

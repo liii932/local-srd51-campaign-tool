@@ -16,10 +16,6 @@
 </head>
 <body>
 <main>
-  <header class="workspace-header">
-    <div><p class="eyebrow">LOCAL 5E CAMPAIGN TOOL</p><h1>战役工作台</h1>
-      <p class="workspace-description">从本机已接受的规则原包选择组合，管理规则角色、自由卡、场景和战斗，保存完整战役并继续游戏。</p></div>
-  </header>
   <p id="storage-message" role="status" aria-live="polite">正在读取战役…</p>
   <div id="campaign-workspace">
     <aside id="workspace-left" aria-label="本机规则与玩家参与">
@@ -95,10 +91,8 @@
             <button id="domain-combat-show-pending" type="button" aria-controls="domain-pending-section" hidden>处理待结算行动</button>
           </div>
         </section>
-        <div id="workspace-center-scroll">
-          <div id="workspace-center-content">
   <section id="storage-idle" hidden>
-    <h2>开始战役</h2>
+    <h1>开始战役</h1>
     <div class="columns">
       <form id="storage-create" aria-labelledby="storage-create-heading">
         <h3 id="storage-create-heading">空白战役</h3>
@@ -127,30 +121,54 @@
     </div>
   </section>
   <section id="storage-active" hidden>
-    <div class="heading"><div><p class="eyebrow">当前战役</p><h2 id="storage-campaign-name"></h2></div><div class="actions"><button id="storage-save" type="button">保存</button><a id="storage-last-download" class="button" download hidden>下载刚保存的文件</a><button id="storage-end" type="button">保存并结束</button></div></div>
-    <p>保存会建立独立的完整文件；保存并结束后，会选中本次结束文件供你再次打开。直接关闭浏览器不会结束战役，再次进入可继续当前进度。</p>
-    <section id="storage-domain" hidden>
-      <p id="domain-focus-current" aria-live="polite"></p>
+    <header id="campaign-toolbar">
+      <div class="campaign-identity">
+        <div class="campaign-title">
+          <p class="eyebrow">当前战役</p>
+          <h1 id="storage-campaign-name"></h1>
+        </div>
+        <p id="domain-focus-current" aria-live="polite"></p>
+        <div class="actions">
+          <button id="storage-save" type="button">保存</button>
+          <a id="storage-last-download" class="button" download hidden>下载刚保存的文件</a>
+          <button id="storage-end" type="button">保存并结束</button>
+        </div>
+      </div>
+      <p class="save-hint">保存会建立独立的完整文件。保存并结束后会选中本次存档。直接关闭浏览器，下次仍可继续当前战役。</p>
       <form id="dm-command-line" aria-label="DM 命令行">
         <label for="dm-command">DM 命令行</label>
         <div class="dm-command-controls">
-          <input id="dm-command" name="command" placeholder="help" aria-describedby="dm-command-feedback"
+          <input id="dm-command" name="command" placeholder="help"
             required autocomplete="off" autocapitalize="none" spellcheck="false">
           <button type="submit">执行</button>
           <button id="dm-command-help-toggle" type="button" aria-expanded="false" aria-controls="dm-command-help">帮助</button>
         </div>
-        <ul id="dm-command-help" hidden>
-          <li><code>actors</code> 查看当前焦点可操作的角色和 UUID。</li>
-          <li><code>check "探路者" wisdom 12</code> 让指定角色进行一次感知检定，DC 为 12。也可使用 UUID。属性接受 <code>strength</code>、<code>dexterity</code>、<code>constitution</code>、<code>intelligence</code>、<code>wisdom</code>、<code>charisma</code>。</li>
-          <li><code>move "探路者" 2,1</code> 让指定行动者尝试移到相邻格。也可使用 UUID。</li>
-          <li><code>end-turn "探路者"</code> 结束指定行动者的当前回合。也可使用 UUID。</li>
-          <li><code>map</code> 查看当前地图。</li>
-        </ul>
-        <p id="dm-command-feedback" role="status" aria-live="polite" aria-atomic="true"></p>
       </form>
       <nav class="tabs" aria-label="战役管理">
         <button type="button" data-pane="people" aria-pressed="true">规则角色</button><button type="button" data-pane="manual">自由卡</button><button type="button" data-pane="growth">成长与休息</button><button type="button" data-pane="actions">装备与检定</button><button type="button" data-pane="magic">健康与法术</button><button type="button" data-pane="world">世界与场景</button><button type="button" data-pane="combat">战斗</button><button type="button" data-pane="rules">规则目录</button>
       </nav>
+    </header>
+        <div id="workspace-center-body">
+          <section id="domain-combat-map" data-panel="combat" aria-labelledby="domain-combat-map-heading" tabindex="-1" hidden>
+            <h2 id="domain-combat-map-heading">战斗地图</h2>
+            <p id="domain-combat-map-status" role="status">局部场景获得执行焦点后显示地图。</p>
+            <div id="domain-combat-map-content" hidden>
+              <div id="domain-combat-map-overview">
+                <canvas id="domain-combat-map-canvas" aria-hidden="true"></canvas>
+                <div id="domain-combat-map-cell-info" hidden>
+                  <table>
+                    <thead><tr><th scope="col">标记</th><th scope="col">对象</th><th scope="col">位置 (X, Y)</th><th scope="col">状态</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+              <p id="domain-combat-map-move-status" role="status" hidden></p>
+              <p id="domain-combat-map-empty" hidden>场景内没有可标记的对象。</p>
+            </div>
+          </section>
+          <div id="workspace-center-scroll">
+            <div id="workspace-center-content">
+    <section id="storage-domain">
       <section data-panel="people">
         <p>可选职业取决于战役采用的规则包。新角色可先在“装备与检定”取得并装备武器，再到“世界与场景”安置后行动。</p>
         <p id="domain-roster-note" role="status"></p>
@@ -324,20 +342,15 @@
         <form id="domain-note"><h3>战役便笺</h3><label>内容<textarea name="text" rows="4" maxlength="2000" required></textarea></label><button>记入战役历史</button></form>
       </div><div id="domain-world-summary"></div></section>
       <section data-panel="combat" hidden>
-        <section id="domain-combat-map" aria-labelledby="domain-combat-map-heading" tabindex="-1">
-          <h3 id="domain-combat-map-heading">战斗地图</h3>
-          <p id="domain-combat-map-status" role="status">局部场景获得执行焦点后显示地图。</p>
-          <div id="domain-combat-map-content" hidden>
-            <div id="domain-combat-map-overview"><canvas id="domain-combat-map-canvas" aria-hidden="true"></canvas></div>
-            <p id="domain-combat-map-empty" hidden>场景内没有可标记的对象。</p>
-            <div id="domain-combat-map-coordinates" class="table-scroll" role="region" aria-label="地图标记与坐标" tabindex="0" hidden>
-              <table>
-                <thead><tr><th scope="col">标记</th><th scope="col">对象</th><th scope="col">位置 (X, Y)</th><th scope="col">状态</th></tr></thead>
-                <tbody id="domain-combat-map-markers"></tbody>
-              </table>
-            </div>
+        <details id="domain-combat-map-marker-list" hidden>
+          <summary>地图标记与坐标</summary>
+          <div id="domain-combat-map-coordinates" class="table-scroll" role="region" aria-label="地图标记与坐标" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">标记</th><th scope="col">对象</th><th scope="col">位置 (X, Y)</th><th scope="col">状态</th></tr></thead>
+              <tbody id="domain-combat-map-markers"></tbody>
+            </table>
           </div>
-        </section>
+        </details>
         <div id="domain-combat-summary" aria-live="polite"></div>
         <section id="domain-pending-section" aria-labelledby="domain-pending-heading" tabindex="-1"><h3 id="domain-pending-heading">下一步与反应</h3><div id="domain-pending" aria-live="polite"></div></section>
         <div class="columns">
@@ -353,7 +366,7 @@
               <option value="CUNNING_DASH">灵巧动作：疾走</option><option value="CUNNING_DISENGAGE">灵巧动作：撤离</option><option value="CUNNING_HIDE">灵巧动作：躲藏</option>
               <option value="ACTION_SURGE">动作如潮</option><option value="SECOND_WIND">回气（附赠动作）</option><option value="DROP_PRONE">主动卧倒</option><option value="STAND_UP">起身</option>
               <option value="PRESERVE_LIFE">引导神力：维持生命</option><option value="TURN_UNDEAD">引导神力：驱散亡灵</option>
-              <option value="BEGIN_ATTACK">开始攻击动作</option><option value="ATTACK">攻击</option><option value="GRAPPLE">擒抱</option>
+              <option value="ATTACK">攻击</option><option value="GRAPPLE">擒抱</option>
               <option value="SHOVE_PRONE">推倒</option><option value="SHOVE_PUSH">推开 5 尺</option><option value="FORFEIT_ATTACKS">放弃余下攻击</option>
               <option value="ESCAPE_GRAPPLE">挣脱擒抱</option><option value="MOVE">移动</option><option value="DRAG_GRAPPLE">拖带移动</option>
               <option value="END_CONCENTRATION">结束专注</option>
@@ -438,15 +451,32 @@
       </section>
       <section data-panel="rules" hidden><h3>本战役规则目录</h3><p id="domain-limitations"></p><div id="domain-rule-catalog"></div></section>
     </section>
-  </section>
+            </div>
           </div>
         </div>
+  </section>
       </fieldset>
       <div id="campaign-log-entry" class="campaign-log-entry" hidden>
-        <button id="campaign-log-toggle" type="button" aria-expanded="false" aria-controls="campaign-log-overlay">战役记录</button>
+        <div class="actions">
+          <button id="campaign-log-toggle" type="button" aria-expanded="false" aria-controls="campaign-log-overlay">战役记录</button>
+          <button id="dm-command-output-toggle" type="button" aria-expanded="false" aria-controls="dm-command-output">命令输出</button>
+        </div>
         <p>查看行动、骰点与结算结果</p>
       </div>
-      <section id="campaign-log-overlay" role="dialog" aria-labelledby="campaign-log-heading" hidden>
+      <section id="dm-command-output" class="workspace-overlay" aria-labelledby="dm-command-output-heading" hidden>
+        <div class="heading"><h2 id="dm-command-output-heading">命令输出</h2><button id="dm-command-output-close" type="button">关闭输出</button></div>
+        <div id="dm-command-result" tabindex="0">
+          <ul id="dm-command-help" hidden>
+            <li><code>actors</code> 查看当前焦点可操作的角色和 UUID。</li>
+            <li><code>check "探路者" wisdom 12</code> 让指定角色进行一次感知检定，DC 为 12。也可使用 UUID。属性接受 <code>strength</code>、<code>dexterity</code>、<code>constitution</code>、<code>intelligence</code>、<code>wisdom</code>、<code>charisma</code>。</li>
+            <li><code>move "探路者" 2,1</code> 让指定行动者尝试移到相邻格。也可使用 UUID。</li>
+            <li><code>end-turn "探路者"</code> 结束指定行动者的当前回合。也可使用 UUID。</li>
+            <li><code>map</code> 查看当前地图。</li>
+          </ul>
+          <ol id="dm-command-feedback" role="log" aria-label="最近命令输出" aria-live="polite" aria-relevant="additions"></ol>
+        </div>
+      </section>
+      <section id="campaign-log-overlay" class="workspace-overlay" role="dialog" aria-labelledby="campaign-log-heading" hidden>
         <div class="heading"><h2 id="campaign-log-heading">战役记录</h2><button id="campaign-log-close" type="button">关闭记录</button></div>
         <ol id="storage-history" tabindex="0" role="list" aria-label="战役历史"></ol>
       </section>

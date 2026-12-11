@@ -50,7 +50,50 @@ async function main() {
     await field('domain-combat', 'kind').selectOption(kind);
     if (target) await field('domain-combat', 'targetId').selectOption(target);
     if (weapon) await field('domain-combat', 'itemId').selectOption(weapon);
-    await action('domain', () => button('domain-combat').click());
+    const result = await observeStorageAction(page, 'domain', () => button('domain-combat').click(), {});
+    current = result.body;
+    const command = JSON.parse(result.request.get('payload')).command;
+    assert.equal(command.kind, kind);
+    return command;
+  }
+
+  async function strike(fighter, target, weapon, sequenceKey) {
+    const before = domain();
+    const targetCard = state => state.characters.find(character => character.id === target);
+    const hpBefore = targetCard(before).hitPoints;
+    const latestFeedback = form('dm-command-feedback').locator(':scope > :last-child');
+    const command = await combat('ATTACK', target, weapon);
+    assert.deepEqual([command.actorId, command.targetId, command.itemId], [fighter, target, weapon]);
+    assert.equal(domain().roots.length, before.roots.length + 1);
+    assert.equal(domain().combats[0].events.length, before.combats[0].events.length + 1);
+    const event = domain().combats[0].events.at(-1);
+    assert.equal(event.command.kind, 'ATTACK');
+    assert.equal(event.operationId, domain().roots.at(-1).operationId);
+    const key = actor(fighter).sequence.sequenceKey;
+    if (sequenceKey) assert.equal(key, sequenceKey);
+    if (attacks(key).at(-1).status === 'DAMAGE_PENDING_OUTCOME') {
+      await latestFeedback.filter({hasText: '等待击昏决定'}).waitFor();
+      await form('dm-command-output-close').click();
+      const normalDamage = form('domain-pending').getByRole('button', {name: '按通常伤害结算', exact: true});
+      await action('domain', () => normalDamage.click());
+    }
+    const attack = attacks(key).at(-1);
+    assert.equal(attack.status, 'RESOLVED');
+    assert.equal(attack.targetId, target);
+    assert.ok(attack.firstD20 >= 1 && attack.firstD20 <= 20);
+    assert.equal(actor(fighter).actionsRemaining, 0);
+    const hpAfter = targetCard(domain()).hitPoints;
+    if (!attack.hit) assert.equal(attack.damageAmount, 0);
+    assert.equal(hpAfter, Math.max(0, hpBefore - attack.damageAmount));
+    const hpText = `目标生命值 ${hpBefore} → ${hpAfter}`;
+    await latestFeedback.filter({hasText: hpText}).waitFor();
+    const result = (await latestFeedback.innerText()).split(' · ');
+    assert.ok(result.includes(`${fighterName} → ${targetCard(domain()).name}`));
+    assert.ok(result.includes(attack.hit ? (attack.critical ? '命中（重击）' : '命中') : '未命中'));
+    assert.ok(result.includes(`伤害 ${attack.damageAmount}`));
+    assert.ok(result.includes(hpText));
+    await form('dm-command-output-close').click();
+    return attack;
   }
 
   try {
@@ -94,7 +137,8 @@ async function main() {
     }
     await page.locator('[data-pane="people"]').click();
     await showCharacter(page, 'RULE', fighter);
-    assert.match(await form('storage-characters').locator('article').filter({hasText: fighterName}).innerText(), /Extra Attack/);
+    await form('storage-characters').locator('article').filter({hasText: fighterName})
+      .getByText(/特性：.*额外攻击/).waitFor();
 
     await page.locator('[data-pane="actions"]').click();
     await field('domain-equipment', 'characterId').selectOption(fighter);
@@ -115,18 +159,16 @@ async function main() {
     for (let turns = 0; active() !== fighter && turns < targets.length; turns++) await combat('END_TURN');
     assert.equal(active(), fighter);
 
-    await combat('BEGIN_ATTACK');
+    assert.equal(await field('domain-combat', 'kind').locator('option[value=BEGIN_ATTACK]').count(), 0);
+    assert.equal(actor(fighter).actionsRemaining, 1);
+    assert.equal(actor(fighter).sequence, null);
+    const first = await strike(fighter, targets[0], weapon);
     const sequence = actor(fighter).sequence;
     assert.equal(sequence.limit, 2);
-    assert.equal(sequence.performed, 0);
-    assert.equal(actor(fighter).actionsRemaining, 0);
-    await combat('ATTACK', targets[0], weapon);
-    const first = attacks(sequence.sequenceKey)[0];
-    assert.equal(first.status, 'RESOLVED');
+    assert.equal(sequence.performed, 1);
+    assert.equal(sequence.closed, false);
     assert.equal(first.attackOrdinal, 0);
-    assert.equal(first.targetId, targets[0]);
-    assert.ok(first.firstD20 >= 1 && first.firstD20 <= 20);
-    assert.deepEqual(actor(fighter).sequence, {...sequence, performed: 1});
+    assert.deepEqual(attacks(sequence.sequenceKey), [first]);
     await form('domain-combat-summary').getByText('已攻击 1/2 · 剩余 1', {exact: true}).waitFor();
 
     const before = domain();
@@ -142,19 +184,18 @@ async function main() {
 
     await page.locator('[data-pane="combat"]').click();
     await form('domain-combat-summary').getByText('已攻击 1/2 · 剩余 1', {exact: true}).waitFor();
-    await combat('ATTACK', targets[1], weapon);
+    const second = await strike(fighter, targets[1], weapon, sequence.sequenceKey);
     const strikes = attacks(sequence.sequenceKey);
     assert.deepEqual(strikes.map(strike => strike.attackOrdinal), [0, 1]);
-    assert.deepEqual(strikes.map(strike => strike.targetId), targets);
-    assert.deepEqual(strikes[0], first);
-    assert.equal(strikes[1].status, 'RESOLVED');
+    assert.deepEqual(strikes, [first, second]);
     assert.deepEqual(actor(fighter).sequence, {...sequence, performed: 2, closed: true});
     assert.equal(actor(fighter).actionsRemaining, 0);
     await action('end', () => form('storage-end').click());
     owned = false;
     assert.deepEqual(pageErrors, []);
     console.log(JSON.stringify({result: 'PASSED', browser: browser.version(), growthLevelsVerified: [4, 5, 6], attackLevel: 6,
-      attacks: strikes.map(strike => ({ordinal: strike.attackOrdinal, hit: strike.hit})), reopenedAfterFirstStrike: true}));
+      attacks: strikes.map(strike => ({ordinal: strike.attackOrdinal, hit: strike.hit})),
+      firstAttackOpenedSequence: true, reopenedAfterFirstStrike: true}));
   } finally {
     if (owned && (await form('storage-campaign-name').textContent().catch(() => '')).trim() === campaignName) {
       await action('end', () => form('storage-end').click()).catch(error => console.error(`Test fixture cleanup: ${error.message}`));

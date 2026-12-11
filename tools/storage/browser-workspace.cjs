@@ -125,15 +125,15 @@ async function main() {
     const dimensions = () => scroll.evaluate(element => ({top: element.scrollTop, height: element.clientHeight, content: element.scrollHeight}));
     const original = await dimensions(), position = original.top;
     assert.ok(position > 0, 'A long working form is required for scroll restoration');
-    const tabPosition = await page.evaluate(() => ({
-      tabs: document.querySelector('#storage-workspace .tabs').getBoundingClientRect().top,
-      scroll: document.querySelector('#workspace-center-scroll').getBoundingClientRect().top
-    }));
-    assert.ok(Math.abs(tabPosition.tabs - tabPosition.scroll) <= 1, 'Sticky tabs must meet the scrollport without exposing content above them');
+    const toolbar = form('campaign-toolbar');
+    const positionBeforeLog = await toolbar.boundingBox();
+    const tabs = await toolbar.locator('.tabs').boundingBox();
+    assert.ok(tabs.y + tabs.height <= (await scroll.boundingBox()).y, 'The toolbar must sit above the scrolling form');
     await form('campaign-log-toggle').click();
     await form('campaign-log-overlay').waitFor({state: 'visible'});
     assert.equal(await form('campaign-log-toggle').getAttribute('aria-expanded'), 'true');
     assert.equal(await scroll.evaluate(element => element.inert), true);
+    assert.equal(await toolbar.evaluate(element => element.inert), true);
     assert.deepEqual(await dimensions(), original, 'Opening the log must preserve the underlying scroll geometry');
     assert.ok((await form('storage-history').innerText()).length > 0);
     const history = form('storage-history');
@@ -141,8 +141,9 @@ async function main() {
     assert.equal(await history.evaluate(element => getComputedStyle(element).listStyleType), 'none', 'Sequence labels must not have duplicate ordered-list numbering');
     const historySize = await history.evaluate(element => ({height: element.clientHeight, content: element.scrollHeight}));
     assert.ok(historySize.content > historySize.height, 'The record fixture must exercise a long independent list');
-    await history.evaluate(element => { element.scrollTop = element.scrollHeight; });
-    assert.ok(await history.evaluate(element => element.scrollTop) > 0, 'The record list must scroll independently');
+    assert.ok(await history.evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 1),
+      'Opening the log must show the latest entry');
+    await history.evaluate(element => { element.scrollTop = 0; });
     assert.deepEqual(await dimensions(), original, 'Scrolling the record must not move or resize the working form');
     const bounds = await page.evaluate(() => {
       const center = document.getElementById('workspace-center').getBoundingClientRect();
@@ -155,6 +156,8 @@ async function main() {
     if (closeWithEscape) await page.keyboard.press('Escape'); else await form('campaign-log-close').click();
     await form('campaign-log-overlay').waitFor({state: 'hidden'});
     assert.equal(await scroll.evaluate(element => element.inert), false);
+    assert.equal(await toolbar.evaluate(element => element.inert), false);
+    assert.deepEqual(await toolbar.boundingBox(), positionBeforeLog);
     assert.equal(await form('campaign-log-toggle').evaluate(element => element === document.activeElement), true, 'Closing must restore the opener focus');
     assert.ok(Math.abs(await scroll.evaluate(element => element.scrollTop) - position) <= 1, 'Closing must restore the exact working position');
   }
@@ -217,6 +220,10 @@ async function main() {
 
     const node = await createNode(page, action, '工作区训练场'); await focusSpace(page, action, 'WORLD', node);
     await placeAtFocus(page, action, [fighter, wizard]);
+    // Keep the compact log taller than its scrollport even on a wide desktop.
+    await pane('world');
+    await field('domain-note', 'text').fill('工作台记录滚动验证。'.repeat(100));
+    await submit('domain-note');
     await pane('actions');
     for (const id of [fighter, wizard]) {
       await field('domain-equipment', 'characterId').selectOption(id); await field('domain-equipment', 'kind').selectOption('ITEM_ACQUIRED');
@@ -225,12 +232,26 @@ async function main() {
       await field('domain-equipment', 'kind').selectOption('ITEM_EQUIPPED'); await field('domain-equipment', 'itemId').selectOption(item);
       await field('domain-equipment', 'location').selectOption('MAIN_HAND'); await submit('domain-equipment');
     }
+    // Edit check consequences at the world node, while both characters are eligible.
+    await field('domain-check', 'characterId').selectOption(wizard);
+    await form('check-with-effects').check();
+    await field('domain-check', 'successTarget').selectOption(fighter);
+    await field('domain-check', 'successMessage').fill('记录打开后仍保留的检定草稿');
+    const draft = await formSnapshot();
+    await verifyLog(false); assert.deepEqual(await formSnapshot(), draft);
+    await verifyLog(true); assert.deepEqual(await formSnapshot(), draft);
+    assert.ok((await readHistory(page)).length > 0);
+    await page.setViewportSize({width: 390, height: 844});
+    await verifyLog(true, true); assert.deepEqual(await formSnapshot(), draft);
+    await page.setViewportSize({width: 1440, height: 1050});
+    report.checks.push('Center-only record overlay, explicit close and Esc preserved working draft, exact inner scroll and opener focus at desktop and 390px');
+
     await beginBattle(page, action, [[fighter, 1, 1, 0], [wizard, 2, 1, 1]]);
     const battle = domain().combats.at(-1).current;
     const actor = battle.initiative[battle.activeOrdinal].characterId;
     const target = actor === fighter ? wizard : fighter;
     await field('domain-combat', 'actorId').selectOption(actor);
-    await field('domain-combat', 'kind').selectOption('BEGIN_ATTACK'); await submit('domain-combat');
+    assert.equal(await field('domain-combat', 'kind').locator('option[value="BEGIN_ATTACK"]').count(), 0);
     await field('domain-combat', 'kind').selectOption('ATTACK'); await field('domain-combat', 'targetId').selectOption(target);
     const weapon = domain().characters.find(character => character.id === actor).state.equipment.find(item => item.location === 'MAIN_HAND').itemId;
     await field('domain-combat', 'itemId').selectOption(weapon);
@@ -259,19 +280,12 @@ async function main() {
     assert.equal(await field('domain-combat', 'targetId').inputValue(), target);
     report.checks.push('Repeated independent paging preserved all fields, active attack actor/target/weapon and caused no state read or write; save and real GET retained card identity');
 
-    await pane('actions'); await field('domain-check', 'characterId').selectOption(wizard);
-    await form('check-with-effects').check(); await field('domain-check', 'successTarget').selectOption(fighter);
-    await field('domain-check', 'successMessage').fill('记录打开后仍保留的检定草稿');
-    const draft = await formSnapshot();
-    await verifyLog(false); assert.deepEqual(await formSnapshot(), draft);
-    await verifyLog(true); assert.deepEqual(await formSnapshot(), draft);
-    assert.ok((await readHistory(page)).length > 0);
+    const combatDraft = await formSnapshot();
+    await verifyLog(true);
+    assert.deepEqual(await formSnapshot(), combatDraft);
     await pane('people'); await form('workspace-center-scroll').evaluate(element => { element.scrollTop = 0; });
     await showCharacter(page, 'RULE', fighter); await verifyActivePlayers();
     await screenshot('06-workspace-mobile.png', 390, 844);
-    await pane('actions'); await showCharacter(page, 'RULE', wizard);
-    await verifyLog(true, true); assert.deepEqual(await formSnapshot(), draft);
-    report.checks.push('Center-only record overlay, explicit close and Esc preserved working draft, exact inner scroll and opener focus at desktop and 390px');
     assert.deepEqual(report.pageErrors, []); assert.deepEqual(report.cspFailures, []);
     for (const busy of report.busyChecks) assert.deepEqual(busy, {disabled: true, ariaBusy: 'true', feedback: true, outside: true, pagerOutside: true, playersOutside: true, playersRefreshEnabled: true});
     assert.ok(report.busyChecks.length > 0);

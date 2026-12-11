@@ -90,7 +90,7 @@ public final class Schema2CombatHistory {
             validateCantripResults(e);
             validateSneakAttackTransition(e);
             validateKnockoutTransition(e);
-            validateRangedAttackTransition(e);validateOpeningTransition(e);validateObservationTransition(e);validateAttackObservationTransition(e);
+            validateWeaponAttackStart(e);validateRangedAttackTransition(e);validateOpeningTransition(e);validateObservationTransition(e);validateAttackObservationTransition(e);
             Schema2TurnUndeadRules.validateTransition(e);
             require(e.resolution().rolls().size()<=512&&e.resolution().facts().size()<=512&&e.command().path().size()<=64&&e.command().deployments().size()<=MAX_COMBATANTS&&e.command().tieBreakOrder().size()<=MAX_COMBATANTS);
             for(Roll r:e.resolution().rolls()) {uuid(r.subjectId());require(token(r.purpose())&&r.sides()>=2&&r.sides()<=20&&r.value()>=1&&r.value()<=r.sides());}
@@ -434,6 +434,35 @@ public final class Schema2CombatHistory {
         for (MeleeContest contest : b.meleeControl().contests())
             require(knownCharacters.contains(contest.actorId()) && knownCharacters.contains(contest.targetId()));
     }
+    private static void validateWeaponAttackStart(Event event) {
+        Command command = event.command();
+        if (command.kind() != Kind.ATTACK) return;
+        Battle before = event.before(), after = event.after();
+        require(before != null && before.activeFlow() == null && command.actorId().equals(before.activeActor())
+                && after.flows().size() == before.flows().size() + 1);
+        Flow flow = after.flows().getLast();
+        require(flow.attacks().size() == 1);
+        AttackAttempt attack = flow.attacks().getFirst();
+        require(flow.rootFrameKey().equals(attack.frameKey()) && !attack.opportunityAttack()
+                && attack.monsterAttack() == null && attack.spellAttack() == null
+                && command.actorId().equals(attack.actorId()) && command.targetId().equals(attack.targetId())
+                && command.itemId().equals(attack.itemId()));
+        Combatant source = member(before, command.actorId()), next = member(after, command.actorId());
+        AttackSequence retained = source.sequence(), sequence = next.sequence();
+        require(sequence != null && sequence.sequenceKey().equals(attack.sequenceKey()));
+        if (source.hasOpenAttackSequence()) {
+            require(next.actionsRemaining() == source.actionsRemaining() && sequence.sequenceKey().equals(retained.sequenceKey())
+                    && sequence.limit() == retained.limit() && sequence.forfeited() == retained.forfeited()
+                    && attack.attackOrdinal() == retained.performed());
+        } else {
+            require(source.actionAvailable() && next.actionsRemaining() == source.actionsRemaining() - 1
+                    && sequence.sequenceKey().equals(Schema2CombatRules.key(event.operationId(), "sequence"))
+                    && sequence.forfeited() == 0 && attack.attackOrdinal() == 0);
+        }
+        boolean spent = attack.rangedAttack() != null || attack.status() == AttackStatus.RESOLVED;
+        require(sequence.performed() == attack.attackOrdinal() + (spent ? 1 : 0));
+    }
+
     private static void validateRangedAttackTransition(Event event) {
         Map<UUID, AttackAttempt> retained = new HashMap<>();
         if (event.before() != null) for (Flow flow : event.before().flows()) for (AttackAttempt attack : flow.attacks())
@@ -467,12 +496,6 @@ public final class Schema2CombatHistory {
             require(++spent == 1 && uses.size() == 1 && event.command().kind() == Kind.ATTACK
                     && attack.actorId().equals(event.command().actorId()) && attack.targetId().equals(event.command().targetId())
                     && attack.itemId().equals(event.command().itemId()) && attack.actorId().equals(event.before().activeActor()));
-            var sequence = source.sequence();
-            var next = member(event.after(), attack.actorId()).sequence();
-            require(sequence != null && !sequence.closed() && next != null && sequence.sequenceKey().equals(attack.sequenceKey())
-                    && attack.attackOrdinal() == sequence.performed() && next.sequenceKey().equals(sequence.sequenceKey())
-                    && next.limit() == sequence.limit() && next.forfeited() == sequence.forfeited()
-                    && next.performed() == sequence.performed() + 1);
             AmmunitionUse use = uses.getFirst();
             require(attack.actorId().equals(use.characterId()) && attack.frameKey().equals(use.frameKey())
                     && ranged.ammunitionItemId().equals(use.itemId()) && use.before() != null && use.after() != null

@@ -8,7 +8,7 @@ const {spawn} = require('node:child_process');
 const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 const {chromium} = require('playwright');
-const {observeStorageAction, waitForStorageReady} = require('./browser-action.cjs');
+const {observeStorageAction, showCharacter, waitForStorageReady} = require('./browser-action.cjs');
 
 const project = path.resolve(__dirname, '../..');
 const sample = path.join(project, 'src/main/resources/campaign-packs/phandelver-kennel.json');
@@ -37,6 +37,23 @@ async function exercise(page) {
   const shieldSpell = page.locator('#domain-spellbook [name=learned] option[value$="/spell.shield"]');
   assert.equal(await shieldItem.textContent(), '盾牌');
   assert.equal(await shieldSpell.textContent(), '护盾术');
+
+  const expectedCards = [
+    {name: '苔影', className: '游荡者', feature: '偷袭'},
+    {name: '晨钟', className: '牧师', feature: '生命领域法术与生命门徒', resource: '牧师一环法术位 2/2', cantrip: '圣火术'},
+    {name: '墨羽', className: '法师', feature: '奥术回想', resource: '法师一环法术位 2/2', cantrip: '火焰箭'},
+    {name: '石盾', className: '战士', feature: '回气', resource: '战士回气次数 1/1'}
+  ];
+  const card = page.locator('#storage-characters article');
+  for (const {name, className, feature, resource, cantrip} of expectedCards) {
+    const character = game.characters.find(entry => entry.name === name);
+    assert.ok(character, `Missing kennel character ${name}`);
+    await showCharacter(page, 'RULE', character.id);
+    await card.getByText(`职业：${className} 1`, {exact: true}).waitFor();
+    await card.getByText(/^特性：/).filter({hasText: feature}).waitFor();
+    if (resource) await card.getByText(/^资源：/).filter({hasText: resource}).waitFor();
+    if (cantrip) await card.getByText(/^已知戏法：/).filter({hasText: `${cantrip}（${className} · 可施放）`}).waitFor();
+  }
 
   const wolf = game.space.monsters.find(monster => monster.name === '守洞狼');
   const fighter = game.characters.find(character => character.name === '石盾');
@@ -79,6 +96,8 @@ async function exercise(page) {
 
   const combatForm = page.locator('#domain-combat');
   const combatKind = combatForm.locator('[name=kind]');
+  const closeOutput = page.locator('#dm-command-output-close');
+  const latestFeedback = page.locator('#dm-command-feedback > :last-child');
   const postsBeforeRouting = domainPosts;
   assert.equal(await combatKind.locator('option[value=BEGIN_ATTACK]').count(), 0);
   await combatKind.selectOption('ATTACK');
@@ -123,6 +142,7 @@ async function exercise(page) {
   let attack = lastAttack(current);
   const resolutionRolls = [...attackEvent.resolution.rolls];
   if (attack.status === 'DAMAGE_PENDING_OUTCOME') {
+    if (await closeOutput.isVisible()) await closeOutput.click();
     const normalDamage = page.getByRole('button', {name: '按通常伤害结算', exact: true});
     current = (await action('domain', () => normalDamage.click())).campaign.domain;
     resolutionRolls.push(...current.combats[0].events.at(-1).resolution.rolls);
@@ -145,6 +165,8 @@ async function exercise(page) {
   assert.equal(onHit?.difficultyClass ?? null, attack.hit ? 11 : null);
   const hitPoints = state => state.characters.find(character => character.id === fighter.id).hitPoints;
   assert.equal(hitPoints(current), Math.max(0, hitPoints(before) - attack.damageAmount));
+  await latestFeedback.filter({hasText: '守洞狼 → 石盾'}).filter({hasText: `伤害 ${attack.damageAmount}`})
+    .filter({hasText: `目标生命值 ${hitPoints(before)} → ${hitPoints(current)}`}).waitFor();
   const outcome = attack.hit ? (attack.critical ? ' · 重击 · ' : ' · 命中 · ') : ' · 未命中';
   await page.locator('#domain-combat-summary .monster-attack-result')
     .filter({hasText: '守洞狼 → 石盾'}).filter({hasText: `d20=${attack.firstD20}`})
@@ -157,6 +179,35 @@ async function exercise(page) {
     ordinaryActions: [budget.actionsRemaining, wolfBudget(history.current).actionsRemaining],
     reactionAvailable: wolfBudget(history.current).reactionAvailable, attackRoots,
     attackRoot: root.operationId}));
+
+  if (await closeOutput.isVisible()) await closeOutput.click();
+  const canvas = page.locator('#domain-combat-map-canvas');
+  const destination = {x: 5, y: 4};
+  const point = await canvas.evaluate((element, cell) => {
+    const cellWidth = (element.width - 36 - 18) / 10;
+    const cellHeight = (element.height - 26 - 15) / 7;
+    const bounds = element.getBoundingClientRect();
+    return {x: (36 + (cell.x + 0.5) * cellWidth) * bounds.width / element.width,
+      y: (26 + (cell.y + 0.5) * cellHeight) * bounds.height / element.height};
+  }, destination);
+  const postsBeforeMove = domainPosts;
+  await canvas.click({position: point});
+  assert.equal(await combatKind.inputValue(), 'MOVE');
+  assert.equal(await combatForm.locator('[name=actorId]').inputValue(), wolf.id);
+  assert.equal(await combatForm.locator('[name=x]').inputValue(), '5');
+  assert.equal(await combatForm.locator('[name=y]').inputValue(), '4');
+  assert.equal(domainPosts, postsBeforeMove);
+  const movement = await observeStorageAction(page, 'domain',
+    () => combatForm.getByRole('button', {name: '执行战斗行动', exact: true}).click(), {});
+  const move = JSON.parse(movement.request.get('payload')).command;
+  assert.equal(move.kind, 'MOVE');
+  assert.equal(move.actorId, wolf.id);
+  assert.deepEqual(move.path, [{type: 'scene.Position', x: '5', y: '4'}]);
+  const moved = movement.body.campaign.domain;
+  assert.equal(domainPosts, postsBeforeMove + 1);
+  assert.deepEqual(moved.positions.find(row => row.characterId === wolf.id).grid, destination);
+  assert.equal(moved.roots.length, current.roots.length + 1);
+  assert.equal(wolfBudget(moved.combats[0].current).actionsRemaining, 0);
 
   const ended = await action('end', () => page.locator('#storage-end').click());
   assert.equal(ended.storage.state, 'IDLE');
@@ -176,6 +227,109 @@ async function exercise(page) {
   assert.notEqual(loaded.campaign.campaignId, builtin.campaign.campaignId);
   assert.equal(loaded.campaign.domain.combats[0].current.status, 'EXPLORATION');
   assert.notEqual(loaded.campaign.domain.characters[0].id, game.characters[0].id);
+
+  // The uploaded pack gives the fighter a fresh turn unaffected by the built-in wolf's bite.
+  current = loaded.campaign.domain;
+  const swordsman = current.characters.find(character => character.name === fighter.name);
+  const target = current.space.monsters.find(monster => monster.name === wolf.name);
+  const equippedItem = key => swordsman.state.equipment.find(item => item.item.ruleKey === key).itemId;
+  const longSword = equippedItem('item.longsword');
+  const shield = equippedItem('item.shield');
+  const fighterBudget = () => current.combats[0].current.combatants.find(row => row.characterId === swordsman.id);
+  const targetHitPoints = () => current.space.monsters.find(monster => monster.id === target.id).hitPoints;
+  await page.locator('[data-pane="combat"]').click();
+  let turn = await battle('#domain-combat-start', 'REENTER_COMBAT');
+  for (let step = 0; turn !== swordsman.id && step < current.combats[0].current.initiative.length; step++) {
+    turn = await nextTurn();
+  }
+  assert.equal(turn, swordsman.id);
+  assert.equal(fighterBudget().sequence, null);
+  assert.equal(fighterBudget().actionsRemaining, 1);
+  assert.equal(await combatKind.locator('option[value=BEGIN_ATTACK]').count(), 0);
+  const standardSubmit = combatForm.getByRole('button', {name: '执行战斗行动', exact: true});
+  const prepareAttack = async itemId => {
+    await combatKind.selectOption('ATTACK');
+    await combatForm.locator('[name=targetId]').selectOption(target.id);
+    await combatForm.locator('[name=itemId]').selectOption(itemId);
+  };
+
+  const beforeStrike = current;
+  const beforeHp = targetHitPoints();
+  const postsBeforeStrike = domainPosts;
+  await prepareAttack('');
+  await standardSubmit.click();
+  await latestFeedback.filter({hasText: '请选择攻击目标和持用的武器'}).waitFor();
+  assert.equal(domainPosts, postsBeforeStrike);
+  await closeOutput.click();
+  await prepareAttack(shield);
+  const failedPost = page.waitForResponse(response =>
+    response.url() === origin + '/api/host/storage/domain' && response.request().method() === 'POST');
+  await standardSubmit.click();
+  const failed = await failedPost;
+  assert.equal(failed.status(), 409);
+  assert.deepEqual(await failed.json(), {status: 'ERROR', code: 'DOMAIN_REJECTED', reason: 'S2_COMBAT_WEAPON_NOT_PREPARED'});
+  const failedCommand = JSON.parse(new URLSearchParams(failed.request().postData()).get('payload')).command;
+  assert.equal(failedCommand.kind, 'ATTACK');
+  assert.equal(failedCommand.itemId, shield);
+  await latestFeedback.filter({hasText: '攻击失败'}).filter({hasText: '持用武器'}).waitFor();
+  await waitForStorageReady(page);
+  const unchanged = await page.request.get(origin + '/api/host/storage/state');
+  assert.equal(unchanged.status(), 200);
+  assert.deepEqual((await unchanged.json()).campaign.domain, beforeStrike);
+  assert.equal(domainPosts, postsBeforeStrike + 1);
+  await closeOutput.click();
+
+  await prepareAttack(longSword);
+  const strikeTiming = {};
+  const strike = await observeStorageAction(page, 'domain', () => standardSubmit.click(), strikeTiming);
+  const weaponCommand = JSON.parse(strike.request.get('payload')).command;
+  assert.deepEqual([weaponCommand.kind, weaponCommand.actorId, weaponCommand.targetId, weaponCommand.itemId],
+    ['ATTACK', swordsman.id, target.id, longSword]);
+  current = strike.body.campaign.domain;
+  assert.equal(domainPosts, postsBeforeStrike + 2);
+  assert.equal(current.roots.length, beforeStrike.roots.length + 1);
+  assert.equal(current.roots.at(-1).operationId, strikeTiming.requestId);
+  const weaponEvent = current.combats[0].events.at(-1);
+  assert.equal(current.combats[0].events.length, beforeStrike.combats[0].events.length + 1);
+  assert.equal(weaponEvent.command.kind, 'ATTACK');
+  assert.equal(weaponEvent.operationId, strikeTiming.requestId);
+  assert.equal(fighterBudget().actionsRemaining, 0);
+
+  if (lastAttack(current).status === 'DAMAGE_PENDING_OUTCOME') {
+    await latestFeedback.filter({hasText: '等待'}).waitFor();
+    await closeOutput.click();
+    const normalDamage = page.locator('#domain-pending').getByRole('button', {name: '按通常伤害结算', exact: true});
+    current = (await action('domain', () => normalDamage.click())).campaign.domain;
+  }
+  const swordAttack = lastAttack(current);
+  assert.equal(swordAttack.status, 'RESOLVED');
+  assert.equal(swordAttack.actorId, swordsman.id);
+  assert.equal(swordAttack.targetId, target.id);
+  assert.equal(swordAttack.itemId, longSword);
+  assert.equal(swordAttack.attackOrdinal, 0);
+  assert.equal(fighterBudget().actionsRemaining, 0);
+  assert.deepEqual(fighterBudget().sequence,
+    {sequenceKey: swordAttack.sequenceKey, limit: 1, performed: 1, forfeited: 0, closed: true});
+  assert.equal(targetHitPoints(), Math.max(0, beforeHp - swordAttack.damageAmount));
+  if (!swordAttack.hit) assert.equal(swordAttack.damageAmount, 0);
+  const hpText = `目标生命值 ${beforeHp} → ${targetHitPoints()}`;
+  await latestFeedback.filter({hasText: hpText}).waitFor();
+  const result = (await latestFeedback.innerText()).split(' · ');
+  assert.ok(result.includes(`${swordsman.name} → ${target.name}`));
+  assert.ok(result.includes(swordAttack.hit ? (swordAttack.critical ? '命中（重击）' : '命中') : '未命中'));
+  assert.ok(result.includes(`伤害 ${swordAttack.damageAmount}`));
+  assert.ok(result.includes(hpText));
+  console.log(JSON.stringify({weaponAttack: swordAttack.hit ? 'hit' : 'miss', d20: swordAttack.selectedD20,
+    damage: swordAttack.damageAmount, targetHitPoints: [beforeHp, targetHitPoints()], rejectedShield: true}));
+  await closeOutput.click();
+  await prepareAttack(longSword);
+  await standardSubmit.click();
+  await latestFeedback.filter({hasText: '攻击失败'}).filter({hasText: '没有剩余普通动作'}).waitFor();
+  await waitForStorageReady(page);
+  const exhausted = await page.request.get(origin + '/api/host/storage/state');
+  assert.deepEqual((await exhausted.json()).campaign.domain, current);
+  await closeOutput.click();
+  await action('end', () => page.locator('#storage-end').click());
   assert.deepEqual(errors, []);
 }
 
@@ -203,7 +357,7 @@ async function main() {
     assert.ok(ready, 'Disposable application failed to start');
     browser = await chromium.launch({headless: true, executablePath: process.env.DND_BROWSER_EXECUTABLE});
     await exercise(await browser.newPage());
-    console.log('Campaign packs passed: built-in, map preparation, initiative, wolf attack, end, file upload, independent identities.');
+    console.log('Campaign packs passed: built-in, Chinese character cards, map preparation, initiative, wolf attack, map-selected move, end, file upload, independent identities, single-submit weapon attack and rejected shield.');
   } finally {
     clearTimeout(timeout);
     if (browser) await browser.close();

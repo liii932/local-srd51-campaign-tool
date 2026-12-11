@@ -13,8 +13,11 @@ function waitForExactText(page, selector, expected) {
 
 function waitForHistoryCount(page, expected) {
   const selector = expected === 0 ? '#storage-history:not(:has(> li))'
-    : '#storage-history > li:nth-of-type(' + expected + '):last-of-type';
-  return page.locator(selector).waitFor({state: 'attached'});
+    : '#storage-history > li:nth-of-type(' + Math.min(expected, 100) + '):last-of-type';
+  const last = page.locator(selector);
+  // Once the visible list is full, its length alone cannot confirm a refresh.
+  const ready = expected > 100 ? last.filter({hasText: new RegExp('^' + expected + '[.] ')}) : last;
+  return ready.waitFor({state: 'attached'});
 }
 
 // Card browsing is independent of the working form. Never refresh state to select a card.

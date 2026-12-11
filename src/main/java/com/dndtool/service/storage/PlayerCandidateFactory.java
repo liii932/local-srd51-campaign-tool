@@ -292,7 +292,7 @@ public final class PlayerCandidateFactory {
 
         void attacks(UUID actor, Set<UUID> visible, Set<UUID> visibleMonsters) {
             var source = battle.combatants().stream().filter(c -> actor.equals(c.characterId())).findFirst().orElseThrow();
-            if (source.sequence() == null || source.sequence().closed()) return;
+            if (!source.hasOpenAttackSequence()) return;
             var context = roster.get(actor);
             for (var item : context.character().equipment()) {
                 if (!Set.of("MAIN_HAND", "OFF_HAND", "BOTH_HANDS").contains(item.location())) continue;

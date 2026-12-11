@@ -583,11 +583,10 @@ public final class Schema2CombatRules {
         if(Schema2MonsterRules.isMonster(p.before,actor.characterId())) {if(!Schema2MonsterRules.living(p.roster,p.before,actor.characterId()))throw invalid("S2_COMBAT_ACTOR_INACTIVE");if(command.kind()==Kind.BEGIN_ATTACK)throw invalid("S2_MONSTER_ACTION_UNSUPPORTED");}
         else active(p.roster.get(actor.characterId()));
         switch (command.kind()) {
-            case DASH, DISENGAGE, DODGE, BEGIN_ATTACK -> {
+            case DASH, DISENGAGE, DODGE -> {
                 if (!actor.actionAvailable()) throw invalid("S2_COMBAT_ACTION_UNAVAILABLE");
-                if (command.kind() == Kind.BEGIN_ATTACK && actor.sequence() != null && !actor.sequence().closed()) throw invalid("S2_COMBAT_SEQUENCE_ACTIVE");
-                if (command.kind() == Kind.BEGIN_ATTACK) attackAllowance(p.roster.get(actor.characterId()));
             }
+            case BEGIN_ATTACK -> prepareAttackSequence(actor, p.roster.get(actor.characterId()));
             case CUNNING_DASH, CUNNING_DISENGAGE -> requireCunningAction(p, actor);
             case HIDE, SEARCH, NIMBLE_HIDE, NIMBLE_DISENGAGE, CUNNING_HIDE -> {
                 if (command.kind() == Kind.CUNNING_HIDE) requireCunningAction(p, actor);
@@ -775,20 +774,19 @@ public final class Schema2CombatRules {
                             .toList();
                     battle = copy(battle, Status.EXPLORATION, battle.round(), battle.turnNumber(), battle.activeOrdinal(), actors, battle.flows());
                 }
-                case DASH, DISENGAGE, DODGE, BEGIN_ATTACK, CUNNING_DASH, CUNNING_DISENGAGE -> {
+                case BEGIN_ATTACK -> battle = replaceActor(battle,
+                        beginAttackSequence(p.operationId, actor, p.roster.get(actor.characterId())));
+                case DASH, DISENGAGE, DODGE, CUNNING_DASH, CUNNING_DISENGAGE -> {
                     Kind kind = p.command.kind();
                     Combatant paid = kind == Kind.CUNNING_DASH || kind == Kind.CUNNING_DISENGAGE
                             ? actor.spendBonusAction() : actor.spendAction();
-                    AttackSequence sequence = kind == Kind.BEGIN_ATTACK
-                            ? new AttackSequence(key(p.operationId,"sequence"),attackAllowance(p.roster.get(actor.characterId())),0,0,false)
-                            : actor.sequence();
                     int dashBonus = kind == Kind.DASH || kind == Kind.CUNNING_DASH
                             ? speed(p.roster, battle, actor.characterId()) : 0;
                     battle = replaceActor(battle, new Combatant(paid.characterId(), paid.position(), paid.side(),
                             paid.actionsRemaining(), paid.bonusActionsRemaining(), paid.reactionAvailable(), paid.movementSpentHalfFeet(),
                             paid.movementBonus() + dashBonus, paid.disengaged() || kind == Kind.DISENGAGE || kind == Kind.CUNNING_DISENGAGE,
                             paid.dodging() || kind == Kind.DODGE && speed(p.roster, battle, actor.characterId()) > 0,
-                            sequence, paid.prone(), paid.actionSurged()));
+                            paid.sequence(), paid.prone(), paid.actionSurged()));
                 }
                 case END_CONCENTRATION -> battle=Schema2SpellRules.end(battle,p.command.actorId(),"VOLUNTARY",facts);
                 case HIDE, SEARCH, NIMBLE_HIDE, NIMBLE_DISENGAGE, CUNNING_HIDE -> {
@@ -1105,6 +1103,18 @@ public final class Schema2CombatRules {
     static Battle appendFlow(Battle b,Flow flow) {var flows=new ArrayList<>(b.flows());flows.add(flow);return copy(b,b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.combatants(),flows);}
 
     public void validateState(Battle state) { Schema2CombatStateValidator.validate(state); }
+
+    static int prepareAttackSequence(Combatant actor, Context context) {
+        if (!actor.actionAvailable()) throw invalid("S2_COMBAT_ACTION_UNAVAILABLE");
+        if (actor.hasOpenAttackSequence()) throw invalid("S2_COMBAT_SEQUENCE_ACTIVE");
+        return attackAllowance(context);
+    }
+
+    static Combatant beginAttackSequence(UUID operation, Combatant actor, Context context) {
+        int limit = prepareAttackSequence(actor, context);
+        return actor.spendAction().withSequence(new AttackSequence(key(operation, "sequence"), limit, 0, 0, false));
+    }
+
     private static int attackAllowance(Context context) {
         return Schema2FeatureSupport.attacksPerAttackAction(context.material(),context.character());
     }

@@ -185,6 +185,121 @@
     },
     {
       "module": "srd51_characters",
+      "type": "character.class",
+      "description": [
+        "Current finite class source. HP, class skill/save training and the explicitly registered mechanisms execute; this is not a complete SRD class. Unimplemented class/subclass features remain catalog-only OPTION metadata and are not acquired.",
+        "本应用支持生命值、职业技能与豁免熟练，以及已接入的职业规则。尚未实现的职业和子职特性只列在目录中，角色无法取得。"
+      ],
+      "names": {
+        "class.fighter": ["Fighter (bounded application)", "战士"],
+        "class.wizard": ["Wizard (bounded application)", "法师"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.class",
+      "description": [
+        "Current finite class source. HP, class skill/save training and the explicitly registered mechanisms execute; this is not a complete SRD class.",
+        "本应用支持生命值、职业技能与豁免熟练，以及已接入的职业规则。"
+      ],
+      "names": {
+        "class.cleric": ["Cleric (bounded application)", "牧师"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.class",
+      "description": [
+        "Single-class Rogue at levels 1–2 with its starting proficiencies, Expertise and Cunning Action.",
+        "本应用支持一至二级单职业游荡者的初始熟练、专精和灵巧动作。"
+      ],
+      "names": {
+        "class.rogue": ["Rogue (bounded application)", "游荡者"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.class_progression",
+      "description": [
+        "Complete bounded growth declarations for the supported level range; unsupported class feature effects remain BLOCKED.",
+        "适用于本应用支持的等级范围。尚未接入的职业特性效果无法发动。"
+      ],
+      "names": {
+        "progression.fighter": ["Fighter bounded advancement", "战士成长"],
+        "progression.cleric": ["Cleric bounded advancement", "牧师成长"],
+        "progression.wizard": ["Wizard bounded advancement", "法师成长"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.class_progression",
+      "description": [
+        "Rogue d8 hit dice, starting proficiencies and single-class advancement through level 2.",
+        "游荡者使用 d8 生命骰，获得初始熟练，单职业可升至二级。"
+      ],
+      "names": {
+        "progression.rogue": ["Rogue bounded advancement", "游荡者成长"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.subclass",
+      "description": [
+        "Only the explicitly listed feature algorithms execute; acquisition is distinct from feature effect execution.",
+        "角色取得特性后，只有已接入的特性效果会结算。"
+      ],
+      "names": {
+        "subclass.champion": ["Champion", "勇士"],
+        "subclass.life": ["Life Domain", "生命领域"],
+        "subclass.evocation": ["Evocation", "塑能学派"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "Choose the Defense Fighting Style at fighter level 1 to gain +1 Armor Class while wearing light, medium, or heavy armor. A shield alone does not qualify.",
+        "战士可在一级选择防御战斗风格。穿着轻甲、中甲或重甲时，护甲等级加一。单独持盾无法获得这项加值。"
+      ],
+      "names": {
+        "feature.fighter_defense": ["Defense", "防御"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "Spend a bonus action on your own turn to regain 1d10 + fighter level hit points, up to your hit point maximum. One use is restored by finishing a short or long rest. The SQLite application supports this feature for single-class fighters at levels 1–6 during active combat.",
+        "战斗中，一至六级单职业战士可在自己的回合用一个附赠动作恢复 1d10 加战士等级的生命值，最多恢复至生命值上限。完成短休或长休后恢复一次回气。"
+      ],
+      "names": {
+        "feature.fighter_second_wind": ["Second Wind", "回气"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "Starting at fighter level 2, spend one use on your own active combat turn to gain an additional ordinary action for that turn. A short or long rest restores the use in the supported fighter levels 2–6.",
+        "二至六级战士可在战斗中的自己回合发动一次动作如潮，在该回合获得一个额外的普通动作。完成短休或长休后恢复使用次数。"
+      ],
+      "names": {
+        "feature.fighter_action_surge": ["Action Surge", "动作如潮"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "At fighter levels 5–6, you can make up to two supported melee attacks when you take the Attack action on your turn.",
+        "五至六级战士在自己的回合执行攻击动作时，可以进行至多两次本应用支持的近战攻击。"
+      ],
+      "names": {
+        "feature.fighter_extra_attack": ["Extra Attack", "额外攻击"]
+      }
+    },
+    {
+      "module": "srd51_characters",
       "type": "character.feature",
       "description": [
         "At Rogue level 1, choose two proficient skills or one proficient skill and thieves’ tools. Eligible checks with the chosen proficiencies double the proficiency bonus.",
@@ -192,6 +307,140 @@
       ],
       "names": {
         "feature.rogue_expertise": ["Expertise", "专精"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "At Rogue levels 1–2, once per turn you may add 1d6 to a hit with a finesse or ranged weapon, if you have advantage or a non-incapacitated enemy of the target is within 5 feet of it and you lack disadvantage.",
+        "一至二级游荡者每回合可对一次灵巧武器或远程武器的命中追加 1d6 伤害。攻击具有优势即可使用。若目标五尺内有一个未失能的敌人，且此次攻击没有劣势，也可使用。"
+      ],
+      "names": {
+        "feature.rogue_sneak_attack": ["Sneak Attack", "偷袭"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "At Rogue level 2, use the existing bonus action to Dash, Disengage or Hide on your active combat turn.",
+        "战斗中，二级游荡者可以在自己的回合用附赠动作疾走、撤离或躲藏。"
+      ],
+      "names": {
+        "feature.rogue_cunning_action": ["Cunning Action", "灵巧动作"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "A single-class Champion fighter at class levels 3–6 scores a critical hit when the selected d20 for a supported melee weapon attack is 19 or 20.",
+        "选择勇士子职的三至六级单职业战士进行本应用支持的近战武器攻击时，选中的 d20 点数为 19 或 20 即构成重击。"
+      ],
+      "names": {
+        "feature.champion_improved_critical": ["Improved Critical", "精通重击"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "Always-prepared Bless and Cure Wounds; the bounded life-domain consumer includes Disciple of Life healing and heavy armor is declared in this class’s initial training.",
+        "始终准备祝福术与疗伤术。已接入的生命领域规则包含生命门徒的治疗加值，初始训练包含重甲熟练。"
+      ],
+      "names": {
+        "feature.life_domain_spellcasting": ["Life domain spells and Disciple of Life", "生命领域法术与生命门徒"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "When you present a held holy symbol, nearby undead that see or hear you make a Wisdom save against your spell save DC.",
+        "呈示手持的圣徽时，附近能看见或听见你的亡灵各进行一次感知豁免，难度采用你的法术豁免 DC。"
+      ],
+      "names": {
+        "feature.cleric_turn_undead": ["Channel Divinity: Turn Undead", "引导神力：驱散亡灵"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "Present a held holy symbol to distribute five hit points per Cleric level. Nearby living recipients can recover up to half of maximum hit points.",
+        "呈示手持的圣徽，将牧师等级乘以五所得的治疗量分配给附近存活的生物。每个目标最多恢复到自身生命值上限的一半。"
+      ],
+      "names": {
+        "feature.life_preserve_life": ["Channel Divinity: Preserve Life", "引导神力：维持生命"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.feature",
+      "description": [
+        "Bounded spellbook, learning, preparation and supported first- through third-rank slot resources.",
+        "本应用支持有限的法术书、法术学习与准备，以及一至三环法术位。"
+      ],
+      "names": {
+        "feature.wizard_spellcasting": ["Wizard Spellcasting", "法师施法"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.resource",
+      "description": [
+        "Tracks the one use consumed by the supported Second Wind combat action. Completing a short or long rest restores it. The application enforces the feature's class and combat eligibility.",
+        "记录战斗中发动回气所消耗的次数。完成短休或长休后恢复。本应用会核对发动回气所需的职业和战斗条件。"
+      ],
+      "names": {
+        "resource.fighter.second_wind": ["Fighter Second_Wind", "战士回气次数"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.resource",
+      "description": [
+        "Tracks Action Surge uses and restores them upon finishing a short or long rest. Only the Action Surge combat action spends the use.",
+        "记录动作如潮的使用次数，只在战斗中发动动作如潮时扣除。完成短休或长休后恢复。"
+      ],
+      "names": {
+        "resource.fighter.action_surge": ["Fighter Action Surge", "战士动作如潮次数"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.resource",
+      "description": [
+        "Two first-rank spell slots at Cleric level 1 and three at level 2. A completed long rest restores expended slots.",
+        "一级牧师有两个一环法术位，二级有三个。完成长休后恢复已消耗的法术位。"
+      ],
+      "names": {
+        "resource.cleric.slot1": ["Cleric first-rank spell slots", "牧师一环法术位"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.resource",
+      "description": [
+        "Turn Undead and Preserve Life share this use. Finish a short or long rest to restore it.",
+        "驱散亡灵和维持生命共用一次引导神力。完成短休或长休后恢复。"
+      ],
+      "names": {
+        "resource.channel_divinity": ["Cleric Channel Divinity", "牧师引导神力"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.resource",
+      "description": [
+        "Tracks finite uses and rest recovery only; resource spending does not execute an unsupported feature. Class-level support gates apply before these profiles are used.",
+        "记录有限的使用次数及休息恢复情况，仅在支持的职业等级范围内生效。花费资源本身无法发动尚未接入的特性。"
+      ],
+      "names": {
+        "resource.wizard.slot1": ["Wizard Slot1", "法师一环法术位"],
+        "resource.wizard.slot2": ["Wizard Slot2", "法师二环法术位"],
+        "resource.wizard.slot3": ["Wizard Slot3", "法师三环法术位"]
       }
     },
     {
@@ -316,6 +565,39 @@
       ],
       "names": {
         "weapon_attack.shortbow": ["Shortbow Attack", "短弓攻击"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.feature",
+      "description": [
+        "Once per day after a short rest recover slots with combined levels at most half wizard level rounded up; no sixth-rank or higher slots.",
+        "每天可在完成一次短休后恢复法术位，所选法术位的环阶总和不得超过法师等级的一半（向上取整）。只能选择五环及以下的法术位。"
+      ],
+      "names": {
+        "feature.wizard_arcane_recovery": ["Arcane Recovery", "奥术回想"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.feature",
+      "description": [
+        "Catalog metadata only. This finite application profile does not acquire or execute this class or subclass feature.",
+        "仅在目录中列出。当前应用中无法取得或应用这项特性。"
+      ],
+      "names": {
+        "feature.evocation_savant": ["Evocation Savant", "塑能学者"]
+      }
+    },
+    {
+      "module": "srd51_magic",
+      "type": "character.feature",
+      "description": [
+        "A Wizard who chooses Evocation at level 2 may protect up to two visible creatures within first-rank Burning Hands. Chosen creatures automatically succeed on the Dexterity save and take no damage.",
+        "二级选择塑能学派的法师可在施放一环燃烧之手时，保护范围内至多两个可见生物。所选生物自动通过敏捷豁免且不受伤害。"
+      ],
+      "names": {
+        "feature.sculpt_spells": ["Sculpt Spells", "法术塑形"]
       }
     },
     {
