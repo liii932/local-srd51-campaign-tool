@@ -152,6 +152,12 @@ public final class CampaignDomainCommands {
                 if (Set.of("START", "OPEN_SCENE", "SET_SCENE_ROSTER", "CLOSE_SCENE").contains(command.kind().name())) throw CampaignJson.bad("Use the explicit spatial lifecycle command");
                 combatId = existing.current().combatId(); subject = combatId;
                 preflightGrid(before, command);
+                var battle = existing.current();
+                if (actor.kind() == CampaignParticipationData.ActorKind.PLAYER && command.kind() == Schema2CombatState.Kind.ATTACK
+                        && battle.status() == Schema2CombatState.Status.ACTIVE && battle.activeFlow() == null
+                        && actor.characterId().equals(battle.activeActor()) && battle.combatants().stream().noneMatch(combatant ->
+                            combatant.characterId().equals(actor.characterId()) && combatant.hasOpenAttackSequence()))
+                    throw new IllegalArgumentException("S2_COMBAT_SEQUENCE_UNAVAILABLE");
                 var changed = CampaignSpaceCommands.sceneCommand(snapshot.campaignId(), before, combatId, operationId,
                         command, dice, retainedOperations);
                 characters = new ArrayList<>(changed.characters()); combats = new ArrayList<>(changed.combats()); positions = new ArrayList<>(changed.positions()); space = changed.space();

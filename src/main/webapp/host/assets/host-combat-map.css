@@ -1,26 +1,83 @@
 #domain-combat-map {
-  margin-block: 16px;
-  padding: 16px;
-  border: 2px solid var(--border);
-  border-radius: 3px;
+  position: relative;
+  z-index: 5;
+  display: grid;
+  flex: none;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 5px 12px;
+  padding: 8px 16px;
+  border-bottom: 2px solid var(--border);
   background: var(--surface);
 }
-#domain-combat-map-heading { margin: 0; }
-#domain-combat-map-status, #domain-combat-map-empty { font-size: .86rem; }
+#domain-combat-map-heading { margin: 0; font-size: 1.05rem; }
+#domain-combat-map-status, #domain-combat-map-move-status, #domain-combat-map-empty { margin: 0; font-size: .86rem; }
+#domain-combat-map-status, #domain-combat-map-move-status { max-block-size: 3.2em; overflow: auto; }
+#domain-combat-map-content { grid-column: 1 / -1; }
 #domain-combat-map-overview {
   padding: 4px;
   border: 1px solid #d4c5b9;
   border-radius: 3px;
   background: var(--paper);
 }
-#domain-combat-map-canvas { display: block; max-width: 100%; height: auto; margin-inline: auto; }
-#domain-combat-map-coordinates { max-block-size: 18em; margin-bottom: 0; }
-#domain-combat-map-coordinates table { table-layout: fixed; }
-#domain-combat-map-coordinates th:first-child { width: 4em; white-space: nowrap; }
-#domain-combat-map-coordinates th:nth-child(3) { width: 7.4em; }
-#domain-combat-map-coordinates [data-current-turn] { color: var(--accent); font-weight: 650; }
+#domain-combat-map-canvas {
+  display: block;
+  max-inline-size: 100%;
+  inline-size: auto;
+  block-size: auto;
+  margin-inline: auto;
+}
+#domain-combat-map[data-move-available] canvas { cursor: crosshair; }
+#domain-combat-map-move-status, #domain-combat-map-empty { margin-top: 4px; }
+#domain-combat-map-cell-info {
+  position: absolute;
+  inset: 100% 8px auto;
+  pointer-events: none;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+  box-shadow: 0 4px 10px #1a1a1a26;
+}
+#domain-combat-map-marker-list {
+  margin-block: 12px;
+  padding: 8px 12px;
+  border: 2px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+}
+#domain-combat-map-marker-list summary { font-weight: 650; }
+#domain-combat-map-coordinates { max-block-size: 18em; margin-block: 8px 0; }
+:is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) table { table-layout: fixed; }
+:is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) th { background: var(--sidebar); }
+#domain-combat-map-coordinates th { position: sticky; top: 0; }
+:is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) th:first-child { width: 4em; white-space: nowrap; }
+:is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) th:nth-child(3) { width: 7.4em; }
+:is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) [data-current-turn] { color: var(--accent); font-weight: 650; }
 @media (max-width: 520px) {
-  #domain-combat-map { padding: 10px; }
-  #domain-combat-map-coordinates th, #domain-combat-map-coordinates td { padding-inline: 4px; }
-  #domain-combat-map-coordinates th:nth-child(3) { width: 6em; }
+  #domain-combat-map { padding-inline: 10px; }
+  :is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) :is(th, td) { padding-inline: 4px; }
+  :is(#domain-combat-map-cell-info, #domain-combat-map-coordinates) th:nth-child(3) { width: 6em; }
+}
+@media (min-width: 901px) and (max-height: 580px) {
+  #workspace-center-body { flex-direction: row; }
+  #domain-combat-map {
+    flex-basis: 42%;
+    align-self: flex-start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 4px 8px;
+    border-bottom: 0;
+    border-right: 2px solid var(--border);
+  }
+  #domain-combat-map-cell-info { inset: 10px auto auto 100%; inline-size: min(360px, calc(58vw - 358px)); }
+  @media (max-height: 480px) {
+    #domain-combat-map-status, #domain-combat-map-move-status { max-block-size: 1.6em; }
+    #domain-combat-map-overview { padding-block: 1px; }
+  }
+  @media (max-width: 1020px) {
+    #domain-combat-map-cell-info :is(th, td) { padding-inline: 4px; }
+    #domain-combat-map-cell-info th:first-child { width: 3em; }
+    #domain-combat-map-cell-info th:nth-child(3) { width: 5.5em; }
+    #workspace-center-body:has(> #domain-combat-map:not([hidden])) #workspace-center-content { padding-inline: 8px; }
+  }
 }

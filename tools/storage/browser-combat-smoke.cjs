@@ -150,8 +150,6 @@ async function main() {
     assert.ok(passes > 0, 'The current opportunity must be explicitly passed through the UI');
     assert.ok(closedWindowContinuations > 0, 'A WAITING_WINDOW owner with its exact CLOSED window must continue successfully');
     report.checks.push('Real leave-reach movement exposed an opportunity window; UI explicitly passed and continued, then returned into melee');
-    await form('domain-combat').locator('[name="kind"]').selectOption('BEGIN_ATTACK');
-    await action('domain', () => form('domain-combat').getByRole('button', {name: '执行战斗行动', exact: true}).click());
     await form('domain-combat').locator('[name="kind"]').selectOption('ATTACK');
     await form('domain-combat').locator('[name="targetId"]').selectOption(targetId);
     await form('domain-combat').locator('[name="itemId"]').selectOption(sword.itemId);

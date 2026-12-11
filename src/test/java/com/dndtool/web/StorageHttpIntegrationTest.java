@@ -1,6 +1,7 @@
 package com.dndtool.web;
 
 import com.dndtool.module.composition.ProductionRuleArtifact;
+import com.dndtool.service.Schema2CombatState;
 import com.dndtool.service.storage.BundledCampaignRules;
 import com.dndtool.service.storage.BundledRuleTestProcess;
 import com.google.gson.JsonArray;
@@ -82,6 +83,17 @@ class StorageHttpIntegrationTest {
             String first = campaign().get("campaignId").getAsString();
             assertEquals(4, domainState().getAsJsonArray("characters").size());
             assertEquals(1, state.getAsJsonArray("savedCampaigns").size());
+            var battle = domainState().getAsJsonArray("combats").get(0).getAsJsonObject().getAsJsonObject("current");
+            var attackers = battle.getAsJsonArray("combatants").asList();
+            UUID attacker = UUID.fromString(attackers.getFirst().getAsJsonObject().get("characterId").getAsString());
+            UUID target = UUID.fromString(attackers.getLast().getAsJsonObject().get("characterId").getAsString());
+            var combat = object("combatId", battle.get("combatId").getAsString(), "combatVersion", battle.get("version").getAsString());
+            combat.add("command", CampaignDomainCodec.toJson(Schema2CombatState.Command.attack(attacker, target, UUID.randomUUID())));
+            var rejectedAttack = command("domain", domainFields("combat-command", combat));
+            assertEquals(409, rejectedAttack.statusCode(), rejectedAttack.body());
+            assertEquals(object("status", "ERROR", "code", "DOMAIN_REJECTED", "reason", "S2_COMBAT_REQUIRED"), json(rejectedAttack));
+            combat.add("command", CampaignDomainCodec.toJson(Schema2CombatState.Command.action(Schema2CombatState.Kind.BEGIN_ATTACK, attacker)));
+            assertOpaqueError(command("domain", domainFields("combat-command", combat)), 409, "DOMAIN_REJECTED");
             assertError(command("pack-load", key), 409, "RUN_EXISTS");
             assertError(command("domain", fields("action", "adjudicated-check", "payload", "{}")), 409, "PROPOSAL_COMMAND_REQUIRED");
             assertError(command("domain", fields("action", "proposal-link-check", "payload", "{}")), 409, "PROPOSAL_COMMAND_REQUIRED");

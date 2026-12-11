@@ -50,10 +50,33 @@ class CampaignExtraAttackIntegrationTest {
             fixture.advance(fighter, 4);
             assertTrue(fixture.extraAttack(fighter).isEmpty());
             fixture.startBattle("四级试炼", placements, 20, 10, 5);
-            fixture.combat(Command.action(Kind.BEGIN_ATTACK, fighter));
-            fixture.combat(Command.attack(fighter, firstTarget, weapon), 1);
+            fixture.reject(Command.attack(fighter, secondTarget, weapon), "S2_COMBAT_OUT_OF_REACH");
+            assertTrue(fixture.attackCandidates(member).isEmpty());
+            var beforeFirst = fixture.access();
+            var firstAttack = fixture.combatInput(Command.attack(fighter, firstTarget, weapon));
+            var refused = assertCode("DOMAIN_REJECTED", () -> fixture.submit(id(), beforeFirst, firstAttack, Actor.player(member, fighter)));
+            assertEquals("S2_COMBAT_SEQUENCE_UNAVAILABLE", refused.getMessage());
+            assertEquals(beforeFirst, fixture.access());
+            assertNull(fixture.actor(fighter).sequence());
+            assertTrue(fixture.actor(fighter).actionAvailable());
+
+            String firstRequest = id();
+            fixture.failure = Boundary.AFTER_CHARACTER_UPDATE;
+            fixture.dice.add(1);
+            assertEquals("injected transaction failure", assertThrows(IllegalStateException.class,
+                    () -> fixture.submit(firstRequest, beforeFirst, firstAttack, null)).getMessage());
+            assertTrue(fixture.dice.isEmpty());
+            assertEquals(beforeFirst, fixture.access());
+            fixture.dice.add(1);
+            var firstAccepted = fixture.submit(firstRequest, beforeFirst, firstAttack, null);
             fixture.assertSequence(fighter, 1, 1, 0, true);
-            fixture.reject(Command.attack(fighter, firstTarget, weapon), "S2_COMBAT_SEQUENCE_UNAVAILABLE");
+            assertEquals(beforeFirst.revision() + 1, fixture.access().revision());
+            assertEquals(List.of(new CampaignSpaceData.Die(20, 1)), fixture.state().roots().getLast().rolls());
+            assertEquals(firstRequest, fixture.state().roots().getLast().operationId().toString());
+            var firstReplay = fixture.submit(firstRequest, beforeFirst, firstAttack, null);
+            assertTrue(firstReplay.lastCommand().replayed());
+            assertEquals(firstAccepted.history(), firstReplay.history());
+            fixture.reject(Command.attack(fighter, firstTarget, weapon), "S2_COMBAT_ACTION_UNAVAILABLE");
             fixture.leaveBattle(fighter, firstTarget, secondTarget);
 
             fixture.advance(fighter, 5);
@@ -63,21 +86,19 @@ class CampaignExtraAttackIntegrationTest {
             fixture.startBattle("五级试炼", placements, 20, 10, 5);
             fixture.reject(Command.action(Kind.BEGIN_ATTACK, firstTarget), "S2_COMBAT_NOT_CURRENT_TURN");
             var beforeAttack = fixture.access();
-            var forgedAllowance = fixture.combatInput(Command.action(Kind.BEGIN_ATTACK, fighter));
+            var forgedAllowance = fixture.combatInput(Command.attack(fighter, firstTarget, weapon));
             forgedAllowance.getAsJsonObject("command").addProperty("limit", "3");
             assertCode("INVALID_FILE", () -> fixture.submit(id(), beforeAttack, forgedAllowance, null));
             assertEquals(beforeAttack, fixture.access());
-            fixture.combat(Command.action(Kind.BEGIN_ATTACK, fighter));
-            AttackSequence started = fixture.assertSequence(fighter, 2, 0, 0, false);
             long firstHp = fixture.card(firstTarget).hitPoints();
             long secondHp = fixture.card(secondTarget).hitPoints();
             fixture.combat(Command.attack(fighter, firstTarget, weapon), 15, 2);
-            AttackAttempt first = fixture.attempts(started).getFirst();
+            AttackSequence afterFirst = fixture.assertSequence(fighter, 2, 1, 0, false);
+            AttackAttempt first = fixture.attempts(afterFirst).getFirst();
             assertEquals(0, first.attackOrdinal());
             assertEquals(15, first.firstD20());
             assertEquals(List.of(2), first.damageDice());
             assertEquals(firstHp - first.damageAmount(), fixture.card(firstTarget).hitPoints());
-            AttackSequence afterFirst = fixture.assertSequence(fighter, 2, 1, 0, false);
             assertEquals(List.of(firstTarget), fixture.attackTargets(member));
             fixture.reject(Command.attack(fighter, secondTarget, weapon), "S2_COMBAT_OUT_OF_REACH");
             fixture.reject(Command.action(Kind.BEGIN_ATTACK, fighter), "S2_COMBAT_ACTION_UNAVAILABLE");
@@ -103,7 +124,7 @@ class CampaignExtraAttackIntegrationTest {
             var reopened = fixture.access();
             assertNotEquals(beforeSave.epoch(), reopened.epoch());
             assertEquals(beforeSave.snapshot(), reopened.snapshot());
-            assertEquals(List.of(first), fixture.attempts(started));
+            assertEquals(List.of(first), fixture.attempts(afterFirst));
             assertEquals(afterFirst, fixture.assertSequence(fighter, 2, 1, 0, false));
 
             var candidate = fixture.attackCandidates(member).getFirst();
@@ -126,14 +147,14 @@ class CampaignExtraAttackIntegrationTest {
                     () -> fixture.submit(secondRequest, reopened, input, actor)).getMessage());
             assertTrue(fixture.dice.isEmpty());
             assertEquals(reopened, fixture.access());
-            assertEquals(List.of(first), fixture.attempts(started));
+            assertEquals(List.of(first), fixture.attempts(afterFirst));
             assertEquals(secondHp, fixture.card(secondTarget).hitPoints());
 
             fixture.dice.addAll(List.of(17, 3));
             var accepted = fixture.submit(secondRequest, reopened, input, actor);
             assertTrue(fixture.dice.isEmpty());
             var closed = fixture.assertSequence(fighter, 2, 2, 0, true);
-            assertEquals(started.sequenceKey(), closed.sequenceKey());
+            assertEquals(afterFirst.sequenceKey(), closed.sequenceKey());
             var attempts = fixture.attempts(closed);
             assertEquals(2, attempts.size());
             assertEquals(first, attempts.getFirst());
@@ -155,11 +176,45 @@ class CampaignExtraAttackIntegrationTest {
             var changed = input.deepCopy();
             changed.getAsJsonObject("command").addProperty("targetId", firstTarget.toString());
             assertCode("IDEMPOTENCY_CONFLICT", () -> fixture.submit(secondRequest, reopened, changed, actor));
-            fixture.reject(Command.attack(fighter, secondTarget, weapon), "S2_COMBAT_SEQUENCE_UNAVAILABLE");
+            fixture.reject(Command.attack(fighter, secondTarget, weapon), "S2_COMBAT_ACTION_UNAVAILABLE");
 
             UUID scene = fixture.battle().combatId();
             byte[] complete = Files.readAllBytes(service.savedFile(fixture.end()));
             assertTamperedFilesRejected(service, complete, scene, fighter);
+        }
+    }
+
+    @Test void firstShortbowShotSpendsTheActionAndArrowInOneRoot() throws Exception {
+        try (var fixture = new Fixture(temporary.resolve("first-shot"))) {
+            fixture.create();
+            UUID archer = fixture.character("弓手", "PC"), target = fixture.character("守卫", "NPC");
+            UUID bow = UUID.randomUUID(), arrow = UUID.randomUUID();
+            fixture.equipment(bow.toString(), archer, "ITEM_ACQUIRED",
+                    new EquipmentInput(bow, fixture.rule("equipment.item", "item.shortbow"), "CARRIED", "取得短弓"));
+            fixture.equipment(id(), archer, "ITEM_EQUIPPED", new EquipmentInput(bow, null, "BOTH_HANDS", "双手装备短弓"));
+            fixture.equipment(arrow.toString(), archer, "ITEM_ACQUIRED",
+                    new EquipmentInput(arrow, fixture.rule("equipment.item", "item.arrow"), "CARRIED", "取得箭矢"));
+            fixture.startBattle("远程攻击", List.of(new Deployment(archer, new Position(1, 0), 0),
+                    new Deployment(target, new Position(3, 0), 1)), 20, 10);
+
+            long initialRevision = fixture.access().revision();
+            Command shoot = Command.attack(archer, target, bow);
+            fixture.combat(shoot, 1);
+            var sequence = fixture.assertSequence(archer, 1, 1, 0, true);
+            assertEquals(arrow, fixture.attempts(sequence).getFirst().rangedAttack().ammunitionItemId());
+            assertEquals(initialRevision + 1, fixture.access().revision());
+            assertEquals(List.of(new CampaignSpaceData.Die(20, 1)), fixture.state().roots().getLast().rolls());
+            assertEquals(1, fixture.state().roots().getLast().characterOperations().size());
+            assertTrue(fixture.card(archer).equipment().stream().noneMatch(item -> item.itemId().equals(arrow)));
+
+            fixture.combat(Command.action(Kind.END_TURN, archer));
+            fixture.combat(Command.action(Kind.END_TURN, target));
+            fixture.reject(shoot, "S2_COMBAT_AMMUNITION_UNAVAILABLE");
+            assertNull(fixture.actor(archer).sequence());
+            assertTrue(fixture.actor(archer).actionAvailable());
+            var beforeEnd = fixture.access().snapshot();
+            fixture.service.open(fixture.end());
+            assertEquals(beforeEnd, fixture.access().snapshot());
         }
     }
 
@@ -180,7 +235,7 @@ class CampaignExtraAttackIntegrationTest {
             fixture.combat(Command.action(Kind.FORFEIT_ATTACKS, fighter));
             var forfeited = fixture.assertSequence(fighter, 2, 1, 1, true);
             assertTrue(fixture.attackCandidates(member).isEmpty());
-            fixture.reject(Command.attack(fighter, target, weapon), "S2_COMBAT_SEQUENCE_UNAVAILABLE");
+            fixture.reject(Command.attack(fighter, target, weapon), "S2_COMBAT_ACTION_UNAVAILABLE");
 
             fixture.combat(Command.action(Kind.END_TURN, fighter));
             fixture.combat(Command.move(target, List.of(new Position(3, 0))));

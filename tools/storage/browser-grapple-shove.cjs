@@ -147,7 +147,7 @@ async function main() {
       assert.equal(actor(fighter).actionsRemaining, 1);
       assert.equal(actor(guard).prone, false);
       assert.equal(grapple(), undefined);
-      await combat('BEGIN_ATTACK');
+      await combat('GRAPPLE');
       const sequence = actor(fighter).sequence;
       assert.equal(sequence.limit, 2);
       await declare('GRAPPLE', fighter, guard, 'OFF_HAND');
@@ -197,7 +197,7 @@ async function main() {
       if (!actor(fighter).sequence || actor(fighter).sequence.closed) {
         if (active() === fighter && actor(fighter).actionsRemaining === 0) await combat('END_TURN');
         await turnFor(fighter);
-        await combat('BEGIN_ATTACK');
+        await combat('GRAPPLE');
       }
       await declare('GRAPPLE', fighter, guard, 'OFF_HAND');
       await defend('ACROBATICS');
@@ -316,7 +316,7 @@ async function main() {
     const held = grapple();
     if (active() === guard) await combat('END_TURN');
     await turnFor(guard);
-    await combat('BEGIN_ATTACK');
+    await combat('SHOVE_PRONE');
     await declare('SHOVE_PRONE', guard, fighter);
     const choice = contest();
     const budgets = battle().combatants;
@@ -328,7 +328,7 @@ async function main() {
     const prone = await defend('ATHLETICS');
     assert.equal(actor(fighter).prone, prone.outcome === 'INITIATOR_WINS');
     await turnFor(fighter);
-    await combat('BEGIN_ATTACK');
+    await combat('SHOVE_PUSH');
     await declare('SHOVE_PUSH', fighter, guard);
     assert.deepEqual(contest().destination, {x: 1, y: 1});
     const push = await defend('ACROBATICS');

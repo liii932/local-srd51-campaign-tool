@@ -284,7 +284,6 @@ async function main() {
       await combatAction('MOVE', {x: x === 1 ? 0 : 3, y: 0}); await settle();
       assert.ok(report.reactionsPassed > 0); assert.ok(report.continuations > 0);
       await combatAction('MOVE', {x, y: 0}); await settle();
-      await combatAction('BEGIN_ATTACK');
       const targetHp = current.campaign.domain.characters.find(character => character.id === targetId).hitPoints;
       await combatAction('ATTACK', {targetId, itemId: weapon.itemId}); await settle();
       const attack = battle().flows.flatMap(flow => flow.attacks).find(attack => attack.actorId === actorId && attack.targetId === targetId);

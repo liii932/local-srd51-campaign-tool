@@ -433,6 +433,10 @@ public final class Schema2CombatState {
             return actionsRemaining > 0;
         }
 
+        public boolean hasOpenAttackSequence() {
+            return sequence != null && !sequence.closed();
+        }
+
         public int remainingMovementHalfFeet(int effectiveSpeedFeet) {
             if (effectiveSpeedFeet <= 0) return 0;
             return Math.max(0, 2 * (effectiveSpeedFeet + movementBonus) - movementSpentHalfFeet);

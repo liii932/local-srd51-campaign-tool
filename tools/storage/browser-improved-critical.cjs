@@ -58,7 +58,6 @@ async function main() {
   async function strike(fighter, target, weapon) {
     const hp = card(targetName).hitPoints;
     assert.ok(hp > 0, 'The target must be standing before the attack');
-    await combat('BEGIN_ATTACK');
     await combat('ATTACK', target, weapon);
     if (attacks().at(-1).status === 'DAMAGE_PENDING_OUTCOME') {
       const normal = form('domain-pending').getByRole('button', {name: '按通常伤害结算', exact: true});

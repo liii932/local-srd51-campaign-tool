@@ -132,7 +132,8 @@ final class Schema2ActionFlowRules {
         switch(c.kind()) {
             case ATTACK -> {
                 require(c.targetId()!=null&&c.itemId()!=null&&c.path().isEmpty()&&c.castInput()==null&&c.readyInput()==null,"S2_COMBAT_COMMAND");
-                require(actor.sequence()!=null&&!actor.sequence().closed(),"S2_COMBAT_SEQUENCE_UNAVAILABLE");prepareAttack(roster,b,c.actorId(),c.targetId(),c.itemId(),false);
+                if (!actor.hasOpenAttackSequence()) Schema2CombatRules.prepareAttackSequence(actor, roster.get(c.actorId()));
+                prepareAttack(roster,b,c.actorId(),c.targetId(),c.itemId(),false);
             }
             case MONSTER_ATTACK -> {
                 require(actor.actionAvailable(), "S2_COMBAT_ACTION_UNAVAILABLE");
@@ -685,7 +686,12 @@ final class Schema2ActionFlowRules {
         Work w=new Work(operation,roster,b,roller);
         if(continuation(c.kind()))w.decide(c);
         else if(c.kind()==Kind.READY_ATTACK||c.kind()==Kind.READY_MOVE||c.kind()==Kind.READY_SPELL)w.prepareReady(c);
-        else if(c.kind()==Kind.ATTACK)w.beginAttack(c.actorId(),c.targetId(),c.itemId(),null,Invocation.ROOT,false,false);
+        else if (c.kind() == Kind.ATTACK) {
+            Combatant actor = actor(b, c.actorId());
+            if (!actor.hasOpenAttackSequence())
+                w.actor(Schema2CombatRules.beginAttackSequence(operation, actor, roster.get(c.actorId())));
+            w.beginAttack(c.actorId(), c.targetId(), c.itemId(), null, Invocation.ROOT, false, false);
+        }
         else if(c.kind()==Kind.MONSTER_ATTACK) {
             w.spendAction(c.actorId());
             w.beginMonsterAttack(c.actorId(),c.targetId(),c.monsterAttackInput().action(),null,Invocation.ROOT);

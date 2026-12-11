@@ -208,7 +208,7 @@ async function main() {
     await beginBattle(page, action, [[mover, 2, 2, 0], [carried, 2, 1, 0], [hound, 1, 2, 1]]);
     for (let attempt = 0; !grapple() && attempt < 12; attempt++) {
       await turnFor(mover, attempt > 0);
-      await combat('BEGIN_ATTACK');
+      await combat('GRAPPLE');
       await combat('GRAPPLE', {targetId: carried, hand: 'MAIN_HAND'});
       await action('domain', () => pending.getByRole('button', {name: '敏捷（体操）', exact: true}).click());
     }

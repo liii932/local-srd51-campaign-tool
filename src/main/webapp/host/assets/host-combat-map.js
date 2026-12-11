@@ -4,14 +4,20 @@
   const status = document.getElementById('domain-combat-map-status');
   const content = document.getElementById('domain-combat-map-content');
   const empty = document.getElementById('domain-combat-map-empty');
+  const workspace = document.getElementById('workspace-center-body');
   const viewport = document.getElementById('domain-combat-map-overview');
   const canvas = document.getElementById('domain-combat-map-canvas');
-  const coordinates = document.getElementById('domain-combat-map-coordinates');
+  const markerList = document.getElementById('domain-combat-map-marker-list');
   const rows = document.getElementById('domain-combat-map-markers');
+  const cellInfo = document.getElementById('domain-combat-map-cell-info');
+  const cellInfoRows = cellInfo.querySelector('tbody');
   const ctx = canvas.getContext('2d');
   const modes = {COMBAT: '战斗', EXPLORATION: '探索'};
   const cover = {HALF: '半掩护（AC +2）', THREE_QUARTERS: '四分之三掩护（AC +5）', TOTAL: '全掩护'};
+  const rowsByCell = new Map();
   let model = null;
+  let geometry = null;
+  let inspectedCell = null;
   let frame = null;
 
   function inside(cell, scene) {
@@ -59,9 +65,13 @@
 
   function render(domain) {
     model = fromDomain(domain);
+    geometry = null;
+    showCellInfo(null);
     content.hidden = !model;
+    rowsByCell.clear();
     rows.replaceChildren();
     if (!model) {
+      markerList.hidden = true;
       status.textContent = '局部场景获得执行焦点后显示地图。';
       canvas.width = canvas.height = 0;
       return;
@@ -72,7 +82,7 @@
     status.textContent = `${scene.name} · ${modes[scene.mode]} · X 0–${scene.width - 1}，Y 0–${scene.height - 1} · 每格 5 尺`
       + (active ? ` · 第 ${round} 轮，当前回合 ${active.name}` : '');
     empty.hidden = markers.length > 0;
-    coordinates.hidden = markers.length === 0;
+    markerList.hidden = markers.length === 0;
     const fragment = document.createDocumentFragment();
     for (const {marker, name, type, cell, side, active} of markers) {
       const row = document.createElement('tr');
@@ -83,10 +93,33 @@
         column.textContent = value;
         row.append(column);
       }
+      const key = `${cell.x},${cell.y}`;
+      if (!rowsByCell.has(key)) rowsByCell.set(key, []);
+      rowsByCell.get(key).push(row);
       fragment.append(row);
     }
     rows.append(fragment);
     scheduleDraw();
+  }
+
+  function pointedCell(event) {
+    if (!geometry || map.inert) return null;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return null;
+    const {left, top, cell} = geometry;
+    const x = Math.floor(((event.clientX - bounds.left) * canvas.width / bounds.width - left) / cell);
+    const y = Math.floor(((event.clientY - bounds.top) * canvas.height / bounds.height - top) / cell);
+    const point = {x, y};
+    return inside(point, model.scene) ? point : null;
+  }
+
+  function showCellInfo(cell) {
+    const key = cell ? `${cell.x},${cell.y}` : null;
+    if (key === inspectedCell) return;
+    inspectedCell = key;
+    const matches = rowsByCell.get(key) || [];
+    cellInfoRows.replaceChildren(...matches.map(row => row.cloneNode(true)));
+    cellInfo.hidden = matches.length === 0;
   }
 
   function ticks(count, cell, spacing, draw) {
@@ -138,12 +171,20 @@
 
   function draw() {
     frame = null;
+    geometry = null;
     if (!ctx || !model || viewport.clientWidth === 0) return;
     const {scene, terrain, features} = model;
     const left = 36, top = 26, right = 18, bottom = 15;
     const width = Math.min(860, viewport.clientWidth - 8);
-    const cell = Math.min((width - left - right) / scene.width, 425 / scene.height, 46);
+    // Leave space for the scrolling form below the map, or use the full height in the side-by-side layout.
+    const available = workspace.clientHeight;
+    const besideForm = getComputedStyle(workspace).flexDirection === 'row';
+    const mapHeight = besideForm ? available : Math.min(available * .65, available - 100);
+    const labelsAndPadding = map.offsetHeight - canvas.offsetHeight;
+    const height = Math.max(18, Math.min(425, mapHeight - labelsAndPadding - top - bottom));
+    const cell = Math.min((width - left - right) / scene.width, height / scene.height, 46);
     if (cell <= 0) return;
+    geometry = {left, top, cell};
     const xEnd = left + cell * scene.width, yEnd = top + cell * scene.height;
     canvas.width = Math.ceil(xEnd + right);
     canvas.height = Math.ceil(yEnd + bottom);
@@ -192,6 +233,20 @@
     if (frame === null) frame = requestAnimationFrame(draw);
   }
 
-  new ResizeObserver(scheduleDraw).observe(map);
+  const observer = new ResizeObserver(scheduleDraw);
+  observer.observe(workspace);
+  observer.observe(map);
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'touch') showCellInfo(pointedCell(event));
+  });
+  canvas.addEventListener('pointerleave', () => showCellInfo(null));
+  canvas.addEventListener('mousedown', event => {
+    if (event.button === 0) event.preventDefault();
+  });
+  canvas.addEventListener('click', event => {
+    const cell = pointedCell(event);
+    showCellInfo(cell);
+    if (cell) document.dispatchEvent(new CustomEvent('dnd:combat-map-cell', {detail: {sceneId: model.scene.id, ...cell}}));
+  });
   document.addEventListener('dnd:storage-view', event => render(event.detail.campaign?.domain));
 })();
