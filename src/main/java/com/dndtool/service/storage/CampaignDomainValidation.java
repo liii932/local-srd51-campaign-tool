@@ -10,35 +10,44 @@ import static com.dndtool.service.storage.CampaignSpaceData.Ref;
 /** Pure verification of retained prefixes and results. No live randomness, writes or resumed actions. */
 public final class CampaignDomainValidation {
     private CampaignDomainValidation() { }
-    // Immutable, fully compared prefixes only. Decoded/tampered facts still have to equal the
-    // retained result; this cache never substitutes a digest or skips a new root consequence.
-    private static final Deque<CampaignData.Snapshot> VERIFIED = new ArrayDeque<>();
+    // Keep the two most recently validated distinct snapshots, including a shorter save
+    // opened after a longer one. Only fully compared, immutable states enter the cache.
+    private static CampaignData.Snapshot latestVerified;
+    private static CampaignData.Snapshot previousVerified;
+
     private static synchronized State verifiedPrefix(CampaignData.Snapshot snapshot) {
-        State best = null;
-        for (var cached : VERIFIED) {
-            State value = cached.domains();
-            if ((best == null || value.roots().size() > best.roots().size()) && matchesPrefix(cached, snapshot)) best = value;
-        }
-        return best;
+        var best = latestVerified != null && matchesPrefix(latestVerified, snapshot) ? latestVerified : null;
+        if (previousVerified != null && (best == null || previousVerified.history().size() > best.history().size())
+                && matchesPrefix(previousVerified, snapshot)) return previousVerified.domains();
+        return best == null ? null : best.domains();
     }
+
     private static boolean matchesPrefix(CampaignData.Snapshot prefix, CampaignData.Snapshot snapshot) {
-        return prefix.campaignId().equals(snapshot.campaignId()) && prefix.name().equals(snapshot.name())
-                && prefix.history().size() <= snapshot.history().size()
-                && prefix.domains().material().equals(snapshot.domains().material())
-                && snapshot.history().subList(0, prefix.history().size()).equals(prefix.history());
+        var history = snapshot.history();
+        var candidate = prefix.history();
+        if (candidate.size() > history.size() || !sameCampaign(prefix, snapshot)
+                || !prefix.domains().material().equals(snapshot.domains().material())) return false;
+        return candidate.size() == history.size() ? history.equals(candidate)
+                : history.subList(0, candidate.size()).equals(candidate);
     }
-    private static synchronized void remember(CampaignData.Snapshot snapshot) {
-        for (var cached : VERIFIED) {
-            int length = snapshot.domains().roots().size();
-            if (cached.campaignId().equals(snapshot.campaignId()) && cached.name().equals(snapshot.name())
-                    && cached.domains().material().equals(snapshot.domains().material())
-                    && cached.domains().roots().size() >= length
-                    && cached.domains().roots().subList(0, length).equals(snapshot.domains().roots())) return;
-        }
-        VERIFIED.removeIf(cached -> cached.campaignId().equals(snapshot.campaignId()));
-        VERIFIED.addLast(snapshot);
-        while (VERIFIED.size() > 2) VERIFIED.removeFirst();
+
+    private static boolean sameCampaign(CampaignData.Snapshot left, CampaignData.Snapshot right) {
+        return left.campaignId().equals(right.campaignId()) && left.name().equals(right.name());
     }
+
+    private static synchronized void remember(CampaignData.Snapshot snapshot, State verified) {
+        if (sameCheckpoint(latestVerified, snapshot, verified)) return;
+        if (sameCheckpoint(previousVerified, snapshot, verified)) snapshot = previousVerified;
+        previousVerified = latestVerified;
+        latestVerified = snapshot;
+    }
+
+    private static boolean sameCheckpoint(CampaignData.Snapshot cached, CampaignData.Snapshot snapshot, State verified) {
+        // Validation already compared the complete snapshot with this verified state.
+        return cached != null && cached.history().size() == snapshot.history().size()
+                && (cached.domains() == verified ? sameCampaign(cached, snapshot) : matchesPrefix(cached, snapshot));
+    }
+
     public static List<CampaignDomainEngine.CharacterRecord> records(State state) {
         return state.characters().stream().map(c -> new CampaignDomainEngine.CharacterRecord(c.name(), c.kind(), c.initial(), c.history())).toList();
     }
@@ -137,7 +146,7 @@ public final class CampaignDomainValidation {
         }
         if (!prefix.equals(retained)) throw CampaignJson.bad("Complete facts differ from retained root consequences");
         if (!spaceVerified) validateSpace(retained);
-        remember(snapshot); return snapshot;
+        remember(snapshot, prefix); return snapshot;
     }
     /** Independent joins verify every current spatial projection, including inactive retained scenes. */
     public static void validateSpace(State state) {
@@ -196,7 +205,7 @@ public final class CampaignDomainValidation {
                 if (!canonical.rule().equals(m.monster()) || canonical.hitPoints() != m.hitPoints()
                         || canonical.dead() != m.dead() || canonical.prone() != actor.prone()
                         || !Objects.equals(canonical.stableRecoverySecond(), m.stableRecoverySecond())
-                        || !canonical.actions().equals(m.actionUses()))
+                        || !canonical.actions().equals(m.actionUses()) || canonical.disposition() != m.disposition())
                     throw CampaignJson.bad("Monster facts differ from their campaign owner");
             }
         }

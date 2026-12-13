@@ -21,8 +21,10 @@ public final class Schema2CharacterRuntime {
     public static final List<String> ABILITIES = List.of("ability.strength", "ability.dexterity", "ability.constitution", "ability.intelligence", "ability.wisdom", "ability.charisma");
     public static final String ROLLED_CHECK = "CHECK_RESOLVED", PASSIVE_CHECK = "PASSIVE_CHECK_RESOLVED";
     public static final String COMBAT_AMMUNITION_SPENT = "COMBAT_AMMUNITION_SPENT";
+    public static final String SCENE_DROPPED_ITEM_RECOVERED = "SCENE_DROPPED_ITEM_RECOVERED";
     static final String RANGED_WEAPON_ADJUDICATION = "Ranged weapon attack";
-    private static final Set<String> KINDS = Set.of("INITIALIZED", "CHARACTER_ADVANCED", "STATISTICS_ADVANCED", "RESOURCE_SPENT", "RESOURCES_RECOVERED", "TIME_ADVANCED", "REST_STARTED", "REST_COMPLETED", "HIT_DIE_SPENT", "REST_ENDED", ROLLED_CHECK, PASSIVE_CHECK, "ITEM_ACQUIRED", "ITEM_REMOVED", "ITEM_EQUIPPED", "ITEM_UNEQUIPPED", "HEALTH_EFFECT_RESOLVED", "DEATH_SAVE_RESOLVED", "COMBAT_DAMAGE_APPLIED", "COMBAT_DEATH_SAVE_RESOLVED", "COMBAT_TIME_ADVANCED", "COMBAT_RESOURCE_SPENT", COMBAT_AMMUNITION_SPENT, "COMBAT_HEALING_APPLIED", "COMBAT_ENVIRONMENT_HEALTH", "SPELLBOOK_INITIALIZED", "SPELLBOOK_ADVANCED", "SPELLBOOK_PREPARED");
+    static final String DROPPED_ITEM_ADJUDICATION = "Recovered in exploration";
+    private static final Set<String> KINDS = Set.of("INITIALIZED", "CHARACTER_ADVANCED", "STATISTICS_ADVANCED", "RESOURCE_SPENT", "RESOURCES_RECOVERED", "TIME_ADVANCED", "REST_STARTED", "REST_COMPLETED", "HIT_DIE_SPENT", "REST_ENDED", ROLLED_CHECK, PASSIVE_CHECK, "ITEM_ACQUIRED", "ITEM_REMOVED", "ITEM_EQUIPPED", "ITEM_UNEQUIPPED", "HEALTH_EFFECT_RESOLVED", "DEATH_SAVE_RESOLVED", "COMBAT_DAMAGE_APPLIED", "COMBAT_DEATH_SAVE_RESOLVED", "COMBAT_TIME_ADVANCED", "COMBAT_RESOURCE_SPENT", COMBAT_AMMUNITION_SPENT, SCENE_DROPPED_ITEM_RECOVERED, "COMBAT_HEALING_APPLIED", "COMBAT_ENVIRONMENT_HEALTH", "SPELLBOOK_INITIALIZED", "SPELLBOOK_ADVANCED", "SPELLBOOK_PREPARED");
     private static final Comparator<RuleIdentity> RULE_ORDER = Comparator.comparing(RuleIdentity::moduleKey).thenComparing(RuleIdentity::ruleType).thenComparing(RuleIdentity::ruleKey);
     public static final Comparator<EntryIdentity> SLOT_ORDER = Comparator.comparing(EntryIdentity::rule, RULE_ORDER)
             .thenComparing(EntryIdentity::collectionKey).thenComparing(EntryIdentity::moduleKey).thenComparing(EntryIdentity::entryKey);
@@ -424,7 +426,7 @@ public final class Schema2CharacterRuntime {
             if (checkKind(kind)) valid = resource == null && amount == 0 && recoveryTrigger == null && hpChoice == null
                     && targetClass == null && GrowthChoices.EMPTY.equals(growthChoices) && restInput == null && checkInput != null;
             else valid &= checkInput == null;
-            if (equipmentKind(kind) || COMBAT_AMMUNITION_SPENT.equals(kind)) {
+            if (equipmentKind(kind) || COMBAT_AMMUNITION_SPENT.equals(kind) || SCENE_DROPPED_ITEM_RECOVERED.equals(kind)) {
                 valid = resource == null && amount == 0 && recoveryTrigger == null && hpChoice == null && targetClass == null
                         && GrowthChoices.EMPTY.equals(growthChoices) && restInput == null && checkInput == null && equipmentInput != null && healthInput == null;
                 if (valid) valid = switch (kind) {
@@ -433,6 +435,8 @@ public final class Schema2CharacterRuntime {
                     case "ITEM_REMOVED", "ITEM_UNEQUIPPED" -> equipmentInput.item() == null && equipmentInput.location() == null;
                     case COMBAT_AMMUNITION_SPENT -> equipmentInput.item() != null && "CARRIED".equals(equipmentInput.location())
                             && RANGED_WEAPON_ADJUDICATION.equals(equipmentInput.adjudication());
+                    case SCENE_DROPPED_ITEM_RECOVERED -> equipmentInput.item() != null && "CARRIED".equals(equipmentInput.location())
+                            && DROPPED_ITEM_ADJUDICATION.equals(equipmentInput.adjudication());
                     default -> false;
                 };
             } else valid &= equipmentInput == null;
@@ -518,8 +522,8 @@ public final class Schema2CharacterRuntime {
     public static boolean checkKind(String kind) { return ROLLED_CHECK.equals(kind) || PASSIVE_CHECK.equals(kind); }
     public static boolean restKind(String kind) { return kind != null && Set.of("REST_STARTED", "TIME_ADVANCED", "REST_COMPLETED", "HIT_DIE_SPENT", "REST_ENDED").contains(kind); }
     public static boolean equipmentKind(String kind) { return kind != null && Set.of("ITEM_ACQUIRED", "ITEM_REMOVED", "ITEM_EQUIPPED", "ITEM_UNEQUIPPED").contains(kind); }
-    public static boolean combatKind(String kind) { return kind != null && Set.of("COMBAT_DAMAGE_APPLIED", "COMBAT_DEATH_SAVE_RESOLVED", "COMBAT_TIME_ADVANCED", "COMBAT_RESOURCE_SPENT", COMBAT_AMMUNITION_SPENT, "COMBAT_HEALING_APPLIED", "COMBAT_ENVIRONMENT_HEALTH").contains(kind); }
-    public static boolean healthKind(String kind) { return "HEALTH_EFFECT_RESOLVED".equals(kind) || "DEATH_SAVE_RESOLVED".equals(kind) || combatKind(kind) && !"COMBAT_RESOURCE_SPENT".equals(kind) && !COMBAT_AMMUNITION_SPENT.equals(kind); }
+    public static boolean combatKind(String kind) { return kind != null && Set.of("COMBAT_DAMAGE_APPLIED", "COMBAT_DEATH_SAVE_RESOLVED", "COMBAT_TIME_ADVANCED", "COMBAT_RESOURCE_SPENT", COMBAT_AMMUNITION_SPENT, SCENE_DROPPED_ITEM_RECOVERED, "COMBAT_HEALING_APPLIED", "COMBAT_ENVIRONMENT_HEALTH").contains(kind); }
+    public static boolean healthKind(String kind) { return kind != null && Set.of("HEALTH_EFFECT_RESOLVED", "DEATH_SAVE_RESOLVED", "COMBAT_DAMAGE_APPLIED", "COMBAT_DEATH_SAVE_RESOLVED", "COMBAT_TIME_ADVANCED", "COMBAT_HEALING_APPLIED", "COMBAT_ENVIRONMENT_HEALTH").contains(kind); }
     private static boolean advancement(String kind) { return kind.equals("CHARACTER_ADVANCED") || kind.equals("STATISTICS_ADVANCED"); }
     public static void validateEvent(Event event) {
         require(event != null && event.command() != null); uuid(event.operationId());
@@ -532,7 +536,7 @@ public final class Schema2CharacterRuntime {
         else {
             validateState(before); require(!event.kind().equals("INITIALIZED") && sameRoot(before, after) && before.characterClass().equals(after.characterClass()) && after.version() == before.version() + 1);
             if (!advancement(event.kind())) require(before.knownCantrips().equals(after.knownCantrips()));
-            if (!equipmentKind(event.kind()) && !Set.of("COMBAT_DAMAGE_APPLIED","COMBAT_ENVIRONMENT_HEALTH",COMBAT_AMMUNITION_SPENT).contains(event.kind())) require(before.equipment().equals(after.equipment()));
+            if (!equipmentKind(event.kind()) && !Set.of("COMBAT_DAMAGE_APPLIED","COMBAT_ENVIRONMENT_HEALTH",COMBAT_AMMUNITION_SPENT,SCENE_DROPPED_ITEM_RECOVERED).contains(event.kind())) require(before.equipment().equals(after.equipment()));
             if (!healthKind(event.kind()) && !Set.of("TIME_ADVANCED", "REST_COMPLETED", "HIT_DIE_SPENT").contains(event.kind())) require(before.health().equals(after.health()));
             boolean arcaneRecovery = command.restInput() != null && !command.restInput().recoveredSpellSlots().isEmpty();
             if (arcaneRecovery) {
@@ -582,6 +586,13 @@ public final class Schema2CharacterRuntime {
                         && command.combatInput().actorId().equals(before.characterId())
                         && before.equipment().contains(new EquipmentItem(spent.itemId(), spent.item(), spent.location()))
                         && Schema2CombatEquipmentFacts.spendAmmunition(before, spent.itemId()).equals(after));
+            } else if (SCENE_DROPPED_ITEM_RECOVERED.equals(event.kind())) {
+                var cause = command.combatInput();
+                var input = command.equipmentInput();
+                var dropped = Schema2CombatEquipmentFacts.droppedItem(before, cause.combatId(), input.itemId());
+                require(event.hitDieRoll() == null && cause.actorId().equals(before.characterId())
+                        && cause.frameKey().equals(input.itemId()) && input.item().equals(dropped.item())
+                        && Schema2CombatEquipmentFacts.recoverDroppedItem(before, cause.combatId(), input.itemId()).equals(after));
             } else if (equipmentKind(event.kind()) || healthKind(event.kind())) {
                 require(event.hitDieRoll() == null && before.rest().active() == null && sameCore(before, after));
                 if (equipmentKind(event.kind())) require(before.hitPoints() == after.hitPoints() && before.health().equals(after.health())

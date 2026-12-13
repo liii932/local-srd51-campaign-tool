@@ -155,6 +155,7 @@ final class Schema2ActionFlowRules {
                 if (c.kind() == Kind.READY_ATTACK) {
                     require(r.responseKind()==ReadyResponseKind.ATTACK&&r.spell()==null&&r.path().isEmpty()
                             &&r.targetId()!=null&&r.itemId()!=null,"S2_READY_COMMAND");
+                    require(!b.captive(r.targetId()), "S2_COMBAT_TARGET_UNKNOWN");
                     require(!c.actorId().equals(r.targetId())&&actor.side()!=actor(b,r.targetId()).side(),"S2_COMBAT_TARGET");
                     require(Schema2ObservationRules.knownPosition(b,c.actorId(),r.targetId())!=null,"S2_COMBAT_TARGET_UNKNOWN");
                     combat.meleeWeapon(roster.get(c.actorId()),r.itemId());
@@ -185,6 +186,7 @@ final class Schema2ActionFlowRules {
     }
     private void prepareCantripTarget(Map<UUID,Context> roster, Battle battle, UUID source, UUID target,
             SpellDefinition spell) {
+        require(!battle.captive(target), "S2_SPELL_TARGET");
         int range = spell.cantripProfile().rangeFeet();
         if (FIRE_BOLT_ALGORITHM.equals(spell.algorithm())) {
             Combatant attacker = actor(battle, source);
@@ -242,6 +244,7 @@ final class Schema2ActionFlowRules {
     }
     int spellBatchAfterCost(Map<UUID,Context> roster,Battle b,UUID source) {return readyCost(roster,b,TriggerKind.CAST_COMPLETED,source,null);}
     private void prepareAttack(Map<UUID,Context> roster,Battle b,UUID source,UUID target,UUID item,boolean meleeOnly) {
+        require(!b.captive(target), "S2_COMBAT_TARGET_UNKNOWN");
         Combatant a=actor(b,source),t=actor(b,target);require(!source.equals(target)&&a.side()!=t.side(),"S2_COMBAT_TARGET");active(roster.get(source).character());
         Context context = roster.get(source);
         var weapon = meleeOnly ? combat.meleeWeapon(context, item) : combat.weapon(context, item);
@@ -408,7 +411,7 @@ final class Schema2ActionFlowRules {
         }
     }
     private static void validateTrigger(Battle b,ReadyTrigger trigger) {
-        require(trigger!=null&&trigger.subjectId()!=null&&b.combatants().stream().anyMatch(a->a.characterId().equals(trigger.subjectId())),"S2_READY_TRIGGER");
+        require(trigger!=null&&trigger.subjectId()!=null&&b.combatParticipants().stream().anyMatch(a->a.characterId().equals(trigger.subjectId())),"S2_READY_TRIGGER");
         require(Set.of(TriggerKind.CREATURE_ENTER_CELL_AFTER,TriggerKind.ATTACK_COMPLETED,TriggerKind.CAST_COMPLETED,TriggerKind.MONSTER_ACTION_COMPLETED).contains(trigger.kind()),"S2_READY_TRIGGER");
         require((trigger.position()!=null)==(trigger.kind()==TriggerKind.CREATURE_ENTER_CELL_AFTER),"S2_READY_TRIGGER");
     }
@@ -474,7 +477,7 @@ final class Schema2ActionFlowRules {
         CastInput input=command.kind()==Kind.CAST?command.castInput():null;
         if(command.kind()==Kind.RELEASE_READY) {ReadyPreparation r=ready(b,command.readyKey());if(r.input().responseKind()==ReadyResponseKind.SPELL)input=r.input().spell();}
         if(input!=null&&isBless(roster,command.actorId(),input.spell()))addProspectiveBless(effects,proof,command.actorId(),input.spell(),input.targets(),roster);
-        if(command.kind()==Kind.DECLARE_SHIELD)shields.add(new ShieldEffect(key(proof,"shield"),proof,command.actorId(),b.turnNumber(),b.turnNumber()+b.combatants().size(),EffectStatus.ACTIVE,null));
+        if(command.kind()==Kind.DECLARE_SHIELD)shields.add(new ShieldEffect(key(proof,"shield"),proof,command.actorId(),b.turnNumber(),b.turnNumber()+b.initiative().size(),EffectStatus.ACTIVE,null));
         Battle base=new Battle(b.combatId(),b.campaignId(),b.combatRule(),b.status(),b.round(),b.turnNumber(),b.activeOrdinal(),b.version(),b.combatants(),b.initiative(),b.flows(),effects,b.readyPreparations(),b.triggerFacts(),shields,b.concentrationHolders(),b.environmentZones(),b.suppressionCauses(),b.monsters(),b.saveDamageBatches(),b.monsterRests(),b.meleeControl(),b.observation(), b.handoff());
         var initial=Schema2OngoingEffectRules.reconcile(base,proof,0);base=Schema2OngoingEffectRules.withCauses(base,initial.causes());int bound=initial.causes().size();
         record Route(UUID actor,List<Position> path,DragPlan drag,int cursor) { }
@@ -791,7 +794,7 @@ final class Schema2ActionFlowRules {
             rollAttack(subject,target,null,null,parent,invocation,opportunity,0,0,false,evidence,ranged,aim,null);
         }
         private RangedAttackEvidence rangedEvidence(Combatant source, Position aim, int normalRange, int longRange, UUID ammunition) {
-            boolean closeEnemy = b.combatants().stream().anyMatch(enemy -> enemy.side() != source.side()
+            boolean closeEnemy = b.combatParticipants().stream().anyMatch(enemy -> enemy.side() != source.side()
                     && source.position().distanceFeet(enemy.position()) <= 5
                     && Schema2MonsterRules.living(roster, b, enemy.characterId())
                     && Schema2ObservationRules.visible(b, enemy.characterId(), source.characterId()));
@@ -1359,7 +1362,7 @@ final class Schema2ActionFlowRules {
         if (trigger.kind()==TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE && flow!=null
                 && flow.movements().stream().anyMatch(m -> m.movementKey().equals(trigger.sourceFrameKey())
                     && (m.status()==MovementStatus.STOPPED || !dragStillActive(b,m)))) return all;
-        List<UUID> candidateOrder=b.status()==Status.EXPLORATION?b.combatants().stream().map(Combatant::characterId).sorted(Comparator.comparing(UUID::toString)).toList():b.initiative().stream().map(Initiative::characterId).toList();
+        List<UUID> candidateOrder=b.status()==Status.EXPLORATION?b.combatParticipants().stream().map(Combatant::characterId).sorted(Comparator.comparing(UUID::toString)).toList():b.initiative().stream().map(Initiative::characterId).toList();
         for(UUID id:candidateOrder) {
             boolean monster = !roster.containsKey(id);
             if(monster&&trigger.kind()!=TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE)continue;

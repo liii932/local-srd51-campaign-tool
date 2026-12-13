@@ -349,6 +349,7 @@ class PlayerProjectionAndCandidatesTest {
             assign(service,pc,member); equip(service,pc); equip(service,npc);
             PlayerSpaceFixture.beginBattle(service, pc, npc);
             Battle battle = battle(service);
+            share(service, member, ShareKind.SCENE, battle.combatId());
             if (battle.activeActor().equals(npc)) combat(service,battle,Command.action(Kind.END_TURN,npc));
             var access = service.accessSnapshot(); var offered = choices.candidates(access,member);
             assertTrue(offered.stream().anyMatch(c -> c.label().equals("结束我的回合")));
@@ -400,8 +401,9 @@ class PlayerProjectionAndCandidatesTest {
             combat(service, battle(service), Command.reenter(pc, List.of(pc, npc)));
             if (battle(service).activeActor().equals(npc)) combat(service, battle(service), Command.action(Kind.END_TURN, npc));
 
-            assertFalse(labels(service, player).contains("向南移动一格"));
-            assertTrue(labels(service, player).contains("向东移动一格"));
+            assertTrue(movementOptions(service.accessSnapshot(), player).isEmpty());
+            assertTrue(labels(service, player).contains("结束我的回合"));
+            assertDirectTargetForbidden(service.accessSnapshot(), player, Command.move(pc, List.of(new Position(9, 199))));
             share(service, player, ShareKind.SCENE, scene);
             assertFalse(labels(service, player).contains("向东移动一格"));
             assertTrue(labels(service, player).contains("向西移动一格"));
@@ -414,6 +416,25 @@ class PlayerProjectionAndCandidatesTest {
             }
             assertTrue(labels(service, player).stream().noneMatch(label -> label.endsWith("移动一格")));
         }
+    }
+
+    @Test void projectionRetainsSharedWorldAndScenesBeyondTheFormerSixteenSpaceLimit() {
+        var snapshot = CampaignRuleFixtures.snapshot(UUID.randomUUID().toString(), "共享空间");
+        snapshot = apply(snapshot, "member-add", json("name", "访客"));
+        UUID visitor = subject(snapshot);
+        snapshot = apply(snapshot, "node-create", json("name", "已共享的焦点世界节点"));
+        UUID anchor = subject(snapshot);
+        snapshot = apply(snapshot, "focus-set", CampaignSpaceFixtures.target(CampaignSpaceData.Ref.world(anchor)));
+        snapshot = apply(snapshot, "share-set", shareInput(visitor, ShareKind.SCENE, anchor));
+        for (int scene = 1; scene <= 16; scene++) {
+            snapshot = apply(snapshot, "scene-create", json("name", "分场 " + scene, "nodeId", anchor.toString(),
+                    "width", "10", "height", "10", "resolution", "DM"));
+            snapshot = apply(snapshot, "share-set", shareInput(visitor, ShareKind.SCENE, subject(snapshot)));
+        }
+        var spaces = PlayerCampaignProjection.project(access(snapshot), visitor).getAsJsonObject("shared").getAsJsonArray("scenes");
+        assertEquals(17, spaces.size());
+        assertTrue(named(spaces, "name", "已共享的焦点世界节点").get("focused").getAsBoolean());
+        assertFalse(named(spaces, "name", "分场 16").get("focused").getAsBoolean());
     }
 
     @Test void eitherSupportedRaceCanApplyOrIgnoreTheCustomHeavyArmorPenalty() throws Exception {
@@ -633,7 +654,8 @@ class PlayerProjectionAndCandidatesTest {
             var space = new CampaignSpaceData.State(new CampaignSpaceData.Focus(sceneRef, 1),
                     List.of(new CampaignSpaceData.Scene(scene, "观察试验场", node, 10, 10, "RULES", "COMBAT", 1)),
                     List.of(new CampaignSpaceData.Clock(sceneRef, 0, 0)),
-                    List.of(new CampaignSpaceData.Monster(monster, "移动怪物", monsterRule, 7, false, false, null, List.of(), 0)));
+                    List.of(new CampaignSpaceData.Monster(monster, "移动怪物", monsterRule, 7, false, false, null, List.of(), 0,
+                            MonsterDisposition.FREE)));
             var domain = new CampaignDomainData.State(material, roster, List.of(new Schema2CombatHistory.History(battle, List.of(), List.of())),
                     List.of(new CampaignDomainData.Node(node, "营地", List.of())), positions, List.of(), List.of(),
                     CampaignManualData.State.empty(), participation, space);
@@ -687,7 +709,8 @@ class PlayerProjectionAndCandidatesTest {
             UUID root = UUID.randomUUID(), leaf = UUID.randomUUID(), window = UUID.randomUUID(), choice = UUID.randomUUID();
             var trigger = new TriggerFact(UUID.randomUUID(), TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE, root,
                     monster, null, new Position(6, 3), 0);
-            var opportunity = new Opportunity(choice, reactor, 0, List.of(), OpportunityStatus.PENDING, leaf, null, null);
+            var option = new ReactionOption(ReactionKind.OPPORTUNITY_ATTACK, UUID.randomUUID(), null, null, 0, null);
+            var opportunity = new Opportunity(choice, reactor, 0, List.of(option), OpportunityStatus.PENDING, leaf, null, null);
             var movement = new Frame(root, null, FrameKind.MOVEMENT, root, Invocation.ROOT, FrameStatus.WAITING_WINDOW,
                     Stage.MOVEMENT_LEAVE_REACH_BEFORE, null, null);
             var selection = new Frame(leaf, root, FrameKind.REACTION_SELECTION, choice, Invocation.REACTION,

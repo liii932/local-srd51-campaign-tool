@@ -11,7 +11,9 @@
     INVALID_REQUEST:'请核对必填字段与当前支持的设置。',STORAGE_UNAVAILABLE:'请先创建、打开或恢复一个战役。',
     PLAYER_INVALID_ADJUDICATION:'请核对检定属性、技能和 DC。',PLAYER_PROPOSAL_EXPIRED:'这项提案已失效，请核对角色控制后请玩家重新提出。',
     PROPOSAL_ALREADY_DECIDED:'该提案已有检定结果，请刷新后核对。',CHECK_ALREADY_LINKED:'这次检定已用于其他提案。',
-    CHECK_LINK_INELIGIBLE:'此检定不符合当前提案的关联条件，请重新选择。',ACTION_FLOW_BUSY:'请先处理当前场景中仍在等待的行动。'};
+    CHECK_LINK_INELIGIBLE:'此检定不符合当前提案的关联条件，请重新选择。',ACTION_FLOW_BUSY:'请先处理当前场景中仍在等待的行动。',
+    CLUE_SOURCE_INVALID:'请选择包含该怪物的已提交离场事件。',CLUE_AUDIENCE_INVALID:'请先将来源场景和怪物都共享给接收者。',
+    CLUE_UNAVAILABLE:'这条转述已撤回。'};
   const abilities = {'ability.strength':'力量','ability.dexterity':'敏捷','ability.constitution':'体质',
     'ability.intelligence':'智力','ability.wisdom':'感知','ability.charisma':'魅力'};
   const text = value => String(value ?? '');
@@ -19,12 +21,18 @@
   function message(value) { $('host-players-message').textContent = value; }
   const participation = () => state?.participation || {members:[],controls:[],shares:[],exploration:[]};
   const members = () => (participation().members || []).filter(member => member.active);
-  const memberLabel = member => `${member.name} · 席位 ${member.id.slice(0,8)}`;
+  const memberLabel = member => {
+    const duplicates = (participation().members || []).filter(value => value.name === member.name);
+    const creation = domain()?.roots.find(root => root.kind === 'member-add' && root.subjectId === member.id);
+    return duplicates.length > 1 && creation ? `${member.name} #${creation.sequence}` : member.name;
+  };
   const cards = () => [
     ...(hostView?.campaign?.domain?.characters || []).map(card => ({id:card.id,name:card.name,kind:card.kind})),
     ...(hostView?.campaign?.domain?.manual?.characters || []).map(history => ({id:history.current.id,name:history.current.name,kind:history.current.kind}))
   ];
   const domain = () => hostView?.campaign?.domain;
+  const subjectLabel = (id, fallback) => window.DndHostLabels?.subject(id) || fallback;
+  const spaceLabel = (kind, id, fallback) => window.DndHostLabels?.space({kind, id}) || fallback;
   const focusedSpace = () => domain()?.space.focus.space;
   const focusedScene = () => {
     const focus = focusedSpace();
@@ -50,7 +58,7 @@
     for (const value of values) { const option = element('option', '', label(value)); option.value = value.id; select.append(option); }
     if (Array.from(select.options).some(option => option.value === selected)) select.value = selected;
   }
-  function setBusy(value) { busy = value; panel.setAttribute('aria-busy', String(value)); for (const button of panel.querySelectorAll('button')) button.disabled = value; if (!value && state) { renderControls(); renderExplorationForm(); } }
+  function setBusy(value) { busy = value; panel.setAttribute('aria-busy', String(value)); for (const button of panel.querySelectorAll('button')) button.disabled = value; if (!value && state) renderControls(); }
   async function digest(action, epoch, revision, fields) {
     const bytes = [], integer = value => bytes.push(value >>> 24 & 255, value >>> 16 & 255, value >>> 8 & 255, value & 255);
     const string = value => { const encoded = new TextEncoder().encode(String(value)); integer(encoded.length); bytes.push(...encoded); };
@@ -79,7 +87,9 @@
       const history = $('host-player-proposals').querySelector('details');
       if (history && (action === 'proposal-execute' || action === 'proposal-link')) history.open = true;
       message(action === 'approve' ? '该申请已逐人核对并批准。接下来可分配玩家角色。'
-        : action === 'proposal-execute' || action === 'proposal-link' ? '检定结果已关联到提案，玩家可以查看回执。' : '玩家设置已更新。');
+        : action === 'proposal-execute' || action === 'proposal-link' ? '检定结果已关联到提案，玩家可以查看回执。'
+        : action === 'retell-clue' ? '线索已转述给选定成员。' : action === 'withdraw-clue' ? '已撤回转述线索。' : '玩家设置已更新。');
+      return true;
     } catch (failure) {
       message(sent && !failure.definitive ? '本次设置的结果尚未确认。请刷新并核对实际席位；不会自动重复提交。' : messages[failure.message] || '设置未完成，请核对当前战役与玩家状态。');
       await refresh(false);
@@ -95,6 +105,8 @@
     $('host-players-pause').textContent = state?.paused ? '恢复玩家操作' : '暂停玩家操作';
     $('host-players-state').textContent = !enabled ? '玩家操作尚未开放' : state.paused ? '玩家操作已暂停' : '玩家操作已开放';
     $('host-players-state-note').textContent = !enabled ? '在活动战役中显式开放加入。' : state.paused ? '玩家仍可查看与查证；当前待决行动原样保留。' : '已批准玩家按合法机会行动；关闭这个浏览器不会自动暂停。';
+    renderExplorationForm();
+    updateClueSubmit();
   }
   function renderInvitation() {
     const show = state.invitationOpen && state.invitation && state.playerOrigin;
@@ -125,16 +137,23 @@
     if (!members().length) container.append(element('p','player-empty','还没有已批准成员。'));
     for (const member of members()) {
       const article = element('article','player-member'), assignments = (participation().controls || []).filter(control => control.memberId === member.id);
-      article.append(element('h4','',memberLabel(member)),element('p','player-small',assignments.length ? `控制：${assignments.map(control => cards().find(card => card.id === control.characterId)?.name || '玩家角色').join('、')}` : '尚未分配玩家角色'));
+      article.append(element('h4','',memberLabel(member)),element('p','player-small',assignments.length ? `控制：${assignments.map(({characterId}) => subjectLabel(characterId, cards().find(card => card.id === characterId)?.name || '玩家角色')).join('、')}` : '尚未分配玩家角色'));
+      const waiting = currentView() ? assignments.filter(({characterId}) => {
+        const focus = explorationSpace(characterId);
+        return focus && !hasExplorationPermission(characterId, focus);
+      }) : [];
+      if (waiting.length) {
+        const names = waiting.map(({characterId}) => subjectLabel(characterId, cards().find(card => card.id === characterId)?.name));
+        article.append(element('p', 'player-small', `当前空间待授予探索许可：${names.join('、')}`));
+      }
       const revoke = element('button','player-secondary','撤销这个成员的授权'); revoke.type='button'; revoke.addEventListener('click',()=>governance('member',{memberId:member.id,memberVersion:String(member.version),name:member.name,active:false})); article.append(revoke); container.append(article);
     }
     for (const select of panel.querySelectorAll('.player-member-choice')) selectOptions(select,members(),memberLabel);
-    for (const select of panel.querySelectorAll('.player-pc-choice')) selectOptions(select,pcCards(),card=>card.name);
+    for (const select of panel.querySelectorAll('.player-pc-choice')) selectOptions(select,pcCards(),card=>subjectLabel(card.id, card.name));
     const receivers = $('host-player-share-members'), checked = new Set(Array.from(receivers.querySelectorAll('input:checked'),input=>input.value));
     receivers.replaceChildren(element('legend','','指定接收成员'));
     for (const member of members()) { const label=element('label'),input=element('input'); input.type='checkbox';input.value=member.id;input.checked=checked.has(member.id);label.append(input,document.createTextNode(memberLabel(member)));receivers.append(label); }
     renderShareSubjects();
-    renderExplorationForm();
   }
   function renderShareSubjects() {
     const form=$('host-player-share-form'), kind=form.elements.kind.value;
@@ -145,20 +164,77 @@
       case 'CHARACTER': choices = cards(); break;
       case 'SCENE': choices = [...(domain()?.nodes || []), ...(space?.scenes || [])]; break;
       case 'MONSTER': choices = space?.monsters || []; break;
-      case 'LOG': if (campaign) choices = [{id:campaign.campaignId,name:'持续共享获准的行动记录'}]; break;
+      case 'LOG': if (campaign) choices = [{id:campaign.campaignId,name:'本战役的行动记录与便笺'}]; break;
     }
-    selectOptions(form.elements.subjectId, choices, value => kind === 'MONSTER' ? `${value.name} · ${value.id.slice(0, 8)}` : value.name);
+    selectOptions(form.elements.subjectId, choices, value => {
+      if (kind === 'SCENE') return spaceLabel(space?.scenes.some(scene => scene.id === value.id) ? 'SCENE' : 'WORLD', value.id, value.name);
+      return kind === 'LOG' ? value.name : subjectLabel(value.id, value.name);
+    });
     $('host-player-monster-share-note').hidden = kind !== 'MONSTER';
+    $('host-player-log-share-note').hidden = kind !== 'LOG';
     renderSharePolicy();
   }
   function renderSharePolicy() {
     const form=$('host-player-share-form'),share=(participation().shares || []).find(share=>share.kind===form.elements.kind.value&&share.subjectId===form.elements.subjectId.value),key=[form.elements.kind.value,form.elements.subjectId.value,share?.version,share?.active].join(':');
     let current=$('host-player-share-current');if(!current){current=element('p','player-small');current.id='host-player-share-current';form.elements.subjectId.closest('label').after(current);}
-    current.textContent=!share?.active?'当前未共享此内容。':share.audience.kind==='ALL'?'当前持续共享给全体已批准成员。':`当前共享给：${(share.audience.memberIds || []).map(id=>members().find(member=>member.id===id)?.name||'已停用成员').join('、')}`;
+    current.textContent=!share?.active?'当前未共享此内容。':share.audience.kind==='ALL'?'当前持续共享给全体已批准成员。':`当前共享给：${(share.audience.memberIds || []).map(id=>memberName(id)).join('、')}`;
     if(form.dataset.policyKey===key)return;form.dataset.policyKey=key;
     form.elements.audience.value=!share?'ALL':!share.active?'NONE':share.audience.kind==='SPECIFIC'?'SELECTED':'ALL';
     for(const input of $('host-player-share-members').querySelectorAll('input'))input.checked=Boolean(share?.audience?.memberIds?.includes(input.value));
     $('host-player-share-members').hidden=form.elements.audience.value!=='SELECTED';
+  }
+  function memberName(id) {
+    const member = members().find(candidate => candidate.id === id);
+    return member ? memberLabel(member) : '已停用成员';
+  }
+  const clueForm = $('host-player-clue-form');
+  const clueMembers = $('host-player-clue-members');
+  const clueDeparture = () => (state?.clueDepartures || []).find(event => event.id === clueForm.elements.departureId.value);
+  const clueSubject = id => subjectLabel(id, domain()?.space.monsters.find(monster => monster.id === id)?.name
+    || cards().find(card => card.id === id)?.name || '主体');
+  const clueScene = id => spaceLabel('SCENE', id, domain()?.space.scenes.find(scene => scene.id === id)?.name || '场景');
+  const sharesWith = (member, kind, subject) => (participation().shares || []).some(share => share.kind === kind
+    && share.subjectId === subject && share.active
+    && (share.audience.kind === 'ALL' || share.audience.memberIds.includes(member)));
+  function updateClueSubmit() {
+    clueForm.querySelector('button').disabled = busy || !currentView() || !state?.opened
+      || !clueMembers.querySelector('input:checked') || !clueForm.elements.text.value.trim();
+    for (const button of $('host-player-retold-clues').querySelectorAll('button'))
+      button.disabled = busy || !currentView();
+  }
+  function renderClueRecipients() {
+    const departure = clueDeparture(), monster = clueForm.elements.monsterId.value;
+    const selected = new Set(Array.from(clueMembers.querySelectorAll('input:checked'), input => input.value));
+    clueMembers.replaceChildren(element('legend', '', '指定接收成员'));
+    const receivers = departure && monster ? members().filter(member => sharesWith(member.id, 'SCENE', departure.scene)
+      && sharesWith(member.id, 'MONSTER', monster)) : [];
+    for (const member of receivers) {
+      const label = element('label'), input = element('input');
+      input.type = 'checkbox'; input.name = 'memberId'; input.value = member.id; input.checked = selected.has(member.id);
+      label.append(input, document.createTextNode(memberLabel(member))); clueMembers.append(label);
+    }
+    if (!receivers.length) clueMembers.append(element('p', 'player-small', '请选离场事件和怪物。收件成员须已获准查看两者。'));
+    updateClueSubmit();
+  }
+  function renderClueMonsters() {
+    selectOptions(clueForm.elements.monsterId, (clueDeparture()?.monsters || []).map(id => ({id})),
+      ({id}) => clueSubject(id), '选择怪物');
+    renderClueRecipients();
+  }
+  function renderClues() {
+    selectOptions(clueForm.elements.departureId, state.clueDepartures || [], event =>
+      `${clueScene(event.scene)} · ${event.subjects.map(clueSubject).join('、')}离场 · 记录 ${event.sequence}`, '选择离场事件');
+    renderClueMonsters();
+    const current = $('host-player-retold-clues');
+    current.replaceChildren();
+    for (const {id, retelling} of state.retoldClues || []) {
+      const article = element('article', 'player-member');
+      article.append(element('p', '', retelling.text), element('p', 'player-small',
+        [clueScene(retelling.sceneId), clueSubject(retelling.monsterId), retelling.memberIds.map(memberName).join('、')].join(' · ')));
+      const withdraw = element('button', 'player-secondary', '撤回转述');
+      withdraw.type = 'button'; withdraw.addEventListener('click', () => governance('withdraw-clue', {clueId: id}));
+      article.append(withdraw); current.append(article);
+    }
   }
   const ruleKey = rule => `${rule.moduleKey}/${rule.type}/${rule.key}`;
   const checkRules = () => (domain()?.rules?.catalog || []).filter(rule => rule.enabled && rule.executable);
@@ -218,7 +294,7 @@
   function proposalTitle(proposal) {
     const member = participation().members.find(member => member.id === proposal.memberId);
     const card = cards().find(card => card.id === proposal.characterId);
-    return `${member?.name || '玩家'} · ${card?.name || '玩家角色'}`;
+    return `${member ? memberLabel(member) : '玩家'} · ${subjectLabel(proposal.characterId, card?.name || '玩家角色')}`;
   }
   function renderProposals() {
     const scene = focusedScene();
@@ -284,8 +360,15 @@
     if (!state.configured) { messageCampaignScope=null; $('host-players-content').hidden=true; message('玩家 HTTPS 入口尚未配置。请先按部署说明设置准确的局域网地址与受信任证书，再开放加入。'); return; }
     if (!hostView?.campaign) { messageCampaignScope=null; $('host-players-content').hidden=true; invitationUrl='';$('host-player-qr').replaceChildren();$('host-player-link').removeAttribute('href');$('host-player-link').textContent='';message('请先创建、打开或恢复一个战役，再邀请玩家入席。');return; }
     const scope = `${hostView.storage.runId}:${hostView.campaign.campaignId}`;
-    if (scope !== messageCampaignScope) { messageCampaignScope=scope; message(activeCampaignMessage); }
-    $('host-players-content').hidden=false;renderInvitation();renderApplications();renderMembers();renderProposals();renderControls();
+    if (scope !== messageCampaignScope) {
+      messageCampaignScope=scope;
+      clueForm.reset();
+      clueMembers.replaceChildren();
+      clueForm.elements.departureId.value = '';
+      clueForm.elements.monsterId.value = '';
+      message(activeCampaignMessage);
+    }
+    $('host-players-content').hidden=false;renderInvitation();renderApplications();renderMembers();renderProposals();renderClues();renderControls();
   }
   async function refresh(showMessage=true) {
     if(readPromise) return readPromise;
@@ -308,28 +391,69 @@
     finally{readPromise=null;clearTimeout(timer);timer=setTimeout(()=>{if(!document.hidden && !busy) refresh(false);else schedule();},document.hidden?15000:4000);}})();return readPromise;
   }
   function schedule(){clearTimeout(timer);timer=setTimeout(()=>refresh(false),document.hidden?15000:4000);}
-  document.addEventListener('dnd:storage-view',event=>{hostView=event.detail;if(state&&!busy){render();if(state.configured&&hostView?.campaign&&!currentView())refresh(false);}});
+  document.addEventListener('dnd:storage-view', event => {
+    hostView = event.detail;
+    const log = domain()?.participation?.shares?.find(share => share.active && share.kind === 'LOG'
+      && share.subjectId === hostView.campaign.campaignId);
+    $('domain-note-audience').textContent = !log ? '' : log.audience.kind === 'ALL'
+      ? '当前行动记录已共享给全体成员，包括以后获批的成员。' : '当前行动记录已共享给指定成员。';
+    if (state && !busy) {
+      render();
+      if (state.configured && hostView?.campaign && !currentView()) refresh(false);
+    }
+  });
   $('host-players-refresh').addEventListener('click',()=>refresh());
   $('host-players-invite').addEventListener('click',()=>command('invite'));
   $('host-players-close').addEventListener('click',()=>command('close'));
   $('host-players-pause').addEventListener('click',()=>command('pause',{paused:String(!state.paused)}));
   $('host-player-copy').addEventListener('click',async()=>{if(!invitationUrl)return;try{await navigator.clipboard.writeText(invitationUrl);message('完整邀请已复制。请只交给本次希望邀请的玩家。');}catch(_){message('浏览器未允许复制，请选择上方完整邀请链接手动复制。');}});
   $('host-player-control-form').addEventListener('submit',event=>{event.preventDefault();const values=new FormData(event.currentTarget),control=(participation().controls || []).find(control=>control.characterId===values.get('characterId'));governance('control',{characterId:values.get('characterId'),controlVersion:String(control?.version??0),memberId:values.get('operation')==='revoke'?null:values.get('memberId')});});
+  clueForm.addEventListener('change', event => {
+    if (event.target.name === 'departureId' || event.target.name === 'monsterId') {
+      for (const input of clueMembers.querySelectorAll('input:checked')) input.checked = false;
+      if (event.target.name === 'departureId') renderClueMonsters();
+      else renderClueRecipients();
+    } else updateClueSubmit();
+  });
+  clueForm.elements.text.addEventListener('input', updateClueSubmit);
+  clueForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = new FormData(clueForm), messageText = form.get('text').trim().normalize('NFC');
+    if ([...messageText].length > 500) { message('转述内容最多 500 个字符。'); return; }
+    if (await governance('retell-clue', {departureId: form.get('departureId'), monsterId: form.get('monsterId'),
+      memberIds: form.getAll('memberId'), text: messageText})) {
+      clueForm.elements.text.value = '';
+      for (const input of clueMembers.querySelectorAll('input:checked')) input.checked = false;
+      updateClueSubmit();
+    }
+  });
   const explorationForm = $('host-player-exploration-form');
   const permissionFor = id => (participation().exploration || []).find(permission => permission.characterId === id);
+  function explorationSpace(id) {
+    const focus = focusedSpace(), scene = focusedScene();
+    const placedPc = domain()?.characters.some(card => card.id === id && card.kind === 'PC' && card.active) && isFocused(id);
+    return placedPc && (focus.kind === 'WORLD' || scene?.resolution === 'RULES' && scene.mode === 'EXPLORATION') ? focus : null;
+  }
+  function hasExplorationPermission(id, space) {
+    const permission = permissionFor(id);
+    return permission?.active && permission.sceneId === space.id;
+  }
   function renderExplorationForm() {
     const values = explorationForm.elements, id = values.characterId.value;
-    const focus = focusedSpace(), scene = focusedScene();
+    const focus = explorationSpace(id);
     const revoke = values.enabled.value === 'false';
-    const supported = domain()?.characters.some(card => card.id === id && card.active) && isFocused(id)
-      && (focus?.kind === 'WORLD' || scene?.resolution === 'RULES' && scene.mode === 'EXPLORATION');
     for (const action of explorationForm.querySelectorAll('[name="allowedAction"]'))
-      action.disabled = revoke || !supported || (focus.kind === 'WORLD' && action.value !== 'CHARACTER_COMMAND');
+      action.disabled = revoke || !focus || (focus.kind === 'WORLD' && action.value !== 'CHARACTER_COMMAND');
     explorationForm.querySelector('button').disabled = busy || !currentView() || !state?.opened ||
-      (revoke ? !permissionFor(id)?.active : !supported);
-    $('host-player-exploration-note').textContent = revoke ? '撤回该角色的现有探索许可。'
-      : supported ? focus.kind === 'WORLD' ? '许可绑定角色所在的焦点世界节点。' : '许可绑定角色所在的焦点规则探索场景。'
-      : '请先将规则 PC 安置在焦点世界节点或规则探索场景。';
+      (revoke ? !permissionFor(id)?.active : !focus);
+    const note = $('host-player-exploration-note');
+    if (revoke) note.textContent = '撤回该角色的现有探索许可。';
+    else if (!focus) note.textContent = '请先将规则 PC 安置在焦点世界节点或规则探索场景。';
+    else {
+      const stateText = hasExplorationPermission(id, focus) ? '此角色已有当前空间的探索许可。'
+        : permissionFor(id) ? '原许可已失效，请为此角色重新授予。' : '此角色尚无当前空间的探索许可。';
+      note.textContent = stateText + (focus.kind === 'SCENE' ? '探索路线还需将本场景共享给该角色的玩家。' : '');
+    }
   }
   explorationForm.addEventListener('change', renderExplorationForm);
   explorationForm.addEventListener('submit', event => {

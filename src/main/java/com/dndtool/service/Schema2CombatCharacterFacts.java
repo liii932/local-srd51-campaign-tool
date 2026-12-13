@@ -7,7 +7,9 @@ import java.util.*;
 
 import static com.dndtool.module.composition.Schema2CompositionKernel.*;
 import static com.dndtool.service.Schema2CharacterRuntime.COMBAT_AMMUNITION_SPENT;
+import static com.dndtool.service.Schema2CharacterRuntime.DROPPED_ITEM_ADJUDICATION;
 import static com.dndtool.service.Schema2CharacterRuntime.RANGED_WEAPON_ADJUDICATION;
+import static com.dndtool.service.Schema2CharacterRuntime.SCENE_DROPPED_ITEM_RECOVERED;
 
 /** Typed causal child of a combat operation, retained in the character history. */
 final class Schema2CombatCharacterFacts {
@@ -45,6 +47,12 @@ final class Schema2CombatCharacterFacts {
                 new CombatInput(combatId, operationId, use.frameKey(), use.characterId(), 0, false));
     }
 
+    static Command recoveryCommand(UUID scene, UUID operationId, EquipmentItem dropped, UUID owner) {
+        return new Command(SCENE_DROPPED_ITEM_RECOVERED, null, 0, null, null, null, GrowthChoices.EMPTY, null, null,
+                new EquipmentInput(dropped.itemId(), dropped.item(), "CARRIED", DROPPED_ITEM_ADJUDICATION), null,
+                new CombatInput(scene, operationId, dropped.itemId(), owner, 0, false));
+    }
+
     static State verify(ProductionSchema2Projection material, State before, Command command, HealthResult result, State savedAfter) {
         if (before == null || command.combatInput() == null)
             throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
@@ -56,6 +64,15 @@ final class Schema2CombatCharacterFacts {
                     || Schema2CharacterEquipmentRules.definition(material, item.item()).kind() != EquipmentKind.AMMUNITION)
                 throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
             return Schema2CombatEquipmentFacts.spendAmmunition(before, input.itemId());
+        }
+        if (SCENE_DROPPED_ITEM_RECOVERED.equals(command.kind())) {
+            var cause = command.combatInput();
+            var input = command.equipmentInput();
+            var dropped = Schema2CombatEquipmentFacts.droppedItem(before, cause.combatId(), input.itemId());
+            if (result != null || !command.equals(recoveryCommand(cause.combatId(), cause.combatOperationId(), dropped, before.characterId())))
+                throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
+            Schema2CharacterEquipmentRules.definition(material, dropped.item());
+            return Schema2CombatEquipmentFacts.recoverDroppedItem(before, cause.combatId(), input.itemId());
         }
         if (command.kind().equals("COMBAT_RESOURCE_SPENT")) {
             if (result != null || command.healthInput() != null || command.amount() != 1)
@@ -112,7 +129,7 @@ final class Schema2CombatCharacterFacts {
             return healed.state();
         }
         if (command.kind().equals("COMBAT_TIME_ADVANCED")) {
-            State after=command.combatInput().secondsAdvanced()>60?Schema2CombatTimeRules.advanceRestSeconds(material,before,command.combatInput().secondsAdvanced()):Schema2CombatTimeRules.advanceSeconds(material,before,command.combatInput().secondsAdvanced());
+            State after=command.combatInput().secondsAdvanced()>60?Schema2CombatTimeRules.advanceExplorationSeconds(material,before,command.combatInput().secondsAdvanced()):Schema2CombatTimeRules.advanceSeconds(material,before,command.combatInput().secondsAdvanced());
             if(!result.equals(new HealthResult(List.of(),null,null,0,(int)(after.hitPoints()-before.hitPoints()))))
                 throw new IllegalArgumentException("S2_COMBAT_CHARACTER_FACT");
             return after;

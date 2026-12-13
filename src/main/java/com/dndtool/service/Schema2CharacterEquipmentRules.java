@@ -38,6 +38,7 @@ public final class Schema2CharacterEquipmentRules {
         } else {
             EquipmentItem existing = next.stream().filter(value -> value.itemId().equals(input.itemId())).findFirst()
                     .orElseThrow(() -> invalid("S2_EQUIPMENT_NOT_FOUND"));
+            if (existing.location().equals("GROUND")) throw invalid("S2_EQUIPMENT_ON_GROUND");
             ItemDefinition item = definition(material, existing.item());
             switch (command.kind()) {
                 case "ITEM_REMOVED" -> {

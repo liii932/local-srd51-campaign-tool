@@ -8,7 +8,7 @@ Local 5E Campaign Tool 帮助一名 DM 在本机主持 D&D 5e 2014 战役。打�
 
 DM 入口的 `/` 和 `/host` 均返回 `303`，转到 `/host/storage`。操作见 [SQLite 战役工作台](./docs/storage-vitality-loop.md)。
 首次体验可按[短冒险流程](./docs/storage-vitality-loop.md#跑一段短冒险)完成建队、探索、战斗和保存后继续；
-隔离本地启动与浏览器验收见[测试指南](./docs/testing.md#sqlite-结构完整文件与运行验收)。
+隔离本地启动、存档重开耗时对照与浏览器验收见[测试指南](./docs/testing.md#sqlite-结构完整文件与运行验收)。
 使用标准规则即可开始。要使用外部包或家规组合，在“自定义规则组合”中逐包审阅、接受并预览。工作台可以：
 
 - 创建标准数组的人类或矮人 fighter、Life-domain cleric 或 Wizard PC/NPC，保存初始卡、当前卡和完整角色历史。标准包矮人穿重甲时保有 25 尺步速，家规可分别调整[基础步速、重甲策略、减速量和力量门槛](docs/rules/schema-2-combat-authoring.md#步行来源)；
@@ -31,8 +31,9 @@ DM 入口的 `/` 和 `/host` 均返回 `303`，转到 `/host/storage`。操作�
 - 规则角色可在探索中或本人战斗回合[主动卧倒、双倍成本爬行和起身](docs/rules/schema-2-prone.md)；探索卧倒不耗时，移动与起身各推进六秒，战斗起身花半速；复用倒地攻防、OA 与 Ready 移动，姿态和未决路径随完整文件恢复；
 - 建立世界节点、路线及有界网格场景，显式入退场、旅行与切换唯一执行焦点；后台时钟、角色、效果与未决动作冻结；
 - 点击“开始狼舍战役”即可使用四名预设 PC、一只守洞狼、一个战场和两个相连的世界节点。也可从本机 JSON 文件创建独立战役。[战役包](docs/campaign-packs.md) · [DM 工作台试跑指南](docs/dm-workbench-playtest.md)
-- 在工作台左栏管理规则库与玩家，右栏翻阅角色卡。DM 和玩家的角色卡使用相同的内置规则译名，包括职业、特性、资源、熟练、专精、物品和法术。中栏顶部固定显示战役信息、DM 命令行和页签，底部可展开命令输出和战役记录。战斗地图固定在页签下方，点选目的格后从表单执行移动。[战役工作台](./docs/storage-vitality-loop.md#战役工作台)
-- DM 为角色选“攻击”、目标和持用的武器后即可执行。首击自动开始攻击动作，额外攻击沿用剩余次数。命令输出显示命中结果、伤害、目标生命值变化或失败原因。命令输出和战役记录各显示最近 100 条，展开时定位到最新一条。[狼舍试跑](./docs/dm-workbench-playtest.md#角色的普通攻击)
+- 用[林道伏击主持单](docs/ambush.md)练习四对四遭遇，或加载[林道与旧天文台](docs/examples/journey.json)，让四名一级角色调查、旅行、换场、再次遭遇并原路回访。工作台为同行队员建议空闲落点，支持取回本人掉落物和翻查早期便笺。[连续冒险验收](docs/testing.md#continuous-adventure)
+- 在工作台左栏管理规则库与玩家，右栏翻阅角色卡、缩放和拖动局部地图。开战前可在“设置开场”中批量分组、逐人调整同分顺位。中栏可展开战斗地图、命令输出和战役记录，选择操作页签会收起记录或输出。点格只填写移动表单，执行后可核对实际行动、原骰和结果。同名保存点可按文件标识、保存时间、记录数和地点区分。[战役工作台](./docs/storage-vitality-loop.md#战役工作台)
+- DM 为角色选“攻击”、目标和持用的武器后即可执行。首击自动开始攻击动作，额外攻击沿用剩余次数。命令输出显示命中结果、伤害、目标生命值变化或失败原因。命令输出和战役记录默认各显示最近 100 条，展开时定位到最新一条。[狼舍试跑](./docs/dm-workbench-playtest.md#角色的普通攻击)
 - 角色可双手持短弓，逐支用箭。骷髅可在自己的回合射击。射程、近身敌人和护盾术都实际参与命中判定。[短弓与远程攻击](docs/rules/schema-2-ranged-attacks.md)
 - 狼与地狱犬都可在本人回合或借机时啮咬。狼命中后目标做 DC 11 力量豁免，失败倒地。主持人可在借机或护盾术窗口保存重开，在战役记录查看原骰和姿态。[怪物近战与借机攻击](docs/rules/schema-2-monster-attacks.md)
 - 保存有限怪物吐息/充能、持续效果、DM 抗魔区域、唯一安置、简单物品、角色状态与消息根历史；
@@ -98,6 +99,8 @@ DM 通过本机 loopback 操作。SQLite 的可选玩家原型使用独立 HTTPS
 PC 控制分配、明确共享、有限服务端候选动作、DM 裁定和操作收据查证。玩家可在共享场景中
 按本人角色的视角查看规则怪物的当前或最后已知格位，用近战武器或短弓攻击，并看到命中、实际伤害和击倒结果。DM 可布置掩护，地精可用附赠动作躲藏或撤离。[躲藏、观察与掩护](./docs/rules/schema-2-observation.md)
 
+共享行动记录时，获准玩家也能读到此前写入的战役便笺。主持秘密请另行保管，开启共享前先在[工作台](./docs/dm-workbench-playtest.md#用公开样例试跑连续冒险)核对便笺和接收成员。
+
 Host 接口与完整战役文件
 仅对 DM 开放。监听需要显式配置，应用不会自行创建 Connector。
 使用范围见[运行合同](./docs/storage-vitality-loop.md)，边界见[安全说明](./docs/security.md)，
@@ -154,13 +157,13 @@ Host 接口与完整战役文件
 ## 构建与测试
 
 从源码生成应用 WAR 可在仓库根目录运行 `mvn -DskipTests package`，产物为
-`target/dnd-tool-se-0.18.4.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
+`target/dnd-tool-se-0.19.0.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
 JUnit 用例，例如启动逻辑用 `mvn '-Dtest=StorageApplicationListenerTest' test`。
 
 可运行规则模组用已有应用 WAR 运行作者场景。以下命令核对该 WAR 随附标准组合的巨剑攻击、伤害及目标剩余 HP。
 
 ```sh
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
   --case weapon-damage rule-packages/srd51-runtime/scenarios/standard.json
 ```
 

@@ -2,6 +2,7 @@ package com.dndtool.service.storage;
 
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2CombatState.MonsterActionUse;
+import com.dndtool.service.Schema2CombatState.MonsterDisposition;
 import java.util.*;
 
 /** Spatial authority. Character elapsed time is personal; each space owns its own paused clock. */
@@ -35,19 +36,23 @@ public final class CampaignSpaceData {
     public record Clock(Ref space, long second, long version) {
         public Clock { if (space == null || second < 0 || second > MAX_SECOND || version < 0) throw CampaignJson.bad("Invalid space clock"); }
     }
-    /** Health, action uses and posture survive scene transfers. Position owns the grid cell. */
+    /** Health, action uses, posture and disposition survive scene transfers. Position owns the grid cell. */
     public record Monster(UUID id, String name, RuleIdentity rule, int hitPoints, boolean dead, boolean prone,
-                          Long stableRecoverySecond, List<MonsterActionUse> actions, long version) {
+                          Long stableRecoverySecond, List<MonsterActionUse> actions, long version, MonsterDisposition disposition) {
         public Monster {
             uuid(id); CampaignJson.name(name); Objects.requireNonNull(rule); actions = List.copyOf(actions);
+            if (disposition == null || dead && disposition == MonsterDisposition.CAPTURED)
+                throw CampaignJson.bad("Invalid persistent monster disposition");
             boolean stable = stableRecoverySecond != null;
             if (hitPoints < 0 || version < 0 || dead && stable || (hitPoints == 0) != (dead || stable)
                     || stable && (!prone || stableRecoverySecond < 1 || stableRecoverySecond > MAX_SECOND))
                 throw CampaignJson.bad("Invalid persistent monster health");
         }
 
+        public boolean captured() { return disposition == MonsterDisposition.CAPTURED; }
+
         Monster withRecovery(int hp, Long deadline) {
-            return new Monster(id, name, rule, hp, false, prone, deadline, actions, Math.incrementExact(version));
+            return new Monster(id, name, rule, hp, false, prone, deadline, actions, Math.incrementExact(version), disposition);
         }
     }
     public record State(Focus focus, List<Scene> scenes, List<Clock> clocks, List<Monster> monsters) {

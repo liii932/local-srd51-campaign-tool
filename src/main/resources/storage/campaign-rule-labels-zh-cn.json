@@ -1,6 +1,80 @@
 {
   "rules": [
     {
+      "module": "srd51_magic",
+      "type": "adventure.monster",
+      "description": null,
+      "names": {
+        "monster.commoner": ["Commoner", "平民"],
+        "monster.goblin": ["Goblin", "地精"],
+        "monster.hell_hound": ["Hell Hound", "地狱犬"],
+        "monster.mummy": ["Mummy", "木乃伊"],
+        "monster.skeleton": ["Skeleton", "骷髅"],
+        "monster.wolf": ["Wolf", "狼"]
+      }
+    },
+    {
+      "module": "srd51_characters",
+      "type": "adventure.health",
+      "description": null,
+      "names": {"health.srd2014": ["Hit points and death saves", "生命值与死亡豁免"]}
+    },
+    {
+      "module": "dm_runtime_house_rules",
+      "type": "adventure.vital_effect",
+      "description": null,
+      "names": {
+        "vital_effect.dm_damage": ["DM direct damage", "DM 直接伤害"],
+        "vital_effect.dm_healing": ["DM direct healing", "DM 直接治疗"],
+        "vital_effect.dm_temporary": ["DM direct temporary", "DM 授予临时生命值"]
+      }
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.race",
+      "description": ["Only Common, one standard language choice and 30-foot walking speed execute. Racial ability increases and other racial traits are outside this bounded application.", "获得通用语、自选一种标准语言和 30 尺步行速度。当前不处理种族属性值提升及其他种族特质。"],
+      "names": {"race.human": ["Human (language and walking speed)", "人类（语言与步行速度）"]}
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.race",
+      "description": ["Common, Dwarvish, artisan tool choice and walking speed with the heavy armor speed exception. Racial ability increases and poison defenses remain outside the supported racial traits.", "获得通用语和矮人语，可选择工匠工具，步行速度不因重甲降低。当前不处理种族属性值提升和毒素防御。"],
+      "names": {"race.dwarf": ["Dwarf (language, artisan tool training and walking speed)", "矮人（语言、工匠工具训练与步行速度）"]}
+    },
+    {
+      "module": "srd51_characters",
+      "type": "character.subrace",
+      "description": ["The Hill Dwarf source provides Dwarven Toughness and inherits walking speed, languages and tool training from Dwarf.", "丘陵矮人获得矮人坚韧，继承矮人的步行速度、语言和工具训练。"],
+      "names": {"subrace.hill_dwarf": ["Hill Dwarf", "丘陵矮人"]}
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.background",
+      "description": ["Two standard language choices execute. Insight, Religion, starting equipment and Shelter of the Faithful remain descriptive; the current initial-source consumer grants only languages and tools.", "自选两种标准语言。当前背景只授予语言和工具，洞悉、宗教、起始装备和信徒庇护仅作说明。"],
+      "names": {"background.acolyte": ["Acolyte (language sources)", "侍僧（语言来源）"]}
+    },
+    {
+      "module": "srd51_runtime",
+      "type": "character.background",
+      "description": {
+        "A DM-authored example of customizing a background: Dwarvish and smith’s tools. Background skill and narrative feature choices are outside this bounded initial-source consumer.": "DM 自定义背景示例，获得矮人语和铁匠工具训练。当前不处理背景技能和叙事特性的选择。",
+        "A DM-authored artisan background variant with Gnomish and smith’s tools. Background skill and narrative feature choices are outside this bounded initial-source consumer.": "DM 自定义工匠背景变体，获得侏儒语和铁匠工具训练。当前不处理背景技能和叙事特性的选择。"
+      },
+      "names": {"background.custom_artisan": ["Custom background: artisan training", "自定义背景（工匠训练）"]}
+    },
+    {
+      "module": "srd51_characters",
+      "type": "adventure.check",
+      "description": ["Server-owned rolled, passive, group and opposed checks with frozen settlement parameters.", "服务器按已绑定的规则参数结算主动、被动、团队和对抗检定。"],
+      "names": {"check.srd2014": ["Ability checks", "属性检定"]}
+    },
+    {
+      "module": "dm_runtime_house_rules",
+      "type": "adventure.environment",
+      "description": ["Project house rule: explicit DM-authored area suppressing the finite registered magic consumers. This is not the SRD Antimagic Field spell.", "家规区域由 DM 明确划定，仅压制已接入的魔法效果，区别于 SRD 的反魔法场法术。"],
+      "names": {"environment.antimagic_zone": ["DM antimagic area (house rule)", "DM 抗魔区域（家规）"]}
+    },
+    {
       "module": "srd51_runtime",
       "type": "character.language",
       "description": [
@@ -723,7 +797,19 @@
       }
     }
   ],
-  "monsterWeaponActions": {
+  "monsterActions": {
+    "monster.commoner": {
+      "club": ["Club", "木棒"]
+    },
+    "monster.hell_hound": {
+      "bite": ["Bite", "啮咬"],
+      "fire_breath": ["Fire Breath", "火焰吐息"]
+    },
+    "monster.mummy": {
+      "multiattack": ["Multiattack", "多重攻击"],
+      "rotting_fist": ["Rotting Fist", "腐烂之拳"],
+      "dreadful_glare": ["Dreadful Glare", "恐怖凝视"]
+    },
     "monster.skeleton": {
       "shortsword": ["Shortsword", "短剑"],
       "shortbow": ["Shortbow", "短弓"]
@@ -731,6 +817,9 @@
     "monster.goblin": {
       "scimitar": ["Scimitar", "弯刀"],
       "shortbow": ["Shortbow", "短弓"]
+    },
+    "monster.wolf": {
+      "bite": ["Bite", "啮咬"]
     }
   }
 }

@@ -18,6 +18,8 @@ import com.dndtool.module.composition.Schema2CompositionKernel.SubclassDefinitio
 import com.dndtool.module.composition.Schema2CompositionKernel.ToolDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.WeaponAttackDefinition;
 import com.dndtool.module.composition.Schema2CompositionKernel.WizardSpellcastingDefinition;
+import com.dndtool.service.storage.CampaignDomainData.Material;
+import com.dndtool.service.storage.CampaignRuleContext.MonsterAttackChoice;
 import java.io.IOException;
 import java.lang.Character.UnicodeScript;
 import java.nio.file.Path;
@@ -25,11 +27,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static com.dndtool.service.storage.BundledCampaignRules.CHARACTER_MODULE;
 import static com.dndtool.service.storage.BundledCampaignRules.CORE_MODULE;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,6 +43,9 @@ class CampaignRuleLabelsTest {
     private static final RuleIdentity STEALTH = new RuleIdentity(CORE_MODULE, "character.proficiency", "proficiency.skill.stealth");
     private static final RuleIdentity EXPERTISE = new RuleIdentity(CHARACTER_MODULE, "character.feature", "feature.rogue_expertise");
     private static final Map<String, Integer> EXPECTED_COUNTS = Map.ofEntries(
+            Map.entry("character.race", 2), Map.entry("character.subrace", 1), Map.entry("character.background", 2),
+            Map.entry("adventure.environment", 1), Map.entry("adventure.check", 1), Map.entry("adventure.monster", 6),
+            Map.entry("adventure.health", 1), Map.entry("adventure.vital_effect", 3),
             Map.entry("character.proficiency", 37), Map.entry("character.tool", 4), Map.entry("equipment.item", 17),
             Map.entry("adventure.spell", 28), Map.entry("character.language", 16), Map.entry("character.feature", 15),
             Map.entry("character.class", 4), Map.entry("character.class_progression", 4),
@@ -59,7 +66,8 @@ class CampaignRuleLabelsTest {
     }
 
     private static void assertBundledCoverage(String combination) {
-        var projection = BundledCampaignRules.projection(combination).projection();
+        var bundled = BundledCampaignRules.projection(combination);
+        var projection = bundled.projection();
         Map<String, Integer> counts = new HashMap<>();
         for (var row : projection.rules()) {
             var definition = row.definition();
@@ -84,22 +92,49 @@ class CampaignRuleLabelsTest {
             };
             assertTrue(hasHan(CampaignRuleLabels.name(identity, definition.displayName())), () -> "Name: " + identity);
             if (description != null) {
-                assertTrue(hasHan(CampaignRuleLabels.description(identity, description)), () -> "Description: " + identity);
+                String localized = CampaignRuleLabels.description(identity, description);
+                assertTrue(hasHan(localized), () -> "Description: " + identity);
+                if ("background.custom_artisan".equals(identity.ruleKey())) {
+                    assertTrue(localized.contains(combination.equals(BundledCampaignRules.STANDARD) ? "矮人语" : "侏儒语"));
+                    assertEquals("Table variant", CampaignRuleLabels.description(identity, "Table variant"));
+                }
             }
             counts.merge(identity.ruleType(), 1, Integer::sum);
         }
         assertEquals(EXPECTED_COUNTS, counts);
 
         var weapons = Map.of(
-                monsterWeapon("skeleton", "shortbow"), "短弓", monsterWeapon("skeleton", "shortsword"), "短剑",
-                monsterWeapon("goblin", "shortbow"), "短弓", monsterWeapon("goblin", "scimitar"), "弯刀");
+                monsterAction("skeleton", "shortbow"), "短弓", monsterAction("skeleton", "shortsword"), "短剑",
+                monsterAction("goblin", "shortbow"), "短弓", monsterAction("goblin", "scimitar"), "弯刀",
+                monsterAction("wolf", "bite"), "啮咬", monsterAction("hell_hound", "bite"), "啮咬");
+        var expected = new HashMap<>(weapons);
+        expected.put(monsterAction("hell_hound", "fire_breath"), "火焰吐息");
+        expected.put(monsterAction("commoner", "club"), "木棒");
+        expected.put(monsterAction("mummy", "multiattack"), "多重攻击");
+        expected.put(monsterAction("mummy", "rotting_fist"), "腐烂之拳");
+        expected.put(monsterAction("mummy", "dreadful_glare"), "恐怖凝视");
         Map<EntryIdentity, String> actual = new HashMap<>();
         for (var row : projection.entries()) {
-            if (row.entry() instanceof MonsterActionEntry action && weapons.containsKey(action.identity())) {
+            if (row.entry() instanceof MonsterActionEntry action) {
                 actual.put(action.identity(), CampaignRuleLabels.name(action.identity(), action.actionProfile().displayName()));
             }
         }
-        assertEquals(weapons, actual);
+        assertEquals(expected, actual, combination);
+
+        var material = Material.of(bundled);
+        byte[] frozen = CampaignDomainCodec.encode(material);
+        var roundTrip = CampaignDomainCodec.decode(frozen, Material.class);
+        var context = roundTrip.restore();
+        var metadata = context.metadata();
+        assertEquals(material.binding(), metadata.binding());
+        var displayed = metadata.catalog().stream().flatMap(rule -> rule.monsterAttacks().stream())
+                .collect(Collectors.toMap(MonsterAttackChoice::action, MonsterAttackChoice::name));
+        assertEquals(weapons, displayed, combination);
+        var wolf = context.projection().projection().entries().stream()
+                .filter(row -> row.entry().identity().equals(monsterAction("wolf", "bite")))
+                .map(row -> (MonsterActionEntry) row.entry()).findFirst().orElseThrow();
+        assertEquals("Bite", wolf.actionProfile().displayName());
+        assertArrayEquals(frozen, CampaignDomainCodec.encode(roundTrip));
     }
 
     @Test void distinguishesHomonymsAndPreservesUnrecognizedTextAndIdentities() {
@@ -111,7 +146,11 @@ class CampaignRuleLabelsTest {
         assertEquals("专精", CampaignRuleLabels.name(EXPERTISE, "Expertise"));
         assertEquals("Shield", CampaignRuleLabels.name(new RuleIdentity("table_rules", shield.ruleType(), shield.ruleKey()), "Shield"));
         assertEquals("Shield", CampaignRuleLabels.name(null, "Shield"));
-        assertEquals("Hunting bow", CampaignRuleLabels.name(monsterWeapon("goblin", "shortbow"), "Hunting bow"));
+        assertEquals("Hunting bow", CampaignRuleLabels.name(monsterAction("goblin", "shortbow"), "Hunting bow"));
+        var wolfBite = monsterAction("wolf", "bite");
+        assertEquals("Fang Strike", CampaignRuleLabels.name(wolfBite, "Fang Strike"));
+        var tableBite = new EntryIdentity(wolfBite.rule(), wolfBite.collectionKey(), "table_rules", wolfBite.entryKey());
+        assertEquals("Bite", CampaignRuleLabels.name(tableBite, "Bite"));
         assertNull(CampaignRuleLabels.description(shield, null));
     }
 
@@ -149,7 +188,7 @@ class CampaignRuleLabelsTest {
         return value.codePoints().anyMatch(point -> UnicodeScript.of(point) == UnicodeScript.HAN);
     }
 
-    private static EntryIdentity monsterWeapon(String monster, String action) {
+    private static EntryIdentity monsterAction(String monster, String action) {
         return new EntryIdentity(new RuleIdentity(MAGIC, "adventure.monster", "monster." + monster), "actions", MAGIC, action);
     }
 }

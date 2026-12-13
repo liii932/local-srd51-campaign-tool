@@ -73,7 +73,7 @@ final class StorageReadinessTest {
             assertEquals(200, result.status);
             assertTrue(result.body().get("ready").getAsBoolean());
             assertFalse(result.output.toString().contains(root.toString()));
-            assertEquals(List.of(new CampaignStorageService.SavedCampaign(fileKey, "", 0, false)),
+            assertEquals(List.of(new CampaignStorageService.SavedCampaign(fileKey, "", 0, false, null, null)),
                     service.savedCampaigns());
         }
     }

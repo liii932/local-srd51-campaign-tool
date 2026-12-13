@@ -44,7 +44,7 @@ final class Schema2SneakAttackRules {
         if (attack.advantage() && !attack.disadvantage())
             return new SneakAttackEvidence(SneakAttackStatus.PENDING, battle.turnNumber(), null, List.of());
         Combatant target = Schema2CombatRules.combatant(battle, attack.targetId());
-        return battle.combatants().stream()
+        return battle.combatParticipants().stream()
                 .filter(enemy -> nearbyEnemy(enemy, target, attack.actorId())
                         && Schema2MonsterRules.living(roster, battle, enemy.characterId()))
                 .findFirst()
@@ -93,7 +93,7 @@ final class Schema2SneakAttackRules {
                     if (enemyId != null) {
                         Combatant target = battle.combatants().stream()
                                 .filter(actor -> actor.characterId().equals(attack.targetId())).findFirst().orElse(null);
-                        if (target == null || battle.combatants().stream().noneMatch(enemy ->
+                        if (target == null || battle.combatParticipants().stream().noneMatch(enemy ->
                                 enemyId.equals(enemy.characterId()) && nearbyEnemy(enemy, target, attack.actorId())))
                             return false;
                     }

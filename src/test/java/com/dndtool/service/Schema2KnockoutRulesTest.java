@@ -69,7 +69,7 @@ class Schema2KnockoutRulesTest {
         assertEquals(1, actor(attacker).sequence().performed());
         assertNull(battle.activeFlow());
 
-        var afterClock = Schema2CombatTimeRules.advanceRestSeconds(catalog.projection(), change.after(), 10800);
+        var afterClock = Schema2CombatTimeRules.advanceExplorationSeconds(catalog.projection(), change.after(), 10800);
         assertEquals(1, afterClock.hitPoints());
         assertFalse(afterClock.health().stable());
         var members = historyMembers();

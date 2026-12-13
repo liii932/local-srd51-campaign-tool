@@ -45,7 +45,7 @@ async function main() {
   const field = (id, name) => form(id).locator(`[name="${name}"]`);
   const summary = form('domain-combat-summary');
   const pending = form('domain-pending');
-  const biteChoice = pending.getByRole('button', {name: '借机攻击 · Bite', exact: true});
+  const biteChoice = pending.getByRole('button', {name: '借机攻击 · 啮咬', exact: true});
   const passChoice = pending.getByRole('button', {name: '放弃反应', exact: true});
   const next = pending.getByRole('button', {name: '继续结算行动', exact: true});
   let current;
@@ -270,14 +270,14 @@ async function main() {
     }
     assert.ok(opportunity?.hit, 'No opportunity Bite hit the weakened mover in six attempts');
     const log = await readHistory(page);
-    assert.match(log, /借机攻击 · Bite.*穿刺 d8=.*火焰 d6=/);
+    assert.match(log, /借机攻击 · 啮咬.*穿刺 d8=.*火焰 d6=/);
     assert.match(log, /拖带移动.*停止.*已走 1\/3 格/);
 
     await turnFor(hound);
     const oldReaction = actor(hound).reactionAvailable;
     await field('domain-monster', 'actorId').selectOption(hound);
     await field('domain-monster', 'kind').selectOption('MONSTER_ATTACK');
-    await field('domain-monster', 'attackAction').selectOption({label: 'Bite'});
+    await field('domain-monster', 'attackAction').selectOption({label: '啮咬'});
     await field('domain-monster', 'targetId').selectOption(carried);
     await action('domain', () => button('domain-monster').click());
     const normal = await assertBite(hound, carried, false);

@@ -25,7 +25,7 @@ public final class Schema2ExplorationRules {
 
     /** No fabricated turns: an unstable zero-HP character must receive care or enter a real turn order. */
     public static void requireTimeSafe(Map<UUID,Context> roster,int seconds) {
-        if (seconds < 1 || seconds > 60 || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
+        if (seconds < 1 || seconds > Schema2CombatTimeRules.MAX_EXPLORATION_SECONDS || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
             throw invalid("S2_EXPLORATION_TIME_INPUT");
         if (roster.isEmpty()) requireSceneTime(Schema2SceneRoster.second(roster), seconds);
         Long now=null;
@@ -34,7 +34,7 @@ public final class Schema2ExplorationRules {
             if(now!=null&&value!=now) throw invalid("S2_COMBAT_CLOCK_MISMATCH");now=value;
             requireSceneTime(value,seconds);
             if(state.hitPoints()==0&&!state.health().stable()&&!state.health().dead()) throw invalid("S2_EXPLORATION_UNSTABLE_CHARACTER");
-            Schema2CombatTimeRules.advanceSeconds(context.material(),state,seconds);
+            Schema2CombatTimeRules.advanceExplorationSeconds(context.material(),state,seconds);
         }
     }
 
@@ -48,7 +48,7 @@ public final class Schema2ExplorationRules {
         List<HealthChange> changes=new ArrayList<>();Map<UUID,Context> after=new LinkedHashMap<>();
         for(UUID id:roster.keySet().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
             Context context=roster.get(id);var before=context.character();
-            var next=Schema2CombatTimeRules.advanceSeconds(context.material(),before,seconds);
+            var next=Schema2CombatTimeRules.advanceExplorationSeconds(context.material(),before,seconds);
             changes.add(new HealthChange(id,before,next,frameKey,0,false,
                     new HealthResult(List.of(),null,null,0,(int)Math.max(0,next.hitPoints()-before.hitPoints())),false,true,seconds));
             after.put(id,context.after(next,seconds));
@@ -94,6 +94,51 @@ public final class Schema2ExplorationRules {
                 .filter(r->r.enabled()&&r.identity().equals(input.effect())).toList();
         if(effects.size()!=1) throw invalid("S2_HEALTH_EFFECT_UNSUPPORTED");
         return new PreparedHealth(prepared,effects.getFirst().definition().kind());
+    }
+
+    /** Minimum return length with the current occupancy in the same eight-direction movement grid. */
+    static int groundReturnSteps(Schema2CombatRules.SceneGrid grid, Position from, Position to, Set<Position> occupied) {
+        int direct = from.distanceFeet(to) / 5;
+        if (direct == 0 || occupied.isEmpty()) return direct;
+        record Step(Position cell, int distance, int remaining) {
+            int total() { return distance + remaining; }
+        }
+        // In an open grid only the finitely many occupied cells can add detours. A cut-off
+        // destination needs a separate occupancy change before the owner can move there.
+        int detourLimit = direct + 2 * occupied.size();
+        var open = new PriorityQueue<>(Comparator.comparingInt(Step::total).thenComparingInt(Step::remaining));
+        Map<Position, Integer> best = new HashMap<>();
+        best.put(from, 0);
+        open.add(new Step(from, 0, direct));
+        while (!open.isEmpty()) {
+            Step step = open.remove();
+            if (step.remaining() == 0) return step.distance();
+            if (step.distance() > best.get(step.cell())) continue;
+            int nextDistance = step.distance() + 1;
+            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) {
+                int x = step.cell().x() + dx, y = step.cell().y() + dy;
+                if (dx == 0 && dy == 0 || !grid.contains(x, y)) continue;
+                Position next = new Position(x, y);
+                int remaining = next.distanceFeet(to) / 5;
+                if (nextDistance + remaining > detourLimit || occupied.contains(next)
+                        || nextDistance >= best.getOrDefault(next, Integer.MAX_VALUE)) continue;
+                best.put(next, nextDistance);
+                open.add(new Step(next, nextDistance, remaining));
+            }
+        }
+        return detourLimit;
+    }
+
+    static void prepareRecovery(Map<UUID, Context> roster, Battle battle, UUID actor, UUID itemId) {
+        requireExploration(battle);
+        Context context = roster.get(actor);
+        if (context == null) throw invalid("S2_COMBAT_CHARACTER_NOT_FOUND");
+        var item = Schema2CombatEquipmentFacts.droppedItem(context.character(), battle.combatId(), itemId);
+        Combatant owner = battle.combatants().stream().filter(combatant -> combatant.characterId().equals(actor)).findFirst()
+                .orElseThrow(() -> invalid("S2_COMBAT_CHARACTER_NOT_FOUND"));
+        if (owner.prone()) throw invalid("S2_EXPLORATION_DROPPED_ITEM_PRONE");
+        if (!owner.position().equals(new Position(item.groundX(), item.groundY())))
+            throw invalid("S2_EXPLORATION_DROPPED_ITEM_WRONG_CELL");
     }
 
     /** Bless has no end callback; one accepted time interval can end its complete deadline set atomically. */

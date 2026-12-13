@@ -93,6 +93,8 @@ async function exercise(page) {
     actor = await nextTurn();
   }
   assert.equal(actor, wolf.id);
+  assert.equal(await page.locator('#domain-cast [name="spell"] option').count(), 0);
+  assert.ok(await page.locator('#domain-cast button').isDisabled());
 
   const combatForm = page.locator('#domain-combat');
   const combatKind = combatForm.locator('[name=kind]');
@@ -104,7 +106,7 @@ async function exercise(page) {
   await combatForm.getByRole('button', {name: '选择怪物攻击与目标', exact: true}).click();
   await monsterForm.locator('[name=attackAction]:focus').waitFor();
   assert.equal(await monsterForm.locator('[name=actorId]').inputValue(), wolf.id);
-  await monsterAction.selectOption({label: 'Bite'});
+  await monsterAction.selectOption({label: '啮咬'});
   await monsterNote.filter({hasText: '触及 5 尺'}).waitFor();
   assert.deepEqual(await monsterTarget.locator('option').evaluateAll(options =>
     options.filter(option => option.value && !option.disabled).map(option => option.value)), [fighter.id]);
@@ -181,16 +183,37 @@ async function exercise(page) {
     attackRoot: root.operationId}));
 
   if (await closeOutput.isVisible()) await closeOutput.click();
+  await page.locator('#domain-combat-map-toggle').click();
   const canvas = page.locator('#domain-combat-map-canvas');
+  await canvas.waitFor();
   const destination = {x: 5, y: 4};
-  const point = await canvas.evaluate((element, cell) => {
+  const cellPoint = cell => canvas.evaluate((element, cell) => {
     const cellWidth = (element.width - 36 - 18) / 10;
     const cellHeight = (element.height - 26 - 15) / 7;
     const bounds = element.getBoundingClientRect();
     return {x: (36 + (cell.x + 0.5) * cellWidth) * bounds.width / element.width,
       y: (26 + (cell.y + 0.5) * cellHeight) * bounds.height / element.height};
-  }, destination);
+  }, cell);
+  const point = await cellPoint(destination);
+  const postsBeforeSelection = domainPosts;
+  await combatKind.selectOption('DODGE');
+  await canvas.click({position: await cellPoint({x: 9, y: 6})});
+  assert.equal(domainPosts, postsBeforeSelection);
+  const rejectedMove = page.waitForResponse(response =>
+    response.url() === origin + '/api/host/storage/domain' && response.request().method() === 'POST');
+  await combatForm.getByRole('button', {name: '执行战斗行动', exact: true}).click();
+  assert.equal((await rejectedMove).status(), 409);
+  await waitForStorageReady(page);
+  assert.equal(await combatKind.inputValue(), 'MOVE');
+  assert.equal(await combatForm.locator('[name=x]').inputValue(), '9');
+  assert.equal(await combatForm.locator('[name=y]').inputValue(), '6');
+  assert.equal(domainPosts, postsBeforeSelection + 1);
+  const afterRejection = await page.request.get(origin + '/api/host/storage/state');
+  assert.deepEqual((await afterRejection.json()).campaign.domain, current);
   const postsBeforeMove = domainPosts;
+  await canvas.click({position: point});
+  await page.locator('#cancel-map-move').click();
+  assert.equal(await combatKind.inputValue(), 'DODGE');
   await canvas.click({position: point});
   assert.equal(await combatKind.inputValue(), 'MOVE');
   assert.equal(await combatForm.locator('[name=actorId]').inputValue(), wolf.id);
@@ -208,6 +231,10 @@ async function exercise(page) {
   assert.deepEqual(moved.positions.find(row => row.characterId === wolf.id).grid, destination);
   assert.equal(moved.roots.length, current.roots.length + 1);
   assert.equal(wolfBudget(moved.combats[0].current).actionsRemaining, 0);
+  assert.equal(await combatKind.inputValue(), 'MOVE');
+  assert.equal(await combatForm.locator('[name=x]').inputValue(), '');
+  assert.match(await combatForm.locator('.action-receipt').innerText(), /移动.*→ \(5,\s*4\).*剩余移动/);
+  assert.match(await combatForm.locator('.next-action').innerText(), /下一次执行.*移动/);
 
   const ended = await action('end', () => page.locator('#storage-end').click());
   assert.equal(ended.storage.state, 'IDLE');
@@ -314,7 +341,14 @@ async function exercise(page) {
   if (!swordAttack.hit) assert.equal(swordAttack.damageAmount, 0);
   const hpText = `目标生命值 ${beforeHp} → ${targetHitPoints()}`;
   await latestFeedback.filter({hasText: hpText}).waitFor();
-  const result = (await latestFeedback.innerText()).split(' · ');
+  const result = (await latestFeedback.locator('span').innerText()).split(' · ');
+  const postsBeforeReview = domainPosts;
+  await latestFeedback.locator('details summary').click();
+  const detail = await latestFeedback.locator('details').innerText();
+  assert.ok(detail.includes(`选用 ${swordAttack.selectedD20}`));
+  assert.ok(detail.includes(`总值 ${current.combats[0].attackTotals[swordAttack.frameKey]}`));
+  assert.ok(detail.includes(`护甲等级 ${swordAttack.finalArmorClass}`));
+  assert.equal(domainPosts, postsBeforeReview);
   assert.ok(result.includes(`${swordsman.name} → ${target.name}`));
   assert.ok(result.includes(swordAttack.hit ? (swordAttack.critical ? '命中（重击）' : '命中') : '未命中'));
   assert.ok(result.includes(`伤害 ${swordAttack.damageAmount}`));

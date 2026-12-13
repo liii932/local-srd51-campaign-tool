@@ -24,7 +24,8 @@ async function main(){
   assert.equal((await fs.lstat(root)).isSymbolicLink(),false);
   assert.ok(!within(path.resolve(__dirname,'../..'),root),'Use disposable storage outside the repository');
   assert.ok(!within(root,path.resolve(output))&&!within(path.resolve(output),root));
-  assert.deepEqual((await fs.readdir(root)).sort(),['instance.lock','runs','saves']);
+  assert.deepEqual((await fs.readdir(root)).sort(), resumeAfterRoster
+    ? ['instance.lock','runs','save-metadata','saves'] : ['instance.lock','runs','saves']);
   if(!resumeAfterRoster)for(const dir of ['runs','saves'])assert.deepEqual(await fs.readdir(path.join(root,dir)),[],'Fixture must be fresh');
   await fs.mkdir(output,{recursive:true});assert.deepEqual(await fs.readdir(output),[]);outputReady=true;
   const launch={headless:true};
@@ -114,7 +115,8 @@ async function main(){
   await host.getByText('角色控制与探索许可',{exact:true}).click();
   for(const [member,character]of [[identityA.session.playerKey,pcId],[identityB.session.playerKey,otherId]]){await host.locator('#host-player-control-form [name="memberId"]').selectOption(member);await host.locator('#host-player-control-form [name="characterId"]').selectOption(character);await playerSetting('control',()=>host.locator('#host-player-control-form button').click());}
   await mobile.getByRole('heading',{name:PC,exact:true}).waitFor();assert.ok(!(await mobile.locator('#player-cards').innerText()).includes(OTHER));assert.ok(!(await mobile.locator('body').innerText()).includes(SECRET));
-  await mobile.locator('#player-takeover').click();await mobile.locator('#player-status-title').filter({hasText:'你的席位已就绪'}).waitFor();
+  await mobile.locator('#player-takeover').click();
+  await mobile.locator('#player-status-title').filter({hasText: /^等待可用行动$/}).waitFor();
   await host.locator('#host-player-exploration-form [name="characterId"]').selectOption(pcId);await playerSetting('exploration',()=>host.locator('#host-player-exploration-form button').click());
   await mobile.locator('#player-actions button').first().waitFor();await mobile.locator('#player-actions button:not([disabled])').first().waitFor();
   report.checks.push('Explicit PC assignment, own-only card projection and explicit single-page write takeover');
@@ -138,8 +140,26 @@ async function main(){
   await host.locator('#host-players-refresh').click();await host.locator('#host-player-proposals .player-proposal').waitFor();const narrative=host.locator('#host-player-proposals .player-proposal').first();await narrative.locator('[name="text"]').fill('伙伴听到了提醒，大家在门前停下。');
   await playerSetting('proposal-narrative',()=>narrative.getByRole('button',{name:'回应叙事，不执行检定',exact:true}).click());await mobile.locator('#player-proposals').getByText('DM 已回应叙事',{exact:true}).waitFor();assert.equal((await readHost()).campaign.domain.roots.length,beforeNarrative.campaign.domain.roots.length);
   report.checks.push('Narrative-only response was visibly separate and added no game root or die');
+  phase='campaign note audience and sharing scope';
+  await host.getByText('共享给谁看',{exact:true}).click();
+  const shareForm = host.locator('#host-player-share-form');
+  const logWarning = shareForm.locator('#host-player-log-share-note');
+  assert.equal(await host.locator('#domain-note textarea').getAttribute('aria-describedby'), 'domain-note-sharing domain-note-feedback');
+  assert.match(await host.locator('#domain-note-sharing').textContent(), /不能逐条设为私密/);
+  await shareForm.locator('[name="kind"]').selectOption('LOG');
+  await logWarning.waitFor();
+  assert.match(await logWarning.innerText(), /以往.*便笺.*以后加入/);
+  await playerSetting('share', () => shareForm.locator('button').click());
+  await host.waitForFunction(() => document.querySelector('#domain-note-audience').textContent.includes('全体'));
+  await shareForm.locator('[name="audience"]').selectOption('NONE');
+  await playerSetting('share', () => shareForm.locator('button').click());
+  await host.waitForFunction(() => !document.querySelector('#domain-note-audience').textContent);
+  await shareForm.locator('[name="kind"]').selectOption('CHARACTER');
+  assert.equal(await logWarning.isVisible(), false);
+  report.checks.push('Campaign log sharing warns about prior notes and later members. Withdrawal clears the active note audience.');
   phase='share audience, withdrawal and pause';
-  await host.getByText('共享给谁看',{exact:true}).click();await host.locator('#host-player-share-form [name="kind"]').selectOption('CHARACTER');await host.locator('#host-player-share-form [name="subjectId"]').selectOption(otherId);await playerSetting('share',()=>host.locator('#host-player-share-form button').click());
+  await shareForm.locator('[name="subjectId"]').selectOption(otherId);
+  await playerSetting('share', () => shareForm.locator('button').click());
   await mobile.locator('#player-shared').getByRole('heading',{name:OTHER,exact:true}).waitFor();
   await host.locator('#host-player-share-form [name="audience"]').selectOption('NONE');await playerSetting('share',()=>host.locator('#host-player-share-form button').click());
   await mobile.locator('#player-shared-section').waitFor({state:'hidden'});assert.ok(!(await mobile.locator('#player-shared').innerText()).includes(OTHER));
@@ -166,11 +186,27 @@ async function main(){
   report.checks.push('New page began read-only; explicit takeover disabled the former page; closing invitation preserved approved members and needed no campaign refresh');
   phase='mobile exploration route and intentionally undelivered request';
   await secondTab.setViewportSize({width: 390, height: 844});
-  const scene = await createScene(host, hostAction, '探索路线验证场景', 'RULES');
+  const sceneName = '探索路线验证场景';
+  const scene = await createScene(host, hostAction, sceneName, 'RULES');
   await enterScene(host, hostAction, scene, [[pcId, 1, 1, 0]]);
   await host.locator('#host-player-exploration-form [name="characterId"]').selectOption(pcId);
   await playerSetting('exploration', () => host.locator('#host-player-exploration-form button').click());
   const routeChoice = secondTab.getByRole('button', {name: /规划探索移动路线/});
+  await secondTab.getByRole('button', {name: /^主动卧倒/}).waitFor();
+  await routeChoice.waitFor({state: 'hidden'});
+  const beforeSceneShare = (await readPlayer(secondTab)).view;
+  assert.ok(!beforeSceneShare.shared.scenes.some(row => row.name === sceneName));
+  assert.ok(!beforeSceneShare.candidates.some(candidate => candidate.route));
+
+  const sceneShare = host.locator('#host-player-share-form');
+  await sceneShare.locator('[name="kind"]').selectOption('SCENE');
+  await sceneShare.locator('[name="subjectId"]').selectOption(scene);
+  await sceneShare.locator('[name="audience"]').selectOption('SELECTED');
+  await sceneShare.locator(`#host-player-share-members input[value="${identityA.session.playerKey}"]`).check();
+  await playerSetting('share', () => sceneShare.locator('button').click());
+  await secondTab.locator('#player-shared').getByRole('heading', {name: sceneName, exact: true}).waitFor();
+  assert.ok(!(await readPlayer(desktop)).view.shared.scenes.some(row => row.name === sceneName));
+  report.checks.push('An exploration permit alone exposed no route or scene; sharing the scene with the controller enabled a route only for that member');
   await routeChoice.click();
   const composer = secondTab.getByRole('region', {name: '探索路线'});
   await composer.waitFor();

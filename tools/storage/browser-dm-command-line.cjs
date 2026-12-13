@@ -201,6 +201,7 @@ async function main() {
     await ranks.first().selectOption('2');
     const tieBreakOrder = await ranks.evaluateAll(selects => selects.toSorted((a, b) => a.value - b.value)
       .map(select => select.closest('.opening-participant').dataset.participantId));
+    await form('domain-opening-done').click();
     await page.locator('[data-pane="world"]').click();
     current = await action('domain', () => startCombat.click());
     assert.equal(latestCommand().kind, 'REENTER_COMBAT');

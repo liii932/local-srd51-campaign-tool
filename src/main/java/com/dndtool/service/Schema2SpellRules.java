@@ -227,7 +227,7 @@ public final class Schema2SpellRules {
     }
 
     static boolean directTargetAvailable(Battle battle, UUID caster, UUID target, int rangeFeet) {
-        return Schema2ObservationRules.visible(battle,caster,target)
+        return !battle.captive(target) && Schema2ObservationRules.visible(battle,caster,target)
                 && member(battle,caster).position().distanceFeet(member(battle,target).position())<=rangeFeet;
     }
 

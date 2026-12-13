@@ -9,6 +9,8 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -35,6 +37,9 @@ class CampaignStorageLifecycleTest {
             assertEquals("IDLE", service.status().state());
             assertTrue(service.status().runId().isEmpty());
             assertEquals(List.of(expected.fileKey()), service.status().saveFiles());
+            assertNull(service.hostState().lastSavedFileKey());
+            assertNull(service.savedCampaigns().getFirst().savedAt());
+            assertFalse(Files.exists(root().resolve("save-metadata")));
             assertTrue(names(root().resolve("runs")).isEmpty());
             assertEquals(Set.of(expected.fileKey() + ".json"), names(root().resolve("saves")));
             assertArrayEquals(bytes, Files.readAllBytes(service.savedFile(expected.fileKey())));
@@ -299,6 +304,105 @@ class CampaignStorageLifecycleTest {
             service.end(id(), restored.epoch(), restored.revision());
             assertEquals("IDLE", service.status().state()); assertTrue(names(root().resolve("runs")).isEmpty());
         }
+    }
+
+    @Test void latestExplicitSaveSurvivesRestartAndRebranchingWithoutFallingBackAfterDeletion() throws Exception {
+        String early, duplicate, advanced, branch, reopened, run;
+        String branchSavedAt;
+        byte[] branchFile;
+        try (var service = new CampaignStorageService(root())) {
+            var created = CampaignRuleFixtures.create(service, "同名保存分支");
+            early = service.save(id(), created.epoch(), created.revision()).fileKey();
+            duplicate = service.save(id(), created.epoch(), created.revision()).fileKey();
+            assertNotEquals(early, duplicate);
+            assertEquals(summary(service, early).eventTail(), summary(service, duplicate).eventTail());
+            assertEquals(duplicate, service.hostState().lastSavedFileKey());
+            CampaignSpaceFixtures.world(service, "石桥营地");
+            var current = service.current();
+            advanced = service.end(id(), current.epoch(), current.revision()).fileKey();
+            assertEquals(new CampaignStorageService.SaveProgress("石桥营地", "WORLD", null, 0), summary(service, advanced).progress());
+            assertTrue(summary(service, advanced).eventTail() > summary(service, early).eventTail());
+            Files.setLastModifiedTime(service.savedFile(early), FileTime.from(Instant.parse("2090-01-01T00:00:00Z")));
+        }
+        try (var service = new CampaignStorageService(root())) {
+            assertEquals(advanced, service.hostState().lastSavedFileKey());
+            assertTrue(service.hostState().lastSavedFileAvailable());
+            var opened = service.open(early);
+            assertEquals(early, service.hostState().sourceFileKey());
+            assertEquals(opened.history().size(), service.hostState().sourceEventTail());
+            assertNull(service.hostState().runSavedFileKey());
+            assertEquals(advanced, service.hostState().lastSavedFileKey());
+            reopened = service.save(id(), opened.epoch(), opened.revision()).fileKey();
+            assertEquals(reopened, service.hostState().runSavedFileKey());
+            run = service.status().runId();
+        }
+        try (var service = new CampaignStorageService(root())) {
+            var current = service.recover(run);
+            assertEquals(early, service.hostState().sourceFileKey());
+            assertEquals(summary(service, early).eventTail(), service.hostState().sourceEventTail().longValue());
+            assertEquals(reopened, service.hostState().runSavedFileKey());
+            branch = service.end(id(), current.epoch(), current.revision()).fileKey();
+            assertEquals(branch, service.hostState().lastSavedFileKey());
+            assertTrue(service.hostState().lastSavedFileAvailable());
+            assertEquals(summary(service, early).eventTail(), summary(service, branch).eventTail());
+            assertNotEquals("2090-01-01T00:00:00Z", summary(service, early).savedAt());
+            branchSavedAt = summary(service, branch).savedAt();
+            assertDoesNotThrow(() -> Instant.parse(branchSavedAt));
+            branchFile = Files.readAllBytes(service.savedFile(branch));
+            service.deleteSavedFile(branch);
+            assertFalse(Files.exists(root().resolve("save-metadata").resolve(branch + ".json")));
+        }
+        try (var service = new CampaignStorageService(root())) {
+            assertEquals(branch, service.hostState().lastSavedFileKey());
+            assertFalse(service.hostState().lastSavedFileAvailable());
+            assertTrue(service.status().saveFiles().containsAll(List.of(early, duplicate, advanced, reopened)));
+            assertEquals(branch, service.importFile(branchFile).fileKey());
+            assertTrue(service.hostState().lastSavedFileAvailable());
+            assertEquals(branchSavedAt, summary(service, branch).savedAt());
+            assertArrayEquals(branchFile, Files.readAllBytes(service.savedFile(branch)));
+        }
+    }
+
+    @Test void anInitialSaveAcceptedBeforeItsTimeWasWrittenKeepsAnUnknownTimeAfterRecovery() throws Exception {
+        String run, file;
+        try (var service = faultService(new AtomicReference<>(Boundary.AFTER_P3_COMMIT))) {
+            assertThrows(IllegalStateException.class, () -> CampaignRuleFixtures.create(service, "首存恢复"));
+            run = service.status().runId();
+            file = service.status().saveFiles().getFirst();
+        }
+        try (var service = new CampaignStorageService(root())) {
+            service.recover(run);
+            assertTrue(summary(service, file).available());
+            assertNull(summary(service, file).savedAt());
+            assertNull(service.hostState().lastSavedFileKey());
+        }
+    }
+
+    @Test void restartQualifiesPendingSelectionOnlyAfterExactAcceptedSaveRecovery() throws Exception {
+        AtomicReference<Boundary> fault = new AtomicReference<>();
+        String previous, run, candidate;
+        try (var service = faultService(fault)) {
+            var created = CampaignRuleFixtures.create(service, "精确保存恢复");
+            previous = service.save(id(), created.epoch(), created.revision()).fileKey();
+            Set<String> before = Set.copyOf(service.status().saveFiles());
+            run = service.status().runId();
+            fault.set(Boundary.AFTER_P3_COMMIT);
+            assertThrows(IllegalStateException.class, () -> service.end(id(), created.epoch(), created.revision()));
+            candidate = service.status().saveFiles().stream().filter(key -> !before.contains(key)).findFirst().orElseThrow();
+            assertNull(service.hostState().lastSavedFileKey());
+        }
+        try (var service = new CampaignStorageService(root())) {
+            assertTrue(service.hostState().savedCampaigns().isEmpty());
+            service.recover(run);
+            assertEquals(candidate, service.hostState().lastSavedFileKey());
+            assertTrue(service.hostState().lastSavedFileAvailable());
+            assertNotNull(summary(service, candidate).savedAt());
+            assertTrue(service.status().saveFiles().contains(previous));
+        }
+    }
+
+    private static CampaignStorageService.SavedCampaign summary(CampaignStorageService service, String key) {
+        return service.savedCampaigns().stream().filter(file -> file.fileKey().equals(key)).findFirst().orElseThrow();
     }
 
     private String residual() throws Exception {

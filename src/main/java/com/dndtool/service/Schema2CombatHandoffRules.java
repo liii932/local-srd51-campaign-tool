@@ -59,13 +59,13 @@ final class Schema2CombatHandoffRules {
     }
 
     static long rosterSizeAtTurn(Battle battle, long turnNumber) {
-        return battle.combatants().size() + battle.handoff().withdrawals().stream()
+        return battle.initiative().size() + battle.handoff().withdrawals().stream()
                 .filter(withdrawal -> withdrawal.turnNumber() >= turnNumber).count();
     }
 
     static boolean canHaveEmptyInitiative(Battle battle) {
         return battle.activeOrdinal() == 0 && (battle.status() != Status.ACTIVE
-                || battle.combatants().isEmpty() && !battle.handoff().withdrawals().isEmpty());
+                || battle.combatParticipants().isEmpty() && !battle.handoff().withdrawals().isEmpty());
     }
 
     static boolean prepareWithdraw(Battle battle, Map<UUID, Schema2CombatRules.Context> roster, UUID actorId) {

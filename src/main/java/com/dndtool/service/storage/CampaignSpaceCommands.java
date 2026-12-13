@@ -12,9 +12,11 @@ import static com.dndtool.service.storage.CampaignSpaceData.*;
 /** Finite space intents and the shared execution gate, inside the caller-owned campaign transaction. */
 public final class CampaignSpaceCommands {
     private CampaignSpaceCommands() { }
+    static final int MAX_TRANSFER_SUBJECTS = 64;
     public static final Set<String> ACTIONS = Set.of("focus-set", "scene-create", "scene-enter", "scene-leave",
             "scene-close", "scene-mode", "scene-place", "space-time", "space-move", "space-unplace", "travel", "position", "monster-create");
-    private static final Set<String> ADMIN = Set.of("member-add", "member-update", "control-set", "share-set", "exploration-set", "note", "node-create", "character-create", "manual-create");
+    private static final Set<String> ADMIN = Set.of("member-add", "member-update", "control-set", "share-set", "exploration-set",
+            CampaignClues.RETELL, CampaignClues.WITHDRAW, "note", "node-create", "character-create", "manual-create");
     public record Result(CampaignDomainData.State state, UUID subject, UUID combatId) { }
 
     public static JsonObject focusPayload(CampaignDomainData.State state) {
@@ -48,6 +50,14 @@ public final class CampaignSpaceCommands {
     public static Schema2CombatHistory.History currentBattle(CampaignDomainData.State state) {
         Ref ref = state.space().focus().space(); if (ref == null || !ref.kind().equals("SCENE")) return null;
         return state.combats().stream().filter(h -> h.current().combatId().equals(ref.id()) && h.current().status() != Schema2CombatState.Status.ENDED).findFirst().orElse(null);
+    }
+    static CampaignDomainEngine.SceneRecovery recoveryScene(CampaignDomainData.State state) {
+        var history = currentBattle(state);
+        if (history == null) return null;
+        var battle = history.current();
+        var scene = state.space().scene(battle.combatId());
+        return new CampaignDomainEngine.SceneRecovery(battle, state.space().clock(Ref.scene(scene.id())).second(),
+                new SceneGrid(scene.width(), scene.height()));
     }
     public static void requireNoPending(CampaignDomainData.State state) {
         var battle = currentBattle(state);
@@ -233,7 +243,7 @@ public final class CampaignSpaceCommands {
                 var rule = CampaignDomainCodec.fromJson(input.get("monster"), com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity.class);
                 subject = operation; var deployment = new Schema2CombatState.MonsterDeployment(subject, rule, new Schema2CombatState.Position(0, 0), 0);
                 var instance = new CampaignDomainEngine().initialMonster(before.material().restore().projection(), deployment);
-                List<Monster> monsters = new ArrayList<>(before.space().monsters()); monsters.add(new Monster(subject, s(input, "name"), rule, instance.hitPoints(), instance.dead(), false, null, instance.actionUses(), 0));
+                List<Monster> monsters = new ArrayList<>(before.space().monsters()); monsters.add(new Monster(subject, s(input, "name"), rule, instance.hitPoints(), instance.dead(), false, null, instance.actionUses(), 0, instance.disposition()));
                 state = withSpace(before, ordered(before.space().focus(), before.space().scenes(), before.space().clocks(), monsters), replace(before.positions(), new Position(subject, current, null, 0, 0)));
             }
             default -> throw new StorageException("UNSUPPORTED_COMMAND", "Unsupported spatial command");
@@ -284,7 +294,7 @@ public final class CampaignSpaceCommands {
             monsters.add(new Schema2CombatState.MonsterDeployment(monster.id(), monster.rule(), p.grid(), p.side()));
             if (previous == null || previous.current().monsters().stream().noneMatch(m -> m.monsterId().equals(monster.id()))) {
                 var instance = new Schema2CombatState.MonsterInstance(monster.id(), monster.rule(), monster.hitPoints(),
-                        monster.dead(), monster.actions(), null, monster.stableRecoverySecond());
+                        monster.dead(), monster.actions(), null, monster.stableRecoverySecond(), monster.disposition());
                 arrivals.put(monster.id(), new CampaignDomainEngine.MonsterArrival(instance, monster.prone()));
             }
         } }
@@ -326,10 +336,10 @@ public final class CampaignSpaceCommands {
             boolean prone = combatants.get(instance.monsterId()).prone();
             if (old.hitPoints() != instance.hitPoints() || old.dead() != instance.dead()
                     || old.prone() != prone || !Objects.equals(old.stableRecoverySecond(), instance.stableRecoverySecond())
-                    || !old.actions().equals(instance.actionUses())) {
+                    || !old.actions().equals(instance.actionUses()) || old.disposition() != instance.disposition()) {
                 monsters.remove(old);
                 monsters.add(new Monster(old.id(), old.name(), old.rule(), instance.hitPoints(), instance.dead(),
-                        prone, instance.stableRecoverySecond(), instance.actionUses(), old.version() + 1));
+                        prone, instance.stableRecoverySecond(), instance.actionUses(), old.version() + 1, instance.disposition()));
             }
         }
         space = ordered(space.focus(), space.scenes(), space.clocks(), monsters);
@@ -339,7 +349,8 @@ public final class CampaignSpaceCommands {
         return original.stream().map(c -> changes.stream().filter(r -> r.initial().characterId().equals(c.id())).findFirst().map(r -> new Character(c.name(), c.kind(), c.active(), c.initial(), r.history())).orElse(c)).toList();
     }
     private static List<Position> selected(CampaignDomainData.State state, JsonObject input, boolean grid) {
-        JsonArray array = CampaignJson.array(input, "subjects"); if (array.isEmpty() || array.size() > 64) throw CampaignJson.bad("Expected a complete bounded subject selection");
+        JsonArray array = CampaignJson.array(input, "subjects");
+        if (array.isEmpty() || array.size() > MAX_TRANSFER_SUBJECTS) throw CampaignJson.bad("Expected a complete bounded subject selection");
         List<Position> selected = new ArrayList<>(); Set<UUID> ids = new HashSet<>();
         for (JsonElement element : array) { if (!element.isJsonObject()) throw CampaignJson.bad("Invalid subject selection"); JsonObject row = element.getAsJsonObject();
             if (grid) CampaignJson.fields(row, "id", "version", "x", "y", "side"); else CampaignJson.fields(row, "id", "version");

@@ -26,7 +26,7 @@ class CampaignStorageServiceTest {
             byte[] original = Files.readAllBytes(file);
             Files.writeString(file, "{}");
             Files.writeString(file.resolveSibling("readme.json"), "unmanaged");
-            assertEquals(List.of(new SavedCampaign(key, "", 0, false)), host.savedCampaigns());
+            assertEquals(List.of(new SavedCampaign(key, "", 0, false, null, null)), host.savedCampaigns());
             assertCode("INVALID_FILE", () -> host.savedFile(key));
             var updated = addCard(host, id(), campaign.epoch(), 0, "角色");
             String finalKey = host.end(id(), updated.epoch(), 1).fileKey();

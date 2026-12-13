@@ -137,10 +137,44 @@ public final class CampaignParticipationCommands {
         }
         return Collections.unmodifiableSet(visible);
     }
-    static UUID opportunityMonster(Schema2CombatState.Battle battle, Schema2CombatState.Window window) {
-        if (window == null || window.trigger().kind() != Schema2CombatState.TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE) return null;
-        UUID mover = window.trigger().subjectId();
-        return battle.monsters().stream().anyMatch(monster -> monster.monsterId().equals(mover)) ? mover : null;
+    static Schema2CombatState.Window reactionWindow(Schema2CombatState.Flow flow, Schema2CombatState.Frame leaf) {
+        return flow.windows().stream().filter(window -> window.windowKey().equals(leaf.windowKey())).findFirst().orElse(null);
+    }
+    static Schema2CombatState.Opportunity currentOpportunity(Schema2CombatState.Window window, Schema2CombatState.Frame leaf) {
+        if (window == null || window.status() != Schema2CombatState.WindowStatus.OPEN) return null;
+        return window.opportunities().stream().filter(option -> option.status() == Schema2CombatState.OpportunityStatus.PENDING
+                && leaf.frameKey().equals(option.selectionFrameKey())).findFirst().orElse(null);
+    }
+    static List<Schema2CombatState.ReactionOption> playerReactionOptions(CampaignDomainData.State state, UUID member,
+            Schema2CombatState.Battle battle, Schema2CombatState.Window window, Schema2CombatState.Opportunity opportunity) {
+        if (opportunity == null || !member.equals(state.participation().controller(opportunity.actorId()))) return List.of();
+        UUID reactor = opportunity.actorId();
+        var trigger = window.trigger();
+        boolean sourceVisible = reactionTargetVisible(state, member, battle, reactor, trigger.subjectId());
+        return opportunity.options().stream().filter(option -> switch (option.kind()) {
+            case SHIELD -> reactor.equals(trigger.targetId());
+            case OPPORTUNITY_ATTACK, COUNTERSPELL -> sourceVisible;
+            case READY_RELEASE -> sourceVisible && battle.readyPreparations().stream().anyMatch(ready ->
+                    ready.readyKey().equals(option.readyKey()) && reactor.equals(ready.actorId())
+                            && canReleaseReady(state, member, battle, reactor, ready.input()));
+        }).toList();
+    }
+    private static boolean reactionTargetVisible(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle,
+            UUID reactor, UUID target) {
+        if (target == null || !Schema2ObservationRules.visible(battle, reactor, target)) return false;
+        if (battle.monsters().stream().anyMatch(monster -> monster.monsterId().equals(target)))
+            return visibleMonsters(state, member, battle.combatId()).contains(target);
+        return PlayerCampaignProjection.visible(state, member).contains(target);
+    }
+    private static boolean canReleaseReady(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle,
+            UUID reactor, Schema2CombatState.ReadyInput input) {
+        if (gridDependentReady(input) && !state.participation().shared(member, ShareKind.SCENE, battle.combatId())) return false;
+        return switch (input.responseKind()) {
+            case MOVE -> true;
+            case ATTACK -> reactionTargetVisible(state, member, battle, reactor, input.targetId());
+            case SPELL -> input.spell().targets().stream().allMatch(target -> reactionTargetVisible(state, member, battle, reactor, target))
+                    && input.spell().sculptedTargets().stream().allMatch(target -> reactionTargetVisible(state, member, battle, reactor, target));
+        };
     }
     public static void requireExecutionPermission(CampaignDomainData.State state, String action, JsonObject input, Actor actor) {
         if (actor.kind() != ActorKind.PLAYER) return;
@@ -161,9 +195,10 @@ public final class CampaignParticipationCommands {
         if (command.kind() == Schema2CombatState.Kind.SET_OBSERVATION_CELL
                 || command.kind() == Schema2CombatState.Kind.SET_SCENE_EXIT
                 || command.kind() == Schema2CombatState.Kind.CONFIRM_CEASEFIRE
-                || command.kind() == Schema2CombatState.Kind.WITHDRAW && !sharedScene
-                || (command.kind() == Schema2CombatState.Kind.HIDE || command.kind() == Schema2CombatState.Kind.CUNNING_HIDE
-                    || command.kind() == Schema2CombatState.Kind.SEARCH) && !sharedScene)
+                || command.kind() == Schema2CombatState.Kind.RECOVER_DROPPED_ITEM
+                || command.kind() == Schema2CombatState.Kind.EXPLORATION_CAPTURE_MONSTER
+                || command.kind() == Schema2CombatState.Kind.EXPLORATION_RELEASE_MONSTER
+                || !sharedScene && requiresSharedGrid(battle, command))
             throw playerPermissionDenied();
         switch (command.kind()) {
             case KNOCK_OUT, DECLINE_KNOCKOUT -> {
@@ -223,11 +258,12 @@ public final class CampaignParticipationCommands {
             }
         }
         if (battle.activeFlow() != null) {
-            var window = battle.activeFlow().windows().stream().filter(w -> w.windowKey().equals(command.windowKey())).findFirst().orElse(null);
-            UUID mover = opportunityMonster(battle, window);
-            if (mover != null && !PlayerCampaignProjection.canViewOpportunity(state, actor.memberId(), battle, Set.of(character), mover))
-                throw playerPermissionDenied();
-            return; // Scene preflight checks the exact leaf, deciding actor and reaction option.
+            switch (command.kind()) {
+                case PASS_REACTION, ADVANCE_WINDOW, DECLARE_OPPORTUNITY_ATTACK, DECLARE_SHIELD, DECLARE_COUNTERSPELL, RELEASE_READY ->
+                        requireReactionPermission(state, actor.memberId(), battle, command);
+                default -> { }
+            }
+            return; // Scene preflight also checks that the exact choice is still legal under the rules.
         }
         if (battle.status() == Schema2CombatState.Status.EXPLORATION) {
             String required = switch (command.kind()) {
@@ -249,6 +285,42 @@ public final class CampaignParticipationCommands {
                 Schema2CombatState.Kind.CUNNING_DASH, Schema2CombatState.Kind.CUNNING_DISENGAGE, Schema2CombatState.Kind.CUNNING_HIDE,
                 Schema2CombatState.Kind.END_CONCENTRATION).contains(command.kind()))
             throw playerPermissionDenied();
+    }
+    private static void requireReactionPermission(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle,
+            Schema2CombatState.Command command) {
+        var flow = battle.activeFlow();
+        var leaf = flow.frames().stream().filter(frame -> frame.frameKey().equals(flow.leafFrameKey())).findFirst().orElseThrow();
+        var window = reactionWindow(flow, leaf);
+        var opportunity = currentOpportunity(window, leaf);
+        if (opportunity == null || !flow.flowKey().equals(command.flowKey()) || !leaf.frameKey().equals(command.leafKey())
+                || !window.windowKey().equals(command.windowKey()) || !opportunity.opportunityKey().equals(command.opportunityKey())
+                || !opportunity.actorId().equals(command.actorId())) throw playerPermissionDenied();
+        boolean permitted = playerReactionOptions(state, member, battle, window, opportunity).stream().anyMatch(option -> switch (command.kind()) {
+            case PASS_REACTION, ADVANCE_WINDOW -> true;
+            case DECLARE_OPPORTUNITY_ATTACK -> option.kind() == Schema2CombatState.ReactionKind.OPPORTUNITY_ATTACK
+                    && Objects.equals(option.itemId(), command.itemId());
+            case DECLARE_SHIELD -> option.kind() == Schema2CombatState.ReactionKind.SHIELD;
+            case DECLARE_COUNTERSPELL -> option.kind() == Schema2CombatState.ReactionKind.COUNTERSPELL;
+            case RELEASE_READY -> option.kind() == Schema2CombatState.ReactionKind.READY_RELEASE && option.readyKey().equals(command.readyKey());
+            default -> false;
+        });
+        if (!permitted) throw playerPermissionDenied();
+    }
+    static boolean requiresSharedGrid(Schema2CombatState.Battle battle, Schema2CombatState.Command command) {
+        if (command.castInput() != null && command.castInput().coneDirection() != null) return true;
+        if (command.readyInput() != null && gridDependentReady(command.readyInput())) return true;
+        return switch (command.kind()) {
+            case MOVE, EXPLORATION_MOVE, CONTINUE_MOVEMENT, READY_MOVE, SHOVE_PUSH, WITHDRAW, HIDE, CUNNING_HIDE, SEARCH -> true;
+            case CONTINUE_FLOW -> battle.activeFlow() != null && battle.activeFlow().frames().stream().anyMatch(frame ->
+                    frame.frameKey().equals(battle.activeFlow().leafFrameKey()) && frame.kind() == Schema2CombatState.FrameKind.MOVEMENT);
+            case RELEASE_READY -> battle.readyPreparations().stream().anyMatch(ready ->
+                    ready.readyKey().equals(command.readyKey()) && gridDependentReady(ready.input()));
+            default -> false;
+        };
+    }
+    private static boolean gridDependentReady(Schema2CombatState.ReadyInput ready) {
+        return ready.trigger().position() != null || !ready.path().isEmpty()
+                || ready.spell() != null && ready.spell().coneDirection() != null;
     }
     private static void requireSeenCharacters(CampaignDomainData.State state, UUID member,
             Schema2CombatState.Battle battle, UUID observer, List<UUID> targets) {

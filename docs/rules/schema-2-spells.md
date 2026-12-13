@@ -85,7 +85,7 @@ Bless 保存唯一 effect key、完整法术身份、施法者、固定目标和
 `REENTER_COMBAT` 在同一场景重新掷先攻，保留原效果与其原期限；最终 `CLOSE_SCENE` 要求所有存续
 来源和区域已关闭。结束战斗和关闭场景是两个不同操作。
 
-探索沿用角色唯一秒时钟：`EXPLORATION_ADVANCE_TIME` 显式推进 1—60 秒，`EXPLORATION_MOVE`
+探索沿用角色的经历时钟。`EXPLORATION_ADVANCE_TIME` 一次推进场景及当地角色 1 至 28,800 秒，`EXPLORATION_MOVE`
 在角色当前速度成本额度内逐个五尺格执行合法步行或爬行并推进六秒，姿态与爬行成本见[倒地合同](schema-2-prone.md)。
 探索根 CAST 终结时计一次六秒，反应子施法不另计时；新效果从真实
 完成时刻起计持续时间。`EXPLORATION_HEALTH` 只接受冻结 `adventure.vital_effect` 的真实伤害、

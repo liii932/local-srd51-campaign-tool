@@ -44,28 +44,29 @@ async function grantExplorationMovement(table, characterId) {
   await governance('exploration', () => submit(host, form));
 }
 
-async function approveSeats(table, existingMembers) {
+async function approveSeats(table, existingMembers, seatNames = Object.fromEntries(roles.map(role => [role, names[role]]))) {
   const {host, players, governance, playerState} = table;
+  const seats = Object.keys(seatNames);
   await governance('invite', () => host.locator('#host-players-invite').click());
   const invitation = await host.locator('#host-player-link').getAttribute('href');
   assert.ok(invitation);
-  for (const role of roles) {
+  for (const role of seats) {
     const page = players[role];
     if (existingMembers) await page.goto('about:blank');
     await page.goto(invitation);
     await page.getByText('加入一场新的冒险', {exact: true}).waitFor();
-    await page.locator('#player-nickname').fill(names[role]);
+    await page.locator('#player-nickname').fill(seatNames[role]);
     await submit(page, 'player-join-form');
     await page.locator('#player-waiting').waitFor();
     assert.equal(await page.locator('#player-cards').innerText(), '');
   }
   await host.locator('#host-players-refresh').click();
-  await host.locator('#host-player-applications .player-application').nth(roles.length - 1).waitFor();
+  await host.locator('#host-player-applications .player-application').nth(seats.length - 1).waitFor();
 
   const members = {};
-  for (const role of roles) {
+  for (const role of seats) {
     const application = host.locator('#host-player-applications .player-application')
-      .filter({has: host.getByRole('heading', {name: names[role], exact: true})});
+      .filter({has: host.getByRole('heading', {name: seatNames[role], exact: true})});
     if (existingMembers) await application.getByRole('combobox').selectOption(existingMembers[role]);
     await governance('approve', () => application.getByRole('button', {name: '核对并批准', exact: true}).click());
     const page = players[role];
@@ -76,9 +77,10 @@ async function approveSeats(table, existingMembers) {
     members[role] = session.playerKey;
     await page.getByText('此设备当前只读', {exact: true}).waitFor();
     await page.locator('#player-takeover').click();
-    await page.getByText('你的席位已就绪', {exact: true}).waitFor();
+    await page.locator('#player-status-title').filter({hasText: /^(你的席位已就绪|等待可用行动)$/}).waitFor();
+    await page.locator('#player-takeover').waitFor({state: 'hidden'});
   }
-  assert.equal(new Set(Object.values(members)).size, roles.length);
+  assert.equal(new Set(Object.values(members)).size, seats.length);
   if (existingMembers) assert.deepEqual(members, existingMembers);
   return members;
 }

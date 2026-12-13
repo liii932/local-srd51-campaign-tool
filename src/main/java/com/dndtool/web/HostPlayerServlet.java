@@ -16,6 +16,7 @@ public final class HostPlayerServlet extends HttpServlet {
             Map.entry("reject",Set.of("applicationId")), Map.entry("pause",Set.of("paused")), Map.entry("proposal-reject",Set.of("proposalId")),
             Map.entry("proposal-narrative",Set.of("proposalId","text")),Map.entry("proposal-execute",Set.of("proposalId","ability","skill","dc","reason")),
             Map.entry("proposal-link",Set.of("proposalId","sourceOperationId","reason")),
+            Map.entry("retell-clue",Set.of("payload")), Map.entry("withdraw-clue",Set.of("payload")),
             Map.entry("control",Set.of("payload")), Map.entry("member",Set.of("payload")), Map.entry("share",Set.of("payload")), Map.entry("exploration",Set.of("payload")));
     @Override protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
         if (!"/state".equals(request.getPathInfo())) { PlayerServlet.error(response,404,"PLAYER_REQUEST_DENIED"); return; }

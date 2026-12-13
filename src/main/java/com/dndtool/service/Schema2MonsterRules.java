@@ -101,6 +101,18 @@ final class Schema2MonsterRules {
                         && living(roster, battle, ally.characterId()))
                 .map(Combatant::characterId).toList();
     }
+    static boolean changesDisposition(Kind kind) {
+        return kind == Kind.EXPLORATION_CAPTURE_MONSTER || kind == Kind.EXPLORATION_RELEASE_MONSTER;
+    }
+
+    static Battle changeDisposition(Battle battle, Command command) {
+        Schema2ExplorationRules.requireExploration(battle);
+        var monster = instance(battle, command.actorId());
+        boolean capture = command.kind() == Kind.EXPLORATION_CAPTURE_MONSTER;
+        if (monster.dead() || capture == monster.captured()) throw invalid("S2_MONSTER_DISPOSITION");
+        return replace(battle, monster.withDisposition(capture ? MonsterDisposition.CAPTURED : MonsterDisposition.FREE));
+    }
+
     static boolean living(Map<UUID, Context> roster, Battle battle, UUID id) {
         Context context = roster.get(id);
         return context == null ? instance(battle, id).hitPoints() > 0 : context.character().hitPoints() > 0 && !context.character().health().dead();

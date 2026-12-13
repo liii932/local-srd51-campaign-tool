@@ -3,6 +3,7 @@ package com.dndtool.service;
 import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.module.composition.Schema2RulesBinding;
 import com.dndtool.module.composition.Schema2CompositionKernel.ProgressionScope;
+import com.dndtool.module.composition.Schema2CompositionKernel.VitalEffectKind;
 import com.dndtool.service.Schema2CharacterRuntime.*;
 import com.dndtool.service.Schema2CombatHistory.Member;
 import com.dndtool.service.Schema2CombatHistory.Dependency;
@@ -15,6 +16,10 @@ import static com.dndtool.service.Schema2CombatState.*;
 
 /** Pure campaign domain execution and retained-fact verification; never borrows a connection. */
 public final class CampaignDomainEngine {
+    private static final int CHARACTER_CLOSURE_EVENTS = 3;
+
+    public record SceneRecovery(Battle battle, long second, Schema2CombatRules.SceneGrid grid) { }
+
     private final Schema2CharacterProgressionRules rules = new Schema2CharacterProgressionRules();
     private final Schema2CharacterRestRules rests = new Schema2CharacterRestRules();
     private final Schema2CharacterCheckRules checks = new Schema2CharacterCheckRules();
@@ -79,6 +84,12 @@ public final class CampaignDomainEngine {
     public List<CharacterRecord> executeSpaceCharacter(ProductionSchema2Projection material,
             List<CharacterRecord> supplied, UUID targetId, Schema2CharacterRuntime.Command command,
             UUID operationId, IntUnaryOperator dice, Set<UUID> reservedOperations) {
+        return executeSpaceCharacter(material, supplied, targetId, command, operationId, dice, reservedOperations, null);
+    }
+
+    public List<CharacterRecord> executeSpaceCharacter(ProductionSchema2Projection material,
+            List<CharacterRecord> supplied, UUID targetId, Schema2CharacterRuntime.Command command,
+            UUID operationId, IntUnaryOperator dice, Set<UUID> reservedOperations, SceneRecovery scene) {
         var all = records(material, supplied); var target = all.get(targetId);
         if (target == null) throw rejected("S2_CHARACTER_NOT_FOUND");
         long beforeSecond = seconds(target.history().current());
@@ -88,6 +99,24 @@ public final class CampaignDomainEngine {
         // This retained-rule minimum branch proves all time/capacity obligations before real RNG.
         History candidate = executeCharacter(material, target.initial(), target.history(), command, operationId, sides -> 1);
         long delta = seconds(candidate.current()) - beforeSecond;
+        int preparation = supplied.stream().map(CharacterRecord::history).map(History::current)
+                .map(owner -> owner.characterId().equals(targetId) ? candidate.current() : owner)
+                .filter(owner -> !owner.health().dead() && owner.equipment().stream().anyMatch(item -> item.groundCombatId() != null))
+                .mapToInt(owner -> owner.hitPoints() == 0 ? 2 : 1).sum();
+        if (preparation > 0) {
+            int ownPickups = (int) candidate.current().equipment().stream().filter(item -> item.groundCombatId() != null).count();
+            try { Schema2CharacterRuntime.checkCombatCapacity(candidate, ownPickups + preparation + CHARACTER_CLOSURE_EVENTS); }
+            catch (Schema2RuntimeFactsException exhausted) { throw rejected("S2_CHARACTER_CAPACITY"); }
+        }
+        if (scene != null && preparation > 0) {
+            var projected = histories(all);
+            projected.put(targetId, candidate);
+            Map<UUID, Schema2CombatRules.Context> occupants = new LinkedHashMap<>();
+            for (var entry : all.entrySet()) occupants.put(entry.getKey(), new Schema2CombatRules.Context(
+                    material, entry.getValue().initial(), projected.get(entry.getKey()).current(), scene.second(), scene.grid()));
+            try { reserveStationaryRecovery(scene.battle(), occupants, projected, scene.second()); }
+            catch (Schema2RuntimeFactsException | IllegalArgumentException exhausted) { throw rejected("S2_CHARACTER_CAPACITY"); }
+        }
         if (delta < 0 || delta % 60 != 0 || delta > 1440L * 60) throw rejected("S2_REST_TIME_CAPACITY");
         Map<UUID,History> synchronizedHistories = new LinkedHashMap<>();
         if (delta > 0) for (var record : supplied) {
@@ -249,21 +278,35 @@ public final class CampaignDomainEngine {
                 int closeEvents = resolution.after().combatants().isEmpty() ? 1 : 2;
                 long priorObservation = beforeBattle == null ? 0 : Schema2ObservationRules.factCount(beforeBattle.observation());
                 long observationGrowth = Schema2ObservationRules.factCount(resolution.after().observation()) - priorObservation;
-                try { Schema2CombatHistory.checkReservedCapacity(previous, beforeBattle, closeEvents,
-                        resolution.after().combatants().size(), 0, Math.max(0, observationGrowth)); }
-                catch (Schema2RuntimeFactsException exhausted) { throw rejected("S2_COMBAT_CAPACITY"); }
+                try {
+                    closeEvents += reserveStationaryRecovery(resolution.after(), contexts, histories, sceneSecond);
+                    Schema2CombatHistory.checkReservedCapacity(previous, beforeBattle, closeEvents,
+                            resolution.after().combatants().size(), 0, Math.max(0, observationGrowth));
+                } catch (Schema2RuntimeFactsException | IllegalArgumentException exhausted) {
+                    throw rejected("S2_COMBAT_CAPACITY");
+                }
             }
         } else {
             if (!arrivingMonsters.isEmpty()) throw rejected("S2_COMBAT_DEPLOYMENT");
             if (command.kind() == Kind.CLOSE_SCENE) throw rejected("S2_COMBAT_COMMAND");
             var prepared = combatRules.preflight(operationId, combatId, campaign, contexts, beforeBattle, command);
             reserve(previous, prepared, histories, contexts, request);
+            if (command.kind() == Kind.RECOVER_DROPPED_ITEM && !retainedOperations.add(
+                    Schema2CombatCharacterFacts.childOperation(operationId, command.actorId(), 0)))
+                throw rejected("S2_COMBAT_OPERATION_CONFLICT");
             for (UUID target : prepared.possibleHealthTargets()) for (int ordinal = 0; ordinal < Schema2CombatRules.MAX_COMBATANTS * 2; ordinal++)
                 if (!retainedOperations.add(Schema2CombatCharacterFacts.childOperation(operationId, target, ordinal)))
                     throw rejected("S2_COMBAT_OPERATION_CONFLICT");
             resolution = combatRules.resolve(prepared, Objects.requireNonNull(dice));
         }
         List<UUID> children = new ArrayList<>();
+        if (command.kind() == Kind.RECOVER_DROPPED_ITEM) {
+            State owner = contexts.get(command.actorId()).character();
+            var item = Schema2CombatEquipmentFacts.droppedItem(owner, combatId, command.itemId());
+            var childCommand = Schema2CombatCharacterFacts.recoveryCommand(combatId, operationId, item, owner.characterId());
+            State carried = Schema2CombatEquipmentFacts.recoverDroppedItem(owner, combatId, item.itemId());
+            appendCombatChild(material, campaign, operationId, histories, children, childCommand, owner, carried, null);
+        }
         for (var use : resolution.ammunitionUses()) {
             var childCommand = Schema2CombatCharacterFacts.ammunitionCommand(combatId, operationId, use);
             appendCombatChild(material, campaign, operationId, histories, children, childCommand, use.before(), use.after(), null);
@@ -295,7 +338,7 @@ public final class CampaignDomainEngine {
         var request = new Schema2CharacterRequest(child, before.identity(), campaign, character, before.preparationOperationId(),
                 Schema2RulesBinding.from(material), before.version(), command, Map.of());
         if (!Schema2CombatCharacterFacts.verify(material, before, command, result, after).equals(after))
-            throw rejected(Schema2CharacterRuntime.COMBAT_AMMUNITION_SPENT.equals(command.kind())
+            throw rejected(command.equipmentInput() != null
                     ? "S2_COMBAT_CHARACTER_FACT" : "S2_COMBAT_HEALTH_RESULT");
         var history = histories.get(character);
         if (history == null || !history.current().equals(before)) throw rejected("S2_COMBAT_CHARACTER_REFERENCE");
@@ -484,11 +527,163 @@ public final class CampaignDomainEngine {
             throw rejected("S2_COMBAT_CHARACTER_REFERENCE");
         versions.put(character, after.version());
     }
+    private record GroundRecovery(int pickups, int preparations, int returnMoves) {
+        int totalEvents() { return pickups + preparations + returnMoves; }
+    }
+
+    private int reserveStationaryRecovery(Battle battle, Map<UUID, Schema2CombatRules.Context> contexts,
+            Map<UUID, History> histories, long sceneSecond) {
+        Map<UUID, GroundRecovery> plans = new LinkedHashMap<>();
+        for (Combatant occupant : battle.combatants()) {
+            UUID id = occupant.characterId();
+            var context = contexts.get(id);
+            if (context != null) plans.put(id, groundRecovery(battle, context, null, 0, null, false));
+        }
+        int events = plans.values().stream().mapToInt(GroundRecovery::totalEvents).sum();
+        if (events == 0) return 0;
+        int returns = plans.values().stream().mapToInt(GroundRecovery::returnMoves).sum();
+        int preparations = plans.values().stream().mapToInt(GroundRecovery::preparations).sum();
+        int rests = activeMonsterRests(battle);
+        if (returns > 0) {
+            var occupants = plans.keySet().stream().map(contexts::get).toList();
+            requireGroundReturnTime(occupants, sceneSecond, 6 * returns);
+        }
+        for (var entry : plans.entrySet()) {
+            int needed = entry.getValue().pickups() + returns + preparations + rests;
+            if (needed > 0) Schema2CharacterRuntime.checkCombatCapacity(histories.get(entry.getKey()), needed);
+        }
+        return events + rests;
+    }
+
+    private static int activeMonsterRests(Battle battle) {
+        return battle == null ? 0 : (int) battle.monsterRests().stream()
+                .filter(rest -> rest.status() == MonsterRestStatus.ACTIVE).count();
+    }
+
+    private static void requireGroundReturnTime(Collection<Schema2CombatRules.Context> contexts, long sceneSecond, int elapsed) {
+        Schema2ExplorationRules.requireSceneTime(sceneSecond, elapsed);
+        for (var context : contexts) Schema2ExplorationRules.requireSceneTime(seconds(context.character()), elapsed);
+    }
+
+    private GroundRecovery groundRecovery(Battle battle, Schema2CombatRules.Context context, Schema2CombatState.Command command,
+            int elapsed, UUID healed, boolean mayDrop) {
+        State owner = context.character();
+        if (owner.health().dead()) return new GroundRecovery(0, 0, 0);
+        int pickups = (int) owner.equipment().stream()
+                .filter(item -> battle.combatId().equals(item.groundCombatId())
+                        || mayDrop && Set.of("MAIN_HAND", "OFF_HAND", "BOTH_HANDS").contains(item.location())).count();
+        if (pickups == 0) return new GroundRecovery(0, 0, 0);
+        UUID id = owner.characterId();
+        boolean recovered = id.equals(healed) || recoversWithin(owner, elapsed);
+        boolean needsCare = mayDrop || owner.hitPoints() == 0 && !recovered;
+        Combatant actor = Schema2CombatRules.combatant(battle, id);
+        boolean prone = actor.prone();
+        if (command != null && id.equals(command.actorId()) && command.kind() == Kind.STAND_UP) prone = false;
+        if (command != null && (id.equals(command.actorId()) && command.kind() == Kind.DROP_PRONE
+                || id.equals(command.targetId()) && command.kind() == Kind.SHOVE_PRONE)
+                || battle.meleeControl().contests().stream().anyMatch(contest -> contest.kind() == Kind.SHOVE_PRONE
+                        && contest.outcome() == null && id.equals(contest.targetId()))) prone = true;
+        boolean needsStanding = mayDrop || prone;
+        UUID mover = command != null && command.kind() == Kind.EXPLORATION_MOVE ? command.actorId() : null;
+        Position destination = mover == null ? null : command.path().getLast();
+        return new GroundRecovery(pickups, (needsCare ? 1 : 0) + (needsStanding ? 1 : 0),
+                groundReturnMoves(battle, context, mover, destination));
+    }
+
+    private static boolean recoversWithin(State owner, int elapsed) {
+        return owner.health().stable() && seconds(owner) + elapsed
+                >= owner.health().stableRecoveryMinute() * 60L + owner.health().stableRecoverySecond();
+    }
+
+    private int groundReturnMoves(Battle battle, Schema2CombatRules.Context context, UUID mover, Position destination) {
+        var cells = context.character().equipment().stream()
+                .filter(item -> battle.combatId().equals(item.groundCombatId()))
+                .map(item -> new Position(item.groundX(), item.groundY())).distinct().toList();
+        if (cells.isEmpty()) return 0;
+        UUID owner = context.character().characterId();
+        Position from = owner.equals(mover) ? destination : Schema2CombatRules.combatant(battle, owner).position();
+        Set<Position> occupied = new HashSet<>();
+        for (Combatant other : battle.combatants()) {
+            UUID id = other.characterId();
+            if (!owner.equals(id)) occupied.add(id.equals(mover) ? destination : other.position());
+        }
+        int stepsPerMove = Math.max(1, Math.min(Schema2CombatRules.MAX_PATH, combatRules.speed(context) / 5));
+        int moves = 0;
+        for (Position cell : cells) {
+            if (occupied.remove(cell)) moves++;
+            int steps = Schema2ExplorationRules.groundReturnSteps(context.sceneGrid(), from, cell, occupied);
+            moves += (steps + stepsPerMove - 1) / stepsPerMove;
+            from = cell;
+        }
+        return moves;
+    }
+
+    private static Set<UUID> possibleDropOwners(Battle battle, Schema2CombatState.Command command,
+            Map<UUID, Schema2CombatRules.Context> contexts, VitalEffectKind healthKind) {
+        Set<UUID> owners = new HashSet<>();
+        switch (command.kind()) {
+            case ATTACK, MONSTER_ATTACK -> owners.add(command.targetId());
+            case EXPLORATION_HEALTH -> {
+                if (healthKind == VitalEffectKind.DAMAGE) owners.add(command.targetId());
+            }
+            case DECLARE_OPPORTUNITY_ATTACK -> {
+                var window = battle.activeFlow().windows().stream()
+                        .filter(candidate -> candidate.windowKey().equals(command.windowKey())).findFirst().orElseThrow();
+                owners.add(window.trigger().subjectId());
+            }
+            case RELEASE_READY -> {
+                var ready = battle.readyPreparations().stream()
+                        .filter(preparation -> preparation.readyKey().equals(command.readyKey())).findFirst().orElseThrow();
+                switch (ready.input().responseKind()) {
+                    case ATTACK -> owners.add(ready.input().targetId());
+                    case SPELL -> {
+                        var cast = Schema2SpellRules.findCast(battle, ready.heldCastFrameKey());
+                        owners.addAll(spellDamageTargets(contexts, battle, cast.actorId(), cast.slotLevel(),
+                                cast.coneDirection(), cast.targets()));
+                    }
+                    case MOVE -> { }
+                }
+            }
+            case MONSTER_BREATH -> Schema2SaveDamageRules.targets(contexts, battle, command.actorId(),
+                    command.breathInput().direction(), battle.version()).targets().forEach(target -> owners.add(target.creatureId()));
+            case CAST -> {
+                var cast = command.castInput();
+                owners.addAll(spellDamageTargets(contexts, battle, command.actorId(), cast.slotLevel(),
+                        cast.coneDirection(), cast.targets()));
+            }
+            default -> { }
+        }
+        if (battle != null && battle.activeFlow() != null) {
+            for (var attack : battle.activeFlow().attacks())
+                if (attack.status() != AttackStatus.RESOLVED) owners.add(attack.targetId());
+            for (var cast : battle.activeFlow().casts()) {
+                if (cast.status() != CastStatus.PENDING) continue;
+                owners.addAll(spellDamageTargets(contexts, battle, cast.actorId(), cast.slotLevel(),
+                        cast.coneDirection(), cast.targets()));
+            }
+            for (var batch : battle.saveDamageBatches())
+                if (batch.status() == BatchStatus.ROLLED)
+                    batch.targetProof().targets().forEach(target -> owners.add(target.creatureId()));
+        }
+        return owners;
+    }
+
+    private static List<UUID> spellDamageTargets(Map<UUID, Schema2CombatRules.Context> contexts, Battle battle,
+            UUID caster, int slotLevel, Integer coneDirection, List<UUID> targets) {
+        if (coneDirection != null)
+            return Schema2SaveDamageRules.targets(contexts, battle, caster, coneDirection, battle.version()).targets()
+                    .stream().map(CreatureRef::creatureId).toList();
+        // The supported non-area damage spells are cantrips. Bless and Cure Wounds do not drop equipment.
+        return slotLevel == 0 ? targets : List.of();
+    }
+
     void reserve(Schema2CombatHistory.History previous,Schema2CombatRules.Prepared prepared,
             Map<UUID,Schema2CharacterRuntime.History> histories,Map<UUID,Schema2CombatRules.Context> contexts,Schema2CombatRequest request) {
         try {
             Battle before=prepared.before(); Schema2CombatState.Command command=request.command();
             int suffix=prepared.requiredSuffixEvents(); boolean closing=command.kind()==Kind.CLOSE_SCENE;
+            boolean completingMonsterRest = command.kind() == Kind.COMPLETE_MONSTER_REST;
+            int remainingRests = activeMonsterRests(before) - (completingMonsterRest ? 1 : 0);
             int closeEvents=closing?0:1; // explicit terminal scene close
             if (!closing && request.spaceOwned()) closeEvents++; // explicit departure before close
             if (!closing && request.spaceOwned() && (command.kind() == Kind.TURN_UNDEAD
@@ -496,7 +691,7 @@ public final class CampaignDomainEngine {
             if(!closing && !Schema2CombatRules.endCombat(command.kind()) && (before==null || before.status()==Schema2CombatState.Status.ACTIVE
                     || command.kind()==Kind.REENTER_COMBAT))closeEvents++;
             if(!closing && before!=null) {
-                closeEvents+=(int)before.monsterRests().stream().filter(r->r.status()==MonsterRestStatus.ACTIVE).count();
+                closeEvents += remainingRests;
                 closeEvents+=(int)before.concentrationHolders().stream().map(ConcentrationHolder::actorId).distinct().count();
                 closeEvents+=(int)before.environmentZones().stream().filter(z->z.endedOperationId()==null).count();
                 closeEvents += (int) before.meleeControl().grapples().stream().filter(GrappleRelation::active).count();
@@ -510,6 +705,44 @@ public final class CampaignDomainEngine {
             if(Set.of(Kind.READY_ATTACK,Kind.READY_MOVE,Kind.READY_SPELL,Kind.DECLARE_SHIELD).contains(command.kind()))closeEvents+=histories.size();
             int remaining=command.kind()==Kind.MOVE?command.path().size():before==null||before.activeFlow()==null?0:
                     before.activeFlow().movements().stream().filter(m->m.status()==MovementStatus.PENDING).mapToInt(m->m.path().size()-m.cursor()).sum();
+            var healthTargets = prepared.possibleHealthTargets();
+            Map<UUID,GroundRecovery> recovery = new HashMap<>();
+            int returnMovesBefore = 0;
+            boolean preparingRecovery = false;
+            UUID healed = null;
+            int elapsed = command.kind() == Kind.EXPLORATION_ADVANCE_TIME ? command.seconds()
+                    : command.kind() == Kind.EXPLORATION_MOVE || command.kind() == Kind.STAND_UP && before.status() == Status.EXPLORATION
+                        || Schema2CombatRules.endCombat(command.kind()) ? 6 : 0;
+            if (completingMonsterRest)
+                elapsed = Schema2MonsterRestRules.secondsRemaining(before, command, Schema2SceneRoster.second(contexts));
+            if (request.spaceOwned() && !closing && before != null) {
+                VitalEffectKind healthKind = null;
+                if (command.kind() == Kind.EXPLORATION_HEALTH) {
+                    var direct = Schema2ExplorationRules.prepareHealth(contexts, before, command.targetId(), command.healthInput());
+                    healthKind = direct.kind();
+                    if (healthKind == VitalEffectKind.HEALING && health.resolve(direct.prepared(),
+                            Collections.nCopies(direct.prepared().diceCount(), 1), null, null).state().hitPoints() > 0)
+                        healed = command.targetId();
+                }
+                var potential = possibleDropOwners(before, command, contexts, healthKind);
+                for (var entry : contexts.entrySet()) {
+                    UUID id = entry.getKey();
+                    var context = entry.getValue();
+                    var plan = groundRecovery(before, context, command, elapsed, healed, potential.contains(id));
+                    recovery.put(id, plan);
+                    if (command.kind() == Kind.EXPLORATION_MOVE && plan.pickups() > 0)
+                        returnMovesBefore += groundReturnMoves(before, context, null, null);
+                    if (before.status() == Status.EXPLORATION && plan.pickups() > 0
+                            && (command.kind() == Kind.STAND_UP && id.equals(command.actorId())
+                            || command.kind() == Kind.EXPLORATION_HEALTH && id.equals(healed)
+                                && context.character().hitPoints() == 0
+                            || command.kind() == Kind.EXPLORATION_ADVANCE_TIME && recoversWithin(context.character(), elapsed)))
+                        preparingRecovery = true;
+                }
+                closeEvents += recovery.values().stream().mapToInt(GroundRecovery::totalEvents).sum();
+                // The current event accounts for the item it returns.
+                if (command.kind() == Kind.RECOVER_DROPPED_ITEM) closeEvents--;
+            }
             Schema2CombatHistory.checkReservedCapacity(previous,before,suffix+closeEvents,before==null?command.deployments().size()+command.monsterDeployments().size():before.combatants().size(),remaining,
                     Schema2ObservationRules.potentialGrowth(before, command, remaining));
             // The mandatory path may pass all optional reactions. Already accepted attacks/casts
@@ -520,10 +753,32 @@ public final class CampaignDomainEngine {
                 for(var cast:before.activeFlow().casts())if(cast.status()==CastStatus.PENDING)for(UUID target:cast.targets())required.merge(target,1,Integer::sum);
                 if(before.status()==Schema2CombatState.Status.EXPLORATION)for(UUID id:histories.keySet())required.merge(id,1,Integer::sum);
             }
-            for(UUID id:prepared.possibleHealthTargets())required.merge(id,2,Integer::sum);
+            if (elapsed > 0) {
+                for (UUID id : healthTargets) required.merge(id, 1, Integer::sum);
+            } else if (command.kind() == Kind.EXPLORATION_HEALTH) {
+                required.merge(command.targetId(), 1, Integer::sum);
+            } else if (!completingMonsterRest) {
+                for (UUID id : healthTargets) required.merge(id, 2, Integer::sum);
+            }
+            recovery.forEach((id, plan) -> required.merge(id, plan.pickups(), Integer::sum));
+            // Time and standing write one clock child for every rule character in the scene.
+            int recoveryPreparations = recovery.values().stream().mapToInt(GroundRecovery::preparations).sum();
+            int returnMoves = recovery.values().stream().mapToInt(GroundRecovery::returnMoves).sum();
+            boolean settlingRecovery = completingMonsterRest || preparingRecovery || command.kind() == Kind.RECOVER_DROPPED_ITEM
+                    || command.kind() == Kind.EXPLORATION_MOVE && returnMoves < returnMovesBefore;
+            if (returnMoves > 0) {
+                requireGroundReturnTime(contexts.values(), Schema2SceneRoster.second(contexts), elapsed + 6 * returnMoves);
+            }
+            boolean stillNeedsCeasefire = !Schema2CombatRules.endCombat(command.kind())
+                    && (before == null || before.status() == Status.ACTIVE || command.kind() == Kind.REENTER_COMBAT);
+            int movementAndCeasefire = returnMoves + (stillNeedsCeasefire ? 1 : 0);
             for(var entry:histories.entrySet()) {
-                int closure=closing?0:3+(before==null?0:(int)before.monsterRests().stream().filter(r->r.status()==MonsterRestStatus.ACTIVE).count())+(command.kind()==Kind.BEGIN_MONSTER_REST?1:0); // ending this round and any pending turn-bound facts
-                Schema2CharacterRuntime.checkCombatCapacity(entry.getValue(),required.get(entry.getKey())+closure);
+                // In exploration, recovery can use the generic combat headroom. Leaving and
+                // closing write scene events only, and ongoing monster rests keep their own headroom.
+                int closure=closing?0:Math.max(settlingRecovery ? 0 : CHARACTER_CLOSURE_EVENTS, movementAndCeasefire)
+                        +remainingRests
+                        +(command.kind()==Kind.BEGIN_MONSTER_REST?1:0);
+                Schema2CharacterRuntime.checkCombatCapacity(entry.getValue(),required.get(entry.getKey())+closure+recoveryPreparations);
             }
         } catch (Schema2RuntimeFactsException|IllegalArgumentException exhausted) { throw rejected("S2_COMBAT_CAPACITY"); }
     }

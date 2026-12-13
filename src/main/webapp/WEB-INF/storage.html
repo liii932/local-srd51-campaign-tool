@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/host/assets/host-combat-map.css">
   <script src="/host/assets/host-combat-map.js" defer></script>
   <script src="/host/assets/host-campaign-pack.js" defer></script>
+  <script src="/host/assets/host-save-files.js" defer></script>
   <script src="/host/assets/host-storage.js" defer></script>
   <link rel="stylesheet" href="/host/assets/host-player-participation.css">
   <script src="/host/assets/local-invite-qr.js" defer></script>
@@ -67,11 +68,23 @@
           <label>共享内容<select name="kind"><option value="CHARACTER">队友概况</option><option value="SCENE">场景与可见战斗</option><option value="MONSTER">规则怪物实例</option><option value="LOG">行动记录</option></select></label>
           <label>具体内容<select name="subjectId" required></select></label>
           <p id="host-player-monster-share-note" class="player-small" hidden>玩家同时获准查看所在场景和该怪物时，才会在场景中看到该实例。</p>
+          <p id="host-player-log-share-note" class="player-small" hidden>共享后，玩家可在最近 50 条获准记录中读到以往和今后的战役便笺全文。选择全体时，以后加入并获批的成员也能看到。请先检查已有便笺。</p>
           <label>受众<select name="audience"><option value="ALL">全体已批准成员（包括以后加入者）</option><option value="SELECTED">指定成员</option><option value="NONE">撤回共享</option></select></label>
           <fieldset id="host-player-share-members" hidden><legend>指定接收成员</legend></fieldset>
-          <p class="player-small">玩家默认只见本人角色卡。撤回共享后，应用会清除先前共享的内容。</p>
+          <p class="player-small">玩家默认只见本人角色卡。撤回后应用会停止展示，玩家可能已经读过或保存了内容。</p>
           <button>更新共享政策</button>
         </form>
+      </details>
+      <details class="player-settings">
+        <summary>转述离场线索</summary>
+        <form id="host-player-clue-form">
+          <label>已提交的离场事件<select name="departureId" required></select></label>
+          <label>线索涉及的怪物<select name="monsterId" required></select></label>
+          <fieldset id="host-player-clue-members"><legend>指定接收成员</legend></fieldset>
+          <label>转述内容<input name="text" maxlength="1000" required></label>
+          <button>转述线索</button>
+        </form>
+        <div id="host-player-retold-clues"></div>
       </details>
       <section class="player-management-panel player-proposals"><h3>玩家提案与裁定</h3><p class="player-small">为提案掷一次属性或技能检定。角色在提案后已掷过骰时，可选取原结果并点击“关联检定结果”。</p><div id="host-player-proposals"></div></section>
       <details class="player-settings"><summary>玩家连接与证书信任</summary><p>确认玩家设备与主机在同一局域网，使用显示的完整 HTTPS 地址。设备应先信任 DM 提供的证书，证书 SAN 必须匹配该地址。</p><p>如有证书警告，请核对地址、证书与设备信任设置后重连。不要忽略证书错误，不要回退 HTTP。此页面不会替你开放监听器或防火墙。</p></details>
@@ -86,7 +99,7 @@
           <div class="actions">
             <button id="domain-combat-prepare" type="button" aria-describedby="domain-combat-turn" hidden>准备战斗场景</button>
             <button id="domain-combat-start" type="button" aria-describedby="domain-combat-turn" hidden>开始战斗</button>
-            <button id="domain-combat-opening-settings" type="button" aria-controls="domain-opening" hidden>设置开场</button>
+            <button id="domain-combat-opening-settings" type="button" aria-haspopup="dialog" aria-controls="domain-opening" aria-describedby="domain-opening-summary" hidden>设置开场</button>
             <button id="domain-combat-next" type="button" aria-describedby="domain-combat-turn" hidden>下一行动者</button>
             <button id="domain-combat-show-pending" type="button" aria-controls="domain-pending-section" hidden>处理待结算行动</button>
           </div>
@@ -115,13 +128,35 @@
       <div id="campaign-package-controls"></div>
     </div>
     <div class="columns">
-      <form id="storage-open"><h3>已存战役</h3><label>战役文件<select name="fileKey" id="storage-files" required></select></label><div class="actions"><button type="submit">打开战役</button><a id="storage-download" class="button" download hidden>下载文件</a><button id="storage-delete" type="button" class="danger">删除文件</button></div></form>
+      <form id="storage-open"><h3>已存战役</h3><label>战役文件<select name="fileKey" id="storage-files" aria-describedby="storage-file-detail" required></select></label><p id="storage-file-detail" aria-live="polite"></p><div class="actions"><button type="submit" disabled>打开战役</button><a id="storage-download" class="button" download hidden>下载文件</a><button id="storage-delete" type="button" class="danger" disabled>删除文件</button></div></form>
       <form id="storage-import"><h3>导入完整战役</h3><label>战役 JSON 文件<input name="file" type="file" accept=".json,application/json" required></label><p>先核验完整文件，再加入已存战役；导入后自行选择打开。</p><button type="submit">导入文件</button></form>
       <form id="storage-recover"><h3>恢复未结束战役</h3><p>恢复上次关闭前保留的全部进度。</p><label>待恢复战役<select name="runId" id="storage-residuals" required></select></label><div class="actions"><button type="submit">恢复战役</button><button id="storage-discard" type="button" class="danger">放弃未保存进度</button></div></form>
     </div>
   </section>
   <section id="storage-active" hidden>
+    <dialog id="domain-opening" aria-labelledby="domain-opening-title" aria-describedby="domain-opening-help">
+      <header class="heading">
+        <h2 id="domain-opening-title">设置开场</h2>
+        <button type="button" id="domain-opening-done" autofocus>完成设置</button>
+      </header>
+      <div class="opening-body">
+        <p id="domain-opening-help">关闭或按 Esc 保留本页草稿。开始战斗时才掷骰。同组共用原骰，各自计算修正。选择已有顺位会交换两人的同分顺序。</p>
+        <div id="opening-batch" hidden>
+          <label>同阵营同类怪物<select id="opening-cohort"></select></label>
+          <label>批量隐匿<select id="opening-batch-stealth"></select></label>
+          <label>批量先攻<select id="opening-batch-initiative"></select></label>
+          <button type="button" id="opening-apply">应用到同类怪物</button>
+        </div>
+        <p id="opening-status" role="status"></p>
+        <p id="opening-error" role="alert"></p>
+        <table aria-label="开场参与者">
+          <thead><tr><th scope="col">参与者</th><th scope="col">开场隐匿</th><th scope="col">先攻掷骰</th><th scope="col">同分顺位</th></tr></thead>
+          <tbody id="domain-opening-roster"></tbody>
+        </table>
+      </div>
+    </dialog>
     <header id="campaign-toolbar">
+      <div id="campaign-operations">
       <div class="campaign-identity">
         <div class="campaign-title">
           <p class="eyebrow">当前战役</p>
@@ -130,9 +165,15 @@
         <p id="domain-focus-current" aria-live="polite"></p>
         <div class="actions">
           <button id="storage-save" type="button">保存</button>
-          <a id="storage-last-download" class="button" download hidden>下载刚保存的文件</a>
           <button id="storage-end" type="button">保存并结束</button>
         </div>
+      </div>
+      <div class="campaign-save-identity">
+        <p id="storage-source-file" hidden></p>
+        <p id="storage-run-saved-file" hidden>
+          <a id="storage-last-download" download hidden></a>
+          <span id="storage-saved-time"></span>
+        </p>
       </div>
       <p class="save-hint">保存会建立独立的完整文件。保存并结束后会选中本次存档。直接关闭浏览器，下次仍可继续当前战役。</p>
       <form id="dm-command-line" aria-label="DM 命令行">
@@ -144,13 +185,17 @@
           <button id="dm-command-help-toggle" type="button" aria-expanded="false" aria-controls="dm-command-help">帮助</button>
         </div>
       </form>
+      </div>
       <nav class="tabs" aria-label="战役管理">
         <button type="button" data-pane="people" aria-pressed="true">规则角色</button><button type="button" data-pane="manual">自由卡</button><button type="button" data-pane="growth">成长与休息</button><button type="button" data-pane="actions">装备与检定</button><button type="button" data-pane="magic">健康与法术</button><button type="button" data-pane="world">世界与场景</button><button type="button" data-pane="combat">战斗</button><button type="button" data-pane="rules">规则目录</button>
       </nav>
     </header>
         <div id="workspace-center-body">
-          <section id="domain-combat-map" data-panel="combat" aria-labelledby="domain-combat-map-heading" tabindex="-1" hidden>
-            <h2 id="domain-combat-map-heading">战斗地图</h2>
+          <section id="domain-combat-map" data-panel="combat" aria-labelledby="domain-combat-map-toggle" tabindex="-1" hidden>
+            <div class="combat-map-actions">
+              <button id="domain-combat-map-toggle" type="button" aria-controls="domain-combat-map-content" aria-expanded="false">战斗地图</button>
+              <button type="button" disabled>世界地图</button>
+            </div>
             <p id="domain-combat-map-status" role="status">局部场景获得执行焦点后显示地图。</p>
             <div id="domain-combat-map-content" hidden>
               <div id="domain-combat-map-overview">
@@ -287,6 +332,11 @@
         <form id="domain-spellbook"><h3>法术书与准备</h3><label>角色<select name="characterId" class="domain-character" required></select></label><label>施法规则<select name="castingRule" data-rules="character.wizard_spellcasting" required></select></label><label>操作<select name="kind"><option value="SPELLBOOK_INITIALIZED">建立 1 级法术书（6 个）</option><option value="SPELLBOOK_ADVANCED">升级学习（2 个）</option><option value="SPELLBOOK_PREPARED">长休后准备法术</option></select></label><label>本次学习<select name="learned" data-rules="adventure.spell" multiple size="6"></select></label><label>准备法术<select name="prepared" data-rules="adventure.spell" multiple size="6"></select></label><button>确认法术选择</button></form>
       </div></section>
       <section data-panel="world" hidden>
+        <div class="card" id="domain-party">
+          <h3>队伍与路线</h3>
+          <p id="domain-party-route"></p>
+          <div id="domain-party-locations"></div>
+        </div>
         <div class="card" id="domain-space-browser">
           <h3>空间与执行焦点</h3>
           <label>浏览世界节点或局部场景<select id="domain-space-choice"></select></label>
@@ -305,16 +355,25 @@
            <label>结算方式<select name="resolution"><option value="RULES">规则场景</option><option value="DM">DM 裁定场景</option></select></label>
            <button>建立局部场景</button>
          </form>
-         <form id="domain-travel"><h3>沿路线转移</h3><p>耗时在出发节点结算。参与转移的主体到达后，执行焦点移到目的节点。</p>
+         <form id="domain-travel"><h3>沿路线转移</h3><p>出发节点的所有人都会经历这段时间。只有勾选者到达目的节点，执行焦点随队移动。</p>
            <label>目的节点<select name="targetNodeId" required></select></label><fieldset id="domain-travel-subjects"><legend>同行主体</legend></fieldset>
            <label>本次裁定分钟数<input name="minutes" type="number" min="0" max="1440" value="0" required></label>
-           <label>裁定理由<input name="adjudication" maxlength="160" required></label><button>沿路线转移</button>
+           <label>裁定理由<input name="adjudication" maxlength="160" required></label>
+           <ul id="domain-travel-blockers" class="transfer-blockers" aria-live="polite" hidden></ul>
+           <button aria-describedby="domain-travel-blockers">沿路线转移</button>
          </form>
          <form id="domain-scene-enter"><h3>从锚点入场</h3>
            <label>场景<select name="sceneId" required></select></label>
-           <fieldset id="domain-scene-enter-subjects"><legend>勾选主体并填写落位</legend></fieldset><button>入场并切换焦点</button>
+           <p id="domain-entry-advice" role="status"></p>
+           <fieldset id="domain-scene-enter-subjects"><legend>勾选主体并填写落位</legend></fieldset>
+           <ul id="domain-entry-blockers" class="transfer-blockers" aria-live="polite" hidden></ul>
+           <button aria-describedby="domain-entry-advice domain-entry-blockers">入场并切换焦点</button>
          </form>
-         <form id="domain-scene-leave"><h3>离场回到锚点</h3><fieldset id="domain-scene-leave-subjects"><legend>离场主体</legend></fieldset><button>离场并切换焦点</button></form>
+         <form id="domain-scene-leave"><h3>离场回到锚点</h3>
+           <fieldset id="domain-scene-leave-subjects"><legend>离场主体</legend></fieldset>
+           <ul id="domain-leave-blockers" class="transfer-blockers" aria-live="polite" hidden></ul>
+           <button aria-describedby="domain-leave-blockers">离场并切换焦点</button>
+         </form>
          <form id="domain-scene-mode"><h3>DM 裁定场景模式</h3><label>模式<select name="mode"><option value="COMBAT">开始裁定战斗</option><option value="EXPLORATION">结束战斗，继续探索</option></select></label><button>确认模式转换</button></form>
          <form id="domain-scene-close"><h3>关闭空场景</h3><p>角色全部离场并结清场景义务后可以关闭。</p><button>关闭场景并返回锚点</button></form>
          <form id="domain-space-time"><h3>推进焦点空间时间</h3><label>经过分钟<input name="minutes" type="number" min="1" max="1440" value="1" required></label>
@@ -339,7 +398,14 @@
            <label>裁定理由<input name="adjudication" maxlength="500" required></label><button>撤除安置</button>
          </form>
          <form id="domain-item"><h3>背包记录</h3><label>角色<select name="characterId" class="domain-character" required></select></label><label>记录<select name="itemId" class="world-item-choice" data-optional></select></label><label>物品名称<input name="name" maxlength="160" required></label><label>数量<input name="quantity" type="number" min="0" max="1000000" value="1" required></label><button>保存物品记录</button></form>
-        <form id="domain-note"><h3>战役便笺</h3><label>内容<textarea name="text" rows="4" maxlength="2000" required></textarea></label><button>记入战役历史</button></form>
+        <form id="domain-note">
+          <h3>战役便笺</h3>
+          <p id="domain-note-sharing"><strong id="domain-note-audience" role="status"></strong>便笺随行动记录共享，不能逐条设为私密。请将主持秘密留在战役外。</p>
+          <label>内容<textarea name="text" rows="4" aria-describedby="domain-note-sharing domain-note-feedback" required></textarea></label>
+          <small>限单行，最多 4096 个 Unicode 码点。请将换行改为空格。</small>
+          <p id="domain-note-feedback" role="status"></p>
+          <button>记入战役历史</button>
+        </form>
       </div><div id="domain-world-summary"></div></section>
       <section data-panel="combat" hidden>
         <details id="domain-combat-map-marker-list" hidden>
@@ -374,12 +440,10 @@
               <option value="CONFIRM_CEASEFIRE">确认停战，恢复探索</option>
               <option value="EXPLORATION_MOVE">探索移动</option><option value="EXPLORATION_ADVANCE_TIME">探索推进时间</option><option value="REENTER_COMBAT">开始规则战斗</option>
             </select></label>
-            <details id="domain-opening" hidden>
-              <summary>设置开场隐匿、分组先攻与同分顺序</summary>
-              <p>默认全员警觉、各自掷先攻。若有伏击，选出生物进行隐匿。未察觉任何敌人的生物会受惊。共同隐匿的同阵营成员共用原骰，各自使用自己的加值。</p>
-              <p>同阵营的同类怪物可组成先攻组。先攻同分时，顺位较小的生物先行动。选择已有顺位会交换两者的顺位。</p>
-              <div id="domain-opening-roster"></div>
-            </details>
+            <div id="domain-opening-tools" hidden>
+              <button id="domain-opening-edit" type="button" aria-haspopup="dialog" aria-controls="domain-opening">设置开场</button>
+              <p id="domain-opening-summary"></p>
+            </div>
             <fieldset id="domain-preserve-life" hidden disabled>
               <legend>为目标分配治疗点数</legend>
               <div id="domain-healing-targets"></div>
@@ -396,6 +460,7 @@
             <label>被拖带者路径（每行一格，X,Y。留空则跟到行动者离开的格位）<textarea name="dragPath" rows="2"></textarea></label>
             <label>探索经过秒数<input name="seconds" type="number" min="1" max="28800" value="60"></label>
             <button>执行战斗行动</button>
+            <button id="cancel-map-move" type="button" hidden>取消地图选格</button>
           </form>
           <form id="domain-cantrip" hidden>
             <h3>施放已知戏法</h3>
@@ -408,11 +473,12 @@
             <h3>施法</h3>
             <label>战斗<select name="combatId" class="combat-choice" required></select></label>
             <label>施法者<select name="actorId" class="combat-actor-choice" required></select></label>
-            <label>施法规则<select name="castingRule" data-rules="character.spellcasting,character.wizard_spellcasting" required></select></label>
-            <label>法术<select name="spell" data-rules="adventure.spell" required></select></label>
-            <label>目标（最多 3 个）<select name="targets" class="combat-actor-choice" multiple size="4"></select></label>
-            <label>法术位等级<input name="slotLevel" type="number" min="1" max="9" value="1" required></label>
-            <label>材料 / 法器<select name="materialItemId" class="equipment-choice" data-optional></select></label>
+            <p id="domain-cast-status" role="status"></p>
+            <label>施法规则<select name="castingRule" required></select></label>
+            <label>法术<select name="spell" required></select></label>
+            <label hidden><span id="domain-cast-target-label">目标</span><select name="targets" class="combat-actor-choice" multiple size="4" aria-describedby="domain-cast-status" disabled></select></label>
+            <label>法术位等级<select name="slotLevel" required></select></label>
+            <label>材料 / 法器<select name="materialItemId" data-optional></select></label>
             <label>锥形方向（范围法术）<select name="coneDirection"><option value="">指定目标</option><option value="0">东</option><option value="1">东南</option><option value="2">南</option><option value="3">西南</option><option value="4">西</option><option value="5">西北</option><option value="6">北</option><option value="7">东北</option></select></label>
             <fieldset id="domain-sculpt-spells" hidden disabled>
               <legend>法术塑形</legend>
@@ -434,6 +500,13 @@
             <label>休息类型<select name="restKind"><option value="SHORT">短休</option><option value="LONG">长休</option></select></label>
             <button aria-describedby="domain-monster-note">执行怪物攻击</button>
           </form>
+          <form id="domain-captive" hidden>
+            <h3>怪物看押</h3>
+            <label>操作<select name="kind"><option value="EXPLORATION_CAPTURE_MONSTER">设为看押</option><option value="EXPLORATION_RELEASE_MONSTER">解除看押</option></select></label>
+            <label>怪物<select name="actorId" required></select></label>
+            <p id="domain-captive-note" role="status"></p>
+            <button aria-describedby="domain-captive-note">确认看押</button>
+          </form>
           <form id="domain-observation-cell">
             <h3>格位的躲藏、视线和掩护</h3>
             <label>规则场景<select name="combatId" class="combat-choice" required></select></label>
@@ -453,16 +526,6 @@
     </section>
             </div>
           </div>
-        </div>
-  </section>
-      </fieldset>
-      <div id="campaign-log-entry" class="campaign-log-entry" hidden>
-        <div class="actions">
-          <button id="campaign-log-toggle" type="button" aria-expanded="false" aria-controls="campaign-log-overlay">战役记录</button>
-          <button id="dm-command-output-toggle" type="button" aria-expanded="false" aria-controls="dm-command-output">命令输出</button>
-        </div>
-        <p>查看行动、骰点与结算结果</p>
-      </div>
       <section id="dm-command-output" class="workspace-overlay" aria-labelledby="dm-command-output-heading" hidden>
         <div class="heading"><h2 id="dm-command-output-heading">命令输出</h2><button id="dm-command-output-close" type="button">关闭输出</button></div>
         <div id="dm-command-result" tabindex="0">
@@ -477,9 +540,23 @@
         </div>
       </section>
       <section id="campaign-log-overlay" class="workspace-overlay" role="dialog" aria-labelledby="campaign-log-heading" hidden>
-        <div class="heading"><h2 id="campaign-log-heading">战役记录</h2><button id="campaign-log-close" type="button">关闭记录</button></div>
+        <div class="heading"><h2 id="campaign-log-heading">战役记录</h2>
+          <button id="campaign-notes-toggle" type="button" aria-pressed="false" aria-controls="storage-notes">只看便笺</button>
+          <button id="campaign-log-close" type="button">关闭记录</button>
+        </div>
         <ol id="storage-history" tabindex="0" role="list" aria-label="战役历史"></ol>
+        <ol id="storage-notes" tabindex="0" role="list" aria-label="全部已提交便笺" hidden></ol>
       </section>
+        </div>
+  </section>
+      </fieldset>
+      <div id="campaign-log-entry" class="campaign-log-entry" hidden>
+        <div class="actions">
+          <button id="campaign-log-toggle" type="button" aria-expanded="false" aria-controls="campaign-log-overlay">战役记录</button>
+          <button id="dm-command-output-toggle" type="button" aria-expanded="false" aria-controls="dm-command-output">命令输出</button>
+        </div>
+        <p>查看行动、骰点与结算结果</p>
+      </div>
     </section>
     <aside id="workspace-right" aria-labelledby="character-browser-heading">
       <div class="character-browser-heading"><h2 id="character-browser-heading">角色卡</h2><p>规则角色与自由卡 · 当前战役</p></div>
@@ -493,6 +570,26 @@
         <div id="storage-characters" class="cards"></div>
         <div id="manual-cards" class="cards"></div>
       </div>
+      <section id="sidebar-combat-map" aria-labelledby="sidebar-combat-map-heading" hidden>
+        <div class="sidebar-map-toolbar">
+          <h2 id="sidebar-combat-map-heading">局部地图</h2>
+          <div class="combat-map-actions" role="group" aria-label="地图缩放">
+            <button id="sidebar-combat-map-out" type="button" aria-label="缩小地图">−</button>
+            <button id="sidebar-combat-map-in" type="button" aria-label="放大地图">+</button>
+            <button id="sidebar-combat-map-reset" type="button">适应窗口</button>
+          </div>
+        </div>
+        <p id="sidebar-combat-map-status"></p>
+        <div class="sidebar-map-viewport">
+          <canvas id="sidebar-combat-map-canvas" aria-hidden="true"></canvas>
+          <div id="sidebar-combat-map-cell-info" hidden>
+            <table>
+              <thead><tr><th scope="col">标记</th><th scope="col">对象</th><th scope="col">位置</th><th scope="col">状态</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </aside>
   </div>
 </main>

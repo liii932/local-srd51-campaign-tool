@@ -24,40 +24,39 @@ public final class CampaignRuleLabels {
 
     public static String description(RuleIdentity identity, String original) {
         var labels = identity == null ? null : LABELS.get(identity);
-        return labels == null || labels.description() == null ? original : labels.description().translate(original);
+        return labels == null || original == null ? original : labels.descriptions().getOrDefault(original, original);
     }
 
     private static Map<Identity, Labels> load() {
         try (var input = CampaignRuleLabels.class.getResourceAsStream(RESOURCE)) {
             if (input == null) throw new IOException("Missing resource " + RESOURCE);
             var root = CampaignJson.read(input.readAllBytes());
-            CampaignJson.fields(root, "rules", "monsterWeaponActions");
+            CampaignJson.fields(root, "rules", "monsterActions");
             Map<Identity, Labels> labels = new HashMap<>();
             for (var row : CampaignJson.array(root, "rules")) {
                 var group = row.getAsJsonObject();
                 CampaignJson.fields(group, "module", "type", "description", "names");
                 String module = CampaignJson.string(group, "module");
                 String type = CampaignJson.string(group, "type");
-                var source = group.get("description");
-                var description = source.isJsonNull() ? null : translation(source);
+                var descriptions = descriptions(group.get("description"));
                 for (var name : CampaignJson.object(group, "names").entrySet()) {
                     var identity = new RuleIdentity(module, type, name.getKey());
-                    add(labels, identity, new Labels(translation(name.getValue()), description));
+                    add(labels, identity, new Labels(translation(name.getValue()), descriptions));
                 }
             }
-            addMonsterWeaponNames(labels, CampaignJson.object(root, "monsterWeaponActions"));
+            addMonsterActionNames(labels, CampaignJson.object(root, "monsterActions"));
             return Map.copyOf(labels);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot load campaign rule labels", e);
         }
     }
 
-    private static void addMonsterWeaponNames(Map<Identity, Labels> labels, JsonObject monsters) {
+    private static void addMonsterActionNames(Map<Identity, Labels> labels, JsonObject monsters) {
         for (String key : monsters.keySet()) {
             var monster = new RuleIdentity("srd51_magic", "adventure.monster", key);
             for (var action : CampaignJson.object(monsters, key).entrySet()) {
                 var identity = new EntryIdentity(monster, "actions", monster.moduleKey(), action.getKey());
-                add(labels, identity, new Labels(translation(action.getValue()), null));
+                add(labels, identity, new Labels(translation(action.getValue()), Map.of()));
             }
         }
     }
@@ -66,6 +65,21 @@ public final class CampaignRuleLabels {
         if (labels.putIfAbsent(identity, text) != null) {
             throw new IllegalStateException("Duplicate campaign rule label: " + identity);
         }
+    }
+
+    // A built-in variant may rewrite the description while retaining the same identity and name.
+    private static Map<String, String> descriptions(JsonElement value) {
+        if (value.isJsonNull()) return Map.of();
+        if (!value.isJsonObject()) {
+            Translation pair = translation(value);
+            return Map.of(pair.source(), pair.localized());
+        }
+        var texts = new HashMap<String, String>();
+        for (var pair : value.getAsJsonObject().entrySet()) {
+            if (pair.getKey().isBlank()) throw new IllegalStateException("Empty campaign rule source");
+            texts.put(pair.getKey(), text(pair.getValue()));
+        }
+        return Map.copyOf(texts);
     }
 
     private static Translation translation(JsonElement value) {
@@ -81,7 +95,7 @@ public final class CampaignRuleLabels {
         return value.getAsString();
     }
 
-    private record Labels(Translation name, Translation description) { }
+    private record Labels(Translation name, Map<String, String> descriptions) { }
 
     private record Translation(String source, String localized) {
         String translate(String original) {

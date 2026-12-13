@@ -11,7 +11,7 @@ import static com.dndtool.service.Schema2CombatState.*;
 
 /** Finite server-authored choices. Candidate preparation never consumes game randomness. */
 public final class PlayerCandidateFactory {
-    public record ExplorationRoute(int x, int y, int maxSteps, int stepCostFeet, Integer width, Integer height) { }
+    public record ExplorationRoute(int x, int y, int maxSteps, int stepCostFeet, int width, int height) { }
     public record HealingTarget(UUID id, String name, int maximum, boolean own) { }
     public record SculptTarget(UUID id, String name) { }
     public record Candidate(String id, String label, String characterId, String action, JsonObject input,
@@ -74,10 +74,6 @@ public final class PlayerCandidateFactory {
                 }
                 return List.copyOf(result);
             }
-            Window window = flow.windows().stream().filter(w -> Objects.equals(w.windowKey(), leaf.windowKey())).findFirst().orElse(null);
-            UUID mover = CampaignParticipationCommands.opportunityMonster(battle, window);
-            if (mover != null && !PlayerCampaignProjection.canViewOpportunity(domain, player, battle, own, mover))
-                return List.copyOf(result);
             if (leaf.kind() == FrameKind.DOMAIN_CHOICE) {
                 var contest = battle.meleeControl().contests().stream().filter(c -> leaf.ownerKey().equals(c.choiceKey()))
                         .findFirst().orElseThrow();
@@ -89,26 +85,26 @@ public final class PlayerCandidateFactory {
                 }
                 return List.copyOf(result);
             }
-            if (window != null && window.status() == WindowStatus.OPEN) {
-                var opportunity = window.opportunities().stream().filter(o -> o.status() == OpportunityStatus.PENDING && Objects.equals(o.selectionFrameKey(), leaf.frameKey())).findFirst().orElse(null);
-                if (opportunity != null && own.contains(opportunity.actorId())
-                        && (mover == null || Schema2ObservationRules.visible(battle, opportunity.actorId(), mover))) {
-                    UUID actor = opportunity.actorId();
-                    factory.add(Command.reaction(Kind.PASS_REACTION, actor, null, flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "放弃本次反应");
-                    factory.add(Command.reaction(Kind.ADVANCE_WINDOW, actor, null, flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "确认本次机会已不可用");
-                    for (ReactionOption option : opportunity.options()) switch (option.kind()) {
-                        case OPPORTUNITY_ATTACK -> factory.add(Command.reaction(Kind.DECLARE_OPPORTUNITY_ATTACK, actor, option.itemId(), flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "借机攻击");
-                        case READY_RELEASE -> factory.add(Command.releaseReady(actor, option.readyKey(), flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "释放准备动作");
-                        case SHIELD, COUNTERSPELL -> {
-                            boolean counter = option.kind() == ReactionKind.COUNTERSPELL;
-                            UUID target = counter ? window.trigger().subjectId() : actor;
-                            if (counter && !visible.contains(target)) continue;
-                            var cast = new CastInput(option.castingRule(), option.spell(), List.of(target), null, option.slotLevel(), counter ? window.trigger().sourceFrameKey() : null);
-                            factory.add(Command.reactionSpell(counter ? Kind.DECLARE_COUNTERSPELL : Kind.DECLARE_SHIELD, actor, cast, flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()),
-                                    PlayerCampaignProjection.ruleName(domain, option.spell()) + "（" + option.slotLevel() + "环）");
-                        }
+            var window = CampaignParticipationCommands.reactionWindow(flow, leaf);
+            var opportunity = CampaignParticipationCommands.currentOpportunity(window, leaf);
+            if (opportunity != null) {
+                var options = CampaignParticipationCommands.playerReactionOptions(domain, player, battle, window, opportunity);
+                if (options.isEmpty()) return List.copyOf(result);
+                UUID actor = opportunity.actorId();
+                factory.add(Command.reaction(Kind.PASS_REACTION, actor, null, flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "放弃本次反应");
+                factory.add(Command.reaction(Kind.ADVANCE_WINDOW, actor, null, flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "确认本次机会已不可用");
+                for (ReactionOption option : options) switch (option.kind()) {
+                    case OPPORTUNITY_ATTACK -> factory.add(Command.reaction(Kind.DECLARE_OPPORTUNITY_ATTACK, actor, option.itemId(), flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "借机攻击");
+                    case READY_RELEASE -> factory.add(Command.releaseReady(actor, option.readyKey(), flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()), "释放准备动作");
+                    case SHIELD, COUNTERSPELL -> {
+                        boolean counter = option.kind() == ReactionKind.COUNTERSPELL;
+                        UUID target = counter ? window.trigger().subjectId() : actor;
+                        var cast = new CastInput(option.castingRule(), option.spell(), List.of(target), null, option.slotLevel(), counter ? window.trigger().sourceFrameKey() : null);
+                        factory.add(Command.reactionSpell(counter ? Kind.DECLARE_COUNTERSPELL : Kind.DECLARE_SHIELD, actor, cast, flow.flowKey(), leaf.frameKey(), window.windowKey(), opportunity.opportunityKey()),
+                                PlayerCampaignProjection.ruleName(domain, option.spell()) + "（" + option.slotLevel() + "环）");
                     }
                 }
+                return List.copyOf(result);
             }
             for (UUID actor : own) {
                 factory.add(Command.reaction(Kind.CONTINUE_FLOW, actor, null, flow.flowKey(), leaf.frameKey(), leaf.windowKey(), null), "继续结算当前行动");
@@ -136,12 +132,13 @@ public final class PlayerCandidateFactory {
                 }
                 factory.attacks(actor, visible, visibleMonsters);
                 factory.attackReplacements(actor, visible);
-                factory.moves(actor); factory.spells(actor, visible, player);
+                if (sharedScene) factory.moves(actor);
+                factory.spells(actor, visible, player);
             } else if (battle.status() == Status.EXPLORATION) {
                 if (CampaignParticipationCommands.permitted(domain, actor, "EXPLORATION_MOVE")) {
                     factory.add(Command.action(Kind.DROP_PRONE, actor), label(Kind.DROP_PRONE));
                     factory.add(Command.action(Kind.STAND_UP, actor), label(Kind.STAND_UP));
-                    factory.route(actor);
+                    if (sharedScene) factory.route(actor);
                 }
                 if (CampaignParticipationCommands.permitted(domain, actor, "END_CONCENTRATION")) factory.add(Command.action(Kind.END_CONCENTRATION, actor), "结束专注");
                 // Spell use in exploration must be explicitly granted for this exact scene.
@@ -220,7 +217,7 @@ public final class PlayerCandidateFactory {
             });
         }
         private boolean canOffer(Command command) {
-            if (result.size() >= MAX_CHOICES) return false;
+            if (result.size() >= MAX_CHOICES || !sharedScene && CampaignParticipationCommands.requiresSharedGrid(battle, command)) return false;
             try {
                 Set<UUID> knownPositions = visibleOccupants(command.actorId());
                 CampaignDomainCommands.preflightGrid(domain, command, sharedScene, knownPositions::contains);
@@ -261,9 +258,9 @@ public final class PlayerCandidateFactory {
             catch (IllegalArgumentException unavailable) { return; }
             if (budget.maxSteps() == 0) return;
             var scene = domain.space().scene(battle.combatId());
-            if (sharedScene && scene.width() == 1 && scene.height() == 1) return;
+            if (scene.width() == 1 && scene.height() == 1) return;
             var route = new ExplorationRoute(budget.start().x(), budget.start().y(), budget.maxSteps(), budget.stepCostFeet(),
-                    sharedScene ? scene.width() : null, sharedScene ? scene.height() : null);
+                    scene.width(), scene.height());
             PlayerCandidateFactory.add(result, budget.stepCostFeet() == 10 ? "规划探索匍匐路线" : "规划探索移动路线",
                     actor, "combat-command", combatInput(), route, List.of(), List.of());
         }
@@ -300,7 +297,7 @@ public final class PlayerCandidateFactory {
                 try { weapon = rules.weapon(context, item.itemId()); }
                 catch (IllegalArgumentException unavailable) { continue; }
                 if (weapon.ranged() && !sharedScene) continue;
-                for (var target : battle.combatants()) {
+                for (var target : battle.combatParticipants()) {
                     UUID id = target.characterId();
                     boolean monster = visibleMonsters.contains(id);
                     if (id.equals(actor) || !monster && !(visible.contains(id) && roster.containsKey(id))) continue;
@@ -325,7 +322,7 @@ public final class PlayerCandidateFactory {
             var attacker = battle.combatants().stream().filter(c -> actor.equals(c.characterId())).findFirst().orElseThrow();
             var sequence = attacker.sequence();
             if (sequence == null || sequence.closed()) return;
-            for (var target : battle.combatants()) {
+            for (var target : battle.combatParticipants()) {
                 UUID id = target.characterId();
                 if (id.equals(actor) || !visible.contains(id) || !roster.containsKey(id) || !Schema2ObservationRules.visible(battle, actor, id)
                         || attacker.position().distanceFeet(target.position()) != 5) continue;
@@ -385,7 +382,7 @@ public final class PlayerCandidateFactory {
                             }
                         }
                     }
-                } else if (rule instanceof FinalWizardSpellcasting casting && state.spellbook() != null && state.spellbook().castingRule().equals(casting.identity())) {
+                } else if (sharedScene && rule instanceof FinalWizardSpellcasting casting && state.spellbook() != null && state.spellbook().castingRule().equals(casting.identity())) {
                     for (RuleIdentity spell : state.spellbook().prepared()) {
                         var definition = domain.material().rules().stream().filter(r -> r.identity().equals(spell) && r instanceof FinalSpell).map(r -> (FinalSpell) r).findFirst().orElseThrow().definition();
                         if (!definition.algorithm().equals(Schema2SpellRules.BURNING_HANDS)) continue;

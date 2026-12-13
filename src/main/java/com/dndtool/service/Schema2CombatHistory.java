@@ -66,14 +66,46 @@ public final class Schema2CombatHistory {
             validateState(e.after(),currentMembers,knownCharacters,knownMonsters);
             require(Schema2CombatHandoffRules.transition(previous, e.after(), e.command(), e.operationId())
                     .equals(e.after().handoff()));
+            if (previous != null && previous.status() == Status.ACTIVE) validateCombatEligibility(previous, e.command());
+            for (var batch : e.after().saveDamageBatches()) {
+                if (!batch.releaseOperationId().equals(e.operationId())) continue;
+                require(!e.after().captive(batch.sourceId()) && batch.targetProof().candidates().stream()
+                        .allMatch(candidate -> Schema2SaveDamageRules.validCaptureEvidence(e.after(), candidate)));
+            }
             if (e.command().castInput()!=null) {
                 CastInput input=e.command().castInput();
                 require(input.targets().stream().allMatch(target -> dependencies.contains(target)
                         || input.slotLevel()==0 && e.after().monsters().stream().anyMatch(monster -> monster.monsterId().equals(target))));
             }
             for(Dependency d:e.dependencies())require(d.version()>=0&&d.version()<Schema2CharacterRuntime.MAX_EVENTS);
-            require(e.characterOperations().size()==e.resolution().healthChanges().size()+e.resolution().ammunitionUses().size()
+            boolean recoveringItem = e.command().kind() == Kind.RECOVER_DROPPED_ITEM;
+            require(e.characterOperations().size()==e.resolution().healthChanges().size()+e.resolution().ammunitionUses().size()+(recoveringItem ? 1 : 0)
                     && e.characterOperations().size()<=MAX_COMBATANTS * 2);
+            if (recoveringItem) {
+                require(spatial && previous.status() == Status.EXPLORATION && previous.activeFlow() == null
+                        && dependencies.contains(e.command().actorId())
+                        && e.after().equals(Schema2CombatRules.withVersion(previous, previous.version() + 1))
+                        && e.resolution().healthChanges().isEmpty() && e.resolution().ammunitionUses().isEmpty()
+                        && e.resolution().rolls().isEmpty() && e.resolution().turnUndeadSaves().isEmpty()
+                        && e.resolution().facts().equals(List.of(new CombatFact(Kind.RECOVER_DROPPED_ITEM.name(),
+                                e.command().actorId(), e.command().itemId(), null))));
+            }
+            if (Schema2MonsterRules.changesDisposition(e.command().kind())) {
+                require(spatial && previous != null && previous.status() == Status.EXPLORATION && previous.activeFlow() == null
+                        && e.after().equals(Schema2CombatRules.withVersion(
+                                Schema2MonsterRules.changeDisposition(previous, e.command()), previous.version() + 1))
+                        && e.resolution().healthChanges().isEmpty() && e.resolution().ammunitionUses().isEmpty()
+                        && e.resolution().rolls().isEmpty() && e.resolution().turnUndeadSaves().isEmpty()
+                        && e.resolution().facts().equals(List.of(new CombatFact(e.command().kind().name(),
+                                e.command().actorId(), previous.combatId(), null))));
+            }
+            if (e.command().kind() == Kind.EXPLORATION_ADVANCE_TIME) {
+                require(previous != null && previous.status() == Status.EXPLORATION && previous.activeFlow() == null
+                        && e.resolution().rolls().isEmpty() && e.resolution().ammunitionUses().isEmpty()
+                        && e.resolution().turnUndeadSaves().isEmpty() && e.resolution().healthChanges().size() == dependencies.size()
+                        && e.resolution().healthChanges().stream().allMatch(change -> change.timeAdvance()
+                                && change.seconds() == e.command().seconds()));
+            }
             for(UUID child:e.characterOperations()) {uuid(child);require(children.add(child)&&!operations.contains(child));}
             for(HealthChange change:e.resolution().healthChanges()) {
                 uuid(change.frameKey()); require(dependencies.contains(change.characterId()) && change.before()!=null && change.after()!=null
@@ -83,7 +115,9 @@ public final class Schema2CombatHistory {
                         && change.healthResult()==null && change.damageAmount()==0 && !change.critical() && !change.deathSave() && !change.timeAdvance() && !change.healing()
                         : change.resourceAmount()==0 && change.healthResult()!=null);
                 require(!change.healing() || !change.critical() && !change.deathSave() && !change.timeAdvance());
-                require(!change.timeAdvance()||change.seconds()<=60||e.command().kind()==Kind.COMPLETE_MONSTER_REST);
+                require(!change.timeAdvance() || change.seconds() <= 60 || (e.command().kind() == Kind.COMPLETE_MONSTER_REST
+                        || e.command().kind() == Kind.EXPLORATION_ADVANCE_TIME)
+                            && change.seconds() <= Schema2CombatTimeRules.MAX_EXPLORATION_SECONDS);
             }
             validateCastResults(e);validateExtendedTransition(e);validateMeleeTransition(e);validateMonsterAttackTransition(e);
             validateSpellBatchTransition(e);
@@ -99,6 +133,12 @@ public final class Schema2CombatHistory {
         }
         require(previous.equals(history.current())&&knownCharacters.equals(new HashSet<>(members))
                 &&Collections.disjoint(operations,children)&&rows<=MAX_HISTORY_CHILD_ROWS);
+    }
+    private static void validateCombatEligibility(Battle battle, Command command) {
+        require(!battle.captive(command.actorId()) && !battle.captive(command.targetId()));
+        if (command.castInput() != null) require(command.castInput().targets().stream().noneMatch(battle::captive));
+        var ready = command.readyInput();
+        if (ready != null) require(!battle.captive(ready.trigger().subjectId()) && !battle.captive(ready.targetId()));
     }
     private static void validateCastResults(Event event) {
         boolean secondWind = event.command().kind() == Kind.SECOND_WIND;
@@ -275,7 +315,7 @@ public final class Schema2CombatHistory {
         for (var allocation : command.healingAllocations()) {
             UUID target = allocation.targetId();
             int amount = allocation.amount();
-            require(caster.position().distanceFeet(member(before, target).position()) <= 30);
+            require(!before.captive(target) && caster.position().distanceFeet(member(before, target).position()) <= 30);
             if (Schema2MonsterRules.isMonster(before, target)) {
                 var monster = Schema2MonsterRules.instance(before, target);
                 require(!monster.dead());
@@ -365,10 +405,12 @@ public final class Schema2CombatHistory {
         uuid(b.combatId());uuid(b.campaignId());require(b.combatRule()!=null&&b.combatRule().ruleType().equals("adventure.combat")&&b.status()!=null&&b.round()>=1&&b.turnNumber()>=1&&b.version()>=0);
         require(b.combatants().stream().map(Combatant::characterId).toList().equals(currentMembers)
                 && (b.initiative().isEmpty() ? Schema2CombatHandoffRules.canHaveEmptyInitiative(b)
-                    : b.activeOrdinal()>=0 && b.activeOrdinal()<currentMembers.size() && b.initiative().size()==currentMembers.size()));
+                    : b.activeOrdinal()>=0 && b.activeOrdinal()<b.initiative().size()
+                        && b.initiative().size()<=currentMembers.size()
+                        && (b.status()!=Status.ACTIVE || b.initiative().size()==b.combatParticipants().size())));
         Set<UUID> initiative=new HashSet<>();for(int i=0;i<b.initiative().size();i++) {Initiative n=b.initiative().get(i);require(initiative.add(n.characterId())&&currentMembers.contains(n.characterId())&&n.ordinal()==i&&n.d20()>=1&&n.d20()<=20&&n.dexterityModifier()>=-5&&n.dexterityModifier()<=10&&n.total()==n.d20()+n.dexterityModifier());}
         require(Schema2CombatStateValidator.validOpeningState(b) && Schema2CombatHandoffRules.validState(b));
-        for(Combatant c:b.combatants()) {require(c.position()!=null&&c.side()>=0&&c.side()<=15&&c.movementSpentHalfFeet()>=0&&c.movementBonus()>=0&&Schema2CombatStateValidator.validActionBudgets(b,c));if(c.sequence()!=null) {AttackSequence s=c.sequence();uuid(s.sequenceKey());require(s.limit()>=1&&s.limit()<=20&&s.performed()>=0&&s.forfeited()>=0&&s.performed()+s.forfeited()<=s.limit()&&s.closed()==(s.performed()+s.forfeited()==s.limit()));}}
+        for(Combatant c:b.combatants()) {require(c.position()!=null&&c.side()>=0&&c.side()<=15&&c.movementSpentHalfFeet()>=0&&c.movementBonus()>=0&&Schema2CombatStateValidator.validCombatantTurnState(b,c));if(c.sequence()!=null) {AttackSequence s=c.sequence();uuid(s.sequenceKey());require(s.limit()>=1&&s.limit()<=20&&s.performed()>=0&&s.forfeited()>=0&&s.performed()+s.forfeited()<=s.limit()&&s.closed()==(s.performed()+s.forfeited()==s.limit()));}}
         require(b.ongoingEffects().size()<=128);Set<UUID> effectKeys=new HashSet<>();
         for(OngoingEffect effect:b.ongoingEffects()) {
             uuid(effect.effectKey()); require(effectKeys.add(effect.effectKey()) && ruleType(effect.spell(),"adventure.spell") && members.contains(effect.casterId())
@@ -615,7 +657,7 @@ public final class Schema2CombatHistory {
         require(after.status() == Status.ACTIVE && after.round() == 1 && after.activeOrdinal() == 0
                 && (before == null || before.status() == Status.EXPLORATION)
                 && after.turnNumber() == (before == null ? 1 : before.turnNumber() + 1));
-        List<UUID> roster = after.combatants().stream().map(Combatant::characterId).toList();
+        List<UUID> roster = after.combatParticipants().stream().map(Combatant::characterId).toList();
         List<UUID> ties = command.tieBreakOrder();
         require(ties.size() == roster.size() && new HashSet<>(ties).containsAll(roster));
         List<Initiative> expectedOrder = after.initiative().stream().sorted(
@@ -734,6 +776,7 @@ public final class Schema2CombatHistory {
         Set<UUID> undetectedThreats = new HashSet<>(), detectedThreats = new HashSet<>(), hiders = new HashSet<>();
         for (OpeningGroup group : groups) {
             UUID source = group.rollSource();
+            require(!after.captive(source));
             int side = member(after, source).side();
             int first = openingDraw(draws, Schema2EncounterOpeningRules.STEALTH_ROLL, source);
             Integer second = draws.peekFirst() != null && Schema2EncounterOpeningRules.STEALTH_SECOND_ROLL.equals(draws.peekFirst().purpose())
@@ -742,7 +785,7 @@ public final class Schema2CombatHistory {
             for (UUID actor : group.members()) {
                 Combatant hider = member(after, actor);
                 ObservationCheck check = checks.pollFirst();
-                require(hiders.add(actor) && hider.side() == side && check != null
+                require(!after.captive(actor) && hiders.add(actor) && hider.side() == side && check != null
                         && actor.equals(check.actorId()) && source.equals(check.rollSource())
                         && event.operationId().equals(check.openingOperationId()) && check.kind() == event.command().kind()
                         && Schema2ObservationRules.openingHideKey(event.operationId(), actor).equals(check.operationId())
@@ -755,7 +798,7 @@ public final class Schema2CombatHistory {
                     UUID observer = contest.counterpartId();
                     Integer previousScore = passiveScores.putIfAbsent(observer, contest.opposingScore());
                     UUID priorHide = before == null ? null : Schema2ObservationRules.priorHide(before, observer, actor);
-                    require(member(after, observer).side() != hider.side()
+                    require(!after.captive(observer) && member(after, observer).side() != hider.side()
                             && Objects.equals(priorHide, contest.previousHideOperationId())
                             && (previousScore == null || previousScore == contest.opposingScore()));
                     (contest.hiddenAfter() ? undetectedThreats : detectedThreats).add(observer);
@@ -1242,6 +1285,16 @@ public final class Schema2CombatHistory {
         if(b.status()==Status.ENDED)require(holders.isEmpty()&&b.activeFlow()==null&&b.ongoingEffects().stream().allMatch(e->e.status()==EffectStatus.ENDED)&&b.shields().stream().allMatch(e->e.status()==EffectStatus.ENDED)&&b.readyPreparations().stream().noneMatch(r->r.status()==ReadyStatus.ARMED||r.status()==ReadyStatus.PREPARING)&&b.environmentZones().stream().allMatch(z->z.endedOperationId()!=null)&&b.suppressionCauses().stream().allMatch(c->c.releasedOperationId()!=null));
     }
     private static void validateCommand(Command c) {
+        if (Schema2MonsterRules.changesDisposition(c.kind())) {
+            uuid(c.actorId());
+            require(c.equals(Command.action(c.kind(), c.actorId())));
+            return;
+        }
+        if (c.kind() == Kind.RECOVER_DROPPED_ITEM) {
+            uuid(c.actorId()); uuid(c.itemId());
+            require(Command.recoverDroppedItem(c.actorId(), c.itemId()).equals(c));
+            return;
+        }
         if (Schema2CombatHandoffRules.handles(c.kind())) {
             require(Schema2CombatHandoffRules.validCommand(c));
             if (c.actorId() != null) uuid(c.actorId());
@@ -1314,7 +1367,7 @@ public final class Schema2CombatHistory {
                 &&(start?c.deployments().size()>=2&&c.deployments().size()<=MAX_CHARACTER_MEMBERS&&c.deployments().size()+c.monsterDeployments().size()<=MAX_COMBATANTS:c.deployments().isEmpty()&&c.monsterDeployments().isEmpty())
                 &&(start||reenter||c.tieBreakOrder().isEmpty())&&(c.flowKey()!=null)==(reaction||continuation)
                 &&(c.leafKey()!=null)==(reaction||continuation)&&(reaction?c.windowKey()!=null:continuation?c.kind()==Kind.CONTINUE_FLOW||c.windowKey()!=null:c.windowKey()==null)&&(c.opportunityKey()!=null)==reaction
-                &&(c.kind()==Kind.EXPLORATION_ADVANCE_TIME?c.seconds()>=1&&c.seconds()<=60:c.seconds()==0));
+                &&(c.kind()==Kind.EXPLORATION_ADVANCE_TIME?c.seconds()>=1&&c.seconds()<=Schema2CombatTimeRules.MAX_EXPLORATION_SECONDS:c.seconds()==0));
         for(UUID id:Arrays.asList(c.actorId(),c.targetId(),c.itemId(),c.flowKey(),c.leafKey(),c.windowKey(),c.opportunityKey(),c.readyKey(),c.zoneKey()))if(id!=null)uuid(id);
         require((c.breathInput()!=null)==(c.kind()==Kind.MONSTER_BREATH));
         require((c.monsterRestInput()!=null)==(c.kind()==Kind.BEGIN_MONSTER_REST||c.kind()==Kind.COMPLETE_MONSTER_REST));

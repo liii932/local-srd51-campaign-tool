@@ -21,8 +21,8 @@
 | `STORAGE_UNAVAILABLE` | 实际运行身份、权限、可用文件系统及应用资源 |
 | `STORAGE_ROOT_IN_USE` | 私有根已有独占所有者 |
 
-受管根须在 Git、WAR 和展开应用外。应用分开管理 `runs/`、`saves/` 和
-`rule-library/`，持有整个根的实例锁，运行目录另持独占锁。受管路径及祖先须避开
+受管根须在 Git、WAR 和展开应用外。应用分开管理 `runs/`、`saves/`、本机保存标签
+`save-metadata/` 和 `rule-library/`，持有整个根的实例锁，运行目录另持独占锁。受管路径及祖先须避开
 符号链接和 Windows reparse point。
 
 | 平台 | 私有权限与本地文件系统 | 落盘边界 |

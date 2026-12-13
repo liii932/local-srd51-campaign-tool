@@ -53,7 +53,7 @@ public final class HostStorageServlet extends HttpServlet {
             "S2_COMBAT_CHARACTER_NOT_FOUND", "S2_COMBAT_NOT_CURRENT_TURN", "S2_COMBAT_OUT_OF_RANGE",
             "S2_COMBAT_OUT_OF_REACH", "S2_COMBAT_REQUIRED", "S2_COMBAT_TARGET", "S2_COMBAT_TARGET_UNKNOWN",
             "S2_COMBAT_TOTAL_COVER", "S2_COMBAT_WEAPON_NOT_PREPARED", "S2_HEALTH_DEAD", "S2_MONSTER_ACTION_UNSUPPORTED");
-    private record StateResponse(CampaignStorageService.Status storage, List<CampaignStorageService.SavedCampaign> savedCampaigns,
+    private record StateResponse(CampaignStorageService.HostState host,
             CampaignStorageService.CampaignView campaign, Object result) { }
 
     @Override protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -357,17 +357,23 @@ public final class HostStorageServlet extends HttpServlet {
             CampaignStorageService.CampaignView campaign = null;
             if ("ACTIVE".equals(storage.state()))
                 campaign = result instanceof CampaignStorageService.CampaignView accepted ? accepted : service.current();
-            return new StateResponse(storage, host.savedCampaigns(), campaign, result);
+            return new StateResponse(host, campaign, result);
         }
     }
 
     private static void writeState(HttpServletRequest request, HttpServletResponse response, StateResponse state) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("status", "OK");
-        JsonObject storage = JSON.toJsonTree(state.storage()).getAsJsonObject();
-        storage.addProperty("epoch", Long.toString(state.storage().epoch()));
+        var host = state.host();
+        JsonObject storage = JSON.toJsonTree(host.status()).getAsJsonObject();
+        storage.addProperty("epoch", Long.toString(host.status().epoch()));
+        storage.addProperty("lastSavedFileKey", host.lastSavedFileKey());
+        storage.addProperty("lastSavedFileAvailable", host.lastSavedFileAvailable());
+        storage.addProperty("sourceFileKey", host.sourceFileKey());
+        storage.addProperty("sourceEventTail", host.sourceEventTail());
+        storage.addProperty("runSavedFileKey", host.runSavedFileKey());
         body.add("storage", storage);
-        body.add("savedCampaigns", JSON.toJsonTree(state.savedCampaigns()));
+        body.add("savedCampaigns", JSON.toJsonTree(host.savedCampaigns()));
         var current = state.campaign();
         if (current != null) {
             JsonObject campaign = new JsonObject();

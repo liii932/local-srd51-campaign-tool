@@ -45,6 +45,22 @@ class PlayerSculptSpellCandidateTest {
                             rules.rule("adventure.spell", "spell.disguise_self")), game.card(wizard).spellbook().prepared())));
             game.startBattle("隔墙锥形", List.of(new Deployment(wizard, new Position(3, 3), 0),
                     new Deployment(ally, new Position(5, 3), 1)), 20, 1);
+            Actor castingPlayer = Actor.player(member, wizard);
+            var directional = Command.cast(wizard, new CastInput(casting, burning, List.of(), null, 1, null, 0));
+            assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class, () ->
+                    CampaignParticipationCommands.requireExecutionPermission(game.state(), "combat-command",
+                            game.combatInput(directional), castingPlayer)).code());
+            assertTrue(PlayerCandidateFactory.candidates(game.access(), member).stream()
+                    .noneMatch(candidate -> candidate.label().contains("燃烧之手")));
+            var share = new JsonObject();
+            share.add("shareId", com.google.gson.JsonNull.INSTANCE);
+            share.addProperty("shareVersion", "0");
+            share.addProperty("kind", "SCENE");
+            share.addProperty("subjectId", game.battle().combatId().toString());
+            share.addProperty("active", true);
+            share.add("audience", CampaignDomainCodec.toJson(new CampaignParticipationData.Audience(
+                    CampaignParticipationData.AudienceKind.SPECIFIC, List.of(member))));
+            CampaignSpaceFixtures.command(game.service, "share-set", share);
             assertEquals(List.of(ally), eastCast(game, member).sculptTargets().stream()
                     .map(PlayerCandidateFactory.SculptTarget::id).toList());
 
@@ -52,7 +68,6 @@ class PlayerSculptSpellCandidateTest {
             var allowed = eastCast(game, member);
             assertTrue(allowed.sculptTargets().isEmpty());
             var protectedCast = Command.cast(wizard, new CastInput(casting, burning, List.of(), null, 1, null, 0, List.of(ally)));
-            Actor castingPlayer = Actor.player(member, wizard);
             assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class, () ->
                     CampaignParticipationCommands.requireExecutionPermission(game.state(), "combat-command", game.combatInput(protectedCast), castingPlayer)).code());
 

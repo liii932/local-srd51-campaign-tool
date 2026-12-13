@@ -5,6 +5,7 @@ import com.dndtool.service.Schema2CharacterRuntime;
 
 import com.dndtool.service.Schema2CombatState;
 import com.google.gson.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.*;
@@ -135,6 +136,7 @@ class PlayerParticipationAcceptanceTest {
             Seat player = f.approve("玩家"); f.assign(pc, player.member); f.takeover(player);
             PlayerSpaceFixture.beginBattle(f.storage, pc, hidden);
             f.combat(f.battle(), Command.action(Kind.END_COMBAT, f.battle().activeActor()));
+            f.share(ShareKind.SCENE, f.battle().combatId(), true, player.member);
             var permission = object("characterId", pc.toString(), "permissionVersion", "0", "sceneId", f.battle().combatId().toString());
             permission.addProperty("active", true);
             JsonArray actions = new JsonArray(); actions.add("EXPLORATION_MOVE"); permission.add("actions", actions);
@@ -153,6 +155,380 @@ class PlayerParticipationAcceptanceTest {
             assertEquals("PLAYER_VIEW_EXPIRED", assertThrows(PlayerGatewayException.class, () -> f.post(player, "command", command)).code());
             assertEquals(before.snapshot(), f.storage.accessSnapshot().snapshot());
         }
+    }
+
+    @Test void preplacedFutureScenesStayPrivateThroughTravelAndPortableReopen() throws Exception {
+        BundledRuleTestProcess.runPackagedRules(temporary, PreplacedSceneProbe.class, temporary.toString());
+    }
+
+    public static final class PreplacedSceneProbe {
+        public static void main(String[] args) throws Exception {
+            var test = new PlayerParticipationAcceptanceTest();
+            test.temporary = Path.of(args[0]);
+            var valley = test.exercisePreplacedScenes("valley", "Private valley", "Red watcher", new Position(3, 2), true);
+            var ridge = test.exercisePreplacedScenes("ridge", "Private ridge", "Blue guardian", new Position(7, 6), false);
+            assertEquals(valley, ridge);
+        }
+    }
+
+    private List<JsonObject> exercisePreplacedScenes(String store, String futureName, String wolfName, Position wolfCell,
+            boolean travel) throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture(new CampaignStorageService(temporary.resolve(store), boundary -> { }, dice),
+                preplacedPack(futureName, wolfName, wolfCell))) {
+            assertTrue(f.state().participation().members().isEmpty());
+            assertTrue(f.state().participation().shares().isEmpty());
+            var characters = f.state().characters();
+            UUID firstPc = characters.stream().filter(card -> card.name().equals("First fighter")).findFirst().orElseThrow().id();
+            UUID secondPc = characters.stream().filter(card -> card.name().equals("Second fighter")).findFirst().orElseThrow().id();
+            UUID start = f.focusedBattle().combatId();
+            var future = f.state().space().scenes().stream().filter(scene -> scene.name().equals(futureName)).findFirst().orElseThrow();
+            UUID wolf = f.state().space().monsters().getFirst().id();
+            Seat first = f.approve("甲"), second = f.approve("乙");
+            f.assign(firstPc, first.member);
+            f.assign(secondPc, second.member);
+            f.share(ShareKind.SCENE, start, true, first.member, second.member);
+            f.allowExplorationMove(firstPc, start);
+            f.allowExplorationMove(secondPc, start);
+            f.takeover(first);
+            f.takeover(second);
+            var firstView = f.view(first);
+            var secondView = f.view(second);
+            var firstRoute = option(firstView, "规划探索移动路线");
+            var staleOpening = f.command(first, firstRoute);
+            var hiddenScene = staleOpening.deepCopy();
+            hiddenScene.addProperty("candidateId", future.id().toString());
+            assertStale(f, first, hiddenScene);
+            var hiddenMonster = f.command(second, option(secondView, "规划探索移动路线"));
+            hiddenMonster.addProperty("candidateId", wolf.toString());
+            var beforeRejection = f.storage.accessSnapshot();
+            var privateError = assertThrows(PlayerGatewayException.class, () -> f.post(second, "command", hiddenMonster));
+            assertEquals(409, privateError.status());
+            assertEquals("PLAYER_VIEW_EXPIRED", privateError.getMessage());
+            assertEquals(beforeRejection, f.storage.accessSnapshot());
+            for (var scopedView : List.of(firstView, secondView))
+                assertAbsent(scopedView, future.id(), futureName, wolf, wolfName, "Closed vault", wolfCell.x() + ", " + wolfCell.y());
+            var beforeTravel = List.of(comparableSceneView(firstView), comparableSceneView(secondView));
+            if (!travel) return beforeTravel;
+
+            var leave = object();
+            leave.add("subjects", selectors(f.state(), firstPc, secondPc));
+            f.send("scene-leave", leave);
+            var route = object("targetNodeId", future.nodeId().toString(), "minutes", "10", "adjudication", "沿小径转场");
+            route.add("subjects", selectors(f.state(), firstPc, secondPc));
+            f.send("travel", route);
+            f.enterScene(future.id(), List.of(new Deployment(firstPc, new Position(2, 2), 0),
+                    new Deployment(secondPc, new Position(2, 3), 0)));
+            assertStale(f, first, staleOpening);
+            assertEquals(first.member, f.state().participation().controller(firstPc));
+            assertEquals(second.member, f.state().participation().controller(secondPc));
+            assertFalse(CampaignParticipationCommands.permitted(f.state(), firstPc, "EXPLORATION_MOVE"));
+            assertFalse(CampaignParticipationCommands.permitted(f.state(), secondPc, "EXPLORATION_MOVE"));
+            f.allowExplorationMove(firstPc, future.id());
+            firstView = f.view(first);
+            assertAbsent(firstView, future.id(), futureName, wolf, wolfName, "2, 2", "规划探索移动路线");
+            assertEquals(List.of("Shared trail"), sharedSceneNames(firstView));
+            assertFalse(firstView.getAsJsonObject("shared").getAsJsonArray("scenes").get(0).getAsJsonObject()
+                    .get("focused").getAsBoolean());
+            assertForbiddenUnsharedRoute(f, first, firstPc);
+
+            f.share(ShareKind.SCENE, future.id(), true, first.member, second.member);
+            firstView = f.view(first);
+            secondView = f.view(second);
+            assertEquals(Set.of("Shared trail", futureName), Set.copyOf(sharedSceneNames(firstView)));
+            assertAbsent(firstView, wolf, wolfName);
+            assertAbsent(secondView, wolf, wolfName);
+            var previouslyShared = f.command(first, option(firstView, "规划探索移动路线"));
+            f.share(ShareKind.SCENE, future.id(), false, first.member, second.member);
+            assertStale(f, first, previouslyShared);
+            assertAbsent(f.view(first), futureName, wolfName, "规划探索移动路线");
+            f.share(ShareKind.SCENE, future.id(), true, first.member, second.member);
+            f.share(ShareKind.MONSTER, wolf, true, first.member);
+            assertMonsterPosition(f.view(first), futureName, wolfName, wolfCell, false);
+            assertAbsent(f.view(second), wolf, wolfName);
+
+            var freshMove = f.command(first, option(f.view(first), "规划探索移动路线"));
+            freshMove.add("route", JsonParser.parseString("[{\"x\":2,\"y\":1}]"));
+            assertReceipt("ACCEPTED", f.post(first, "command", freshMove));
+            assertEquals(new Position(2, 1), CampaignSpaceCommands.position(f.state(), firstPc).grid());
+            f.clock.advanceSeconds(10);
+            dice.add(20, 20, 20);
+            f.combat(f.focusedBattle(), Command.reenter(firstPc, List.of(firstPc, secondPc, wolf)));
+            assertFalse(CampaignParticipationCommands.permitted(f.state(), firstPc, "EXPLORATION_MOVE"));
+            advanceFocusedTo(f, firstPc);
+            f.combat(f.focusedBattle(), Command.action(Kind.BEGIN_ATTACK, firstPc));
+            assertTrue(attackLabels(f.view(first)).stream().anyMatch(label -> label.contains(wolfName)));
+            advanceFocusedTo(f, secondPc);
+            f.combat(f.focusedBattle(), Command.action(Kind.BEGIN_ATTACK, secondPc));
+            assertAbsent(f.view(second), wolf, wolfName);
+            f.combat(f.focusedBattle(), Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            assertFalse(CampaignParticipationCommands.permitted(f.state(), firstPc, "EXPLORATION_MOVE"));
+            assertFalse(labels(f.view(first)).contains("规划探索移动路线"));
+            f.allowExplorationMove(firstPc, future.id());
+            f.option(first, "规划探索移动路线");
+            f.combat(f.focusedBattle(), Command.setObservationCell(new ObservationCellInput(wolfCell, true, true, Cover.HALF)));
+            assertMonsterPosition(f.view(first), futureName, wolfName, wolfCell, true);
+            assertAbsent(f.view(second), wolf, wolfName);
+            var firstBeforeSave = comparableSceneView(f.view(first));
+            var secondBeforeSave = comparableSceneView(f.view(second));
+            var before = f.storage.accessSnapshot();
+            String file = f.storage.end(uuid(), before.epoch(), before.revision()).fileKey();
+            f.storage.open(file);
+            assertEquals(before.snapshot(), f.storage.accessSnapshot().snapshot());
+            assertEquals("PLAYER_SESSION_REQUIRED", assertThrows(PlayerGatewayException.class, () -> f.read(first)).code());
+            assertEquals("PLAYER_SESSION_REQUIRED", assertThrows(PlayerGatewayException.class, () -> f.read(second)).code());
+            f.invitation = f.host("invite", object()).get("invitation").getAsString();
+            var anonymous = f.gateway.read(null, null, true);
+            assertEquals("PLAYER_DEVICE_REAPPROVAL_REQUIRED", assertThrows(PlayerGatewayException.class,
+                    () -> f.gateway.post(anonymous.sessionToken(), csrf(anonymous), null, "resume", object(), first.device)).code());
+            var reopenedFirst = f.approve("核对甲", first.member);
+            var reopenedSecond = f.approve("核对乙", second.member);
+            assertEquals(firstBeforeSave, comparableSceneView(f.view(reopenedFirst)));
+            assertEquals(secondBeforeSave, comparableSceneView(f.view(reopenedSecond)));
+            assertAbsent(f.view(reopenedFirst), "Closed vault");
+            assertAbsent(f.view(reopenedSecond), "Closed vault");
+            assertTrue(dice.isEmpty());
+            return beforeTravel;
+        }
+    }
+
+    @Test void departureObservationsAndRetellingsRespectEachMomentAndSave() throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture("departure-clues", dice)) {
+            UUID scout = f.character("先离开的斥候", "PC"), watcher = f.character("留下的观察者", "PC");
+            UUID world = PlayerSpaceFixture.placeAtWorld(f.storage, scout, watcher);
+            UUID wolf = f.wolf("离场前的狼"), scene = f.createScene(world);
+            Seat first = f.approve("斥候席"), second = f.approve("守望席"), late = f.approve("迟到席");
+            f.assign(scout, first.member); f.assign(watcher, second.member);
+            f.share(ShareKind.SCENE, scene, true, first.member, second.member, late.member);
+            f.share(ShareKind.MONSTER, wolf, true, first.member, second.member);
+            f.enterScene(scene, List.of(new Deployment(scout, new Position(1, 1), 0),
+                    new Deployment(watcher, new Position(1, 3), 0), new Deployment(wolf, new Position(4, 2), 1)));
+            f.send("note", object("text", "只给主持人的调查难度"));
+            var checkpoint = f.storage.accessSnapshot();
+            String earlyFile = f.storage.save(uuid(), checkpoint.epoch(), checkpoint.revision()).fileKey();
+
+            leaveExploration(f, scout);
+            UUID departure = lastRoot(f).operationId();
+            var firstClues = sceneClues(f.view(first), "observations");
+            assertEquals(1, firstClues.size());
+            assertEquals("4, 2", firstClues.get(0).getAsJsonObject().get("position").getAsString());
+            assertNull(sceneClues(f.view(second), "observations"));
+            assertFalse(sharedScene(f.view(first)).get("focused").getAsBoolean());
+            assertTrue(labels(f.view(first)).isEmpty());
+
+            PlayerSpaceFixture.focus(f.storage, CampaignSpaceData.Ref.scene(scene));
+            dice.add(20, 1);
+            f.combat(f.battle(), Command.reenter(watcher, List.of(watcher, wolf)));
+            advanceFocusedTo(f, wolf);
+            f.combat(f.battle(), Command.move(wolf, List.of(new Position(5, 2))));
+            assertTrue(com.dndtool.service.Schema2ObservationRules.visible(f.battle(), watcher, wolf));
+            setObservationCell(f, new Position(5, 2), true, true, Cover.TOTAL);
+            assertFalse(com.dndtool.service.Schema2ObservationRules.visible(f.battle(), watcher, wolf));
+            f.share(ShareKind.MONSTER, wolf, true, first.member, second.member, late.member);
+            f.assign(watcher, late.member);
+            f.combat(f.battle(), Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            leaveExploration(f, wolf);
+            assertEquals(firstClues, sceneClues(f.view(first), "observations"));
+            assertEquals("5, 2", sceneClues(f.view(second), "observations").get(0).getAsJsonObject().get("position").getAsString());
+            assertNull(sceneClues(f.view(late), "observations"));
+            assertAbsent(f.view(late), wolf, "离场前的狼", "4, 2", "5, 2", "只给主持人的调查难度");
+
+            var payload = object("departureId", uuid(), "monsterId", wolf.toString(), "text", "曾看到一匹狼守在旧路口。");
+            var recipients = new JsonArray(); recipients.add(late.member.toString());
+            payload.add("memberIds", recipients);
+            var beforeRetelling = f.storage.accessSnapshot();
+            assertEquals("CLUE_SOURCE_INVALID", assertThrows(StorageException.class,
+                    () -> f.host("retell-clue", object("payload", payload.toString()))).code());
+            assertEquals(beforeRetelling, f.storage.accessSnapshot());
+            payload.addProperty("departureId", departure.toString());
+            f.host("retell-clue", object("payload", payload.toString()));
+            UUID clueId = lastRoot(f).operationId();
+            assertEquals(beforeRetelling.snapshot().history().size() + 1, f.state().roots().size());
+            assertEquals(beforeRetelling.snapshot().domains().positions(), f.state().positions());
+            assertNull(sceneClues(f.view(first), "retellings"));
+            assertNull(sceneClues(f.view(second), "retellings"));
+            assertEquals(payload.get("text"), sceneClues(f.view(late), "retellings").get(0));
+            f.share(ShareKind.LOG, clueId, true, first.member);
+            assertAbsent(f.view(first), payload.get("text").getAsString(), "只给主持人的调查难度");
+            assertAbsent(f.view(late), "4, 2", "5, 2", "只给主持人的调查难度", departure, wolf);
+            var afterReads = f.storage.accessSnapshot();
+            finishAndOpen(f);
+            assertEquals(afterReads.snapshot(), f.storage.accessSnapshot().snapshot());
+            f.invitation = f.host("invite", object()).get("invitation").getAsString();
+            Seat freshFirst = f.approve("重新核对斥候", first.member), freshLate = f.approve("重新核对迟到者", late.member);
+            assertEquals(firstClues, sceneClues(f.view(freshFirst), "observations"));
+            assertEquals(payload.get("text"), sceneClues(f.view(freshLate), "retellings").get(0));
+
+            f.share(ShareKind.MONSTER, wolf, false, first.member, second.member, late.member);
+            assertNull(sceneClues(f.view(freshFirst), "observations"));
+            assertNull(sceneClues(f.view(freshLate), "retellings"));
+            f.share(ShareKind.MONSTER, wolf, true, first.member, second.member, late.member);
+            f.host("withdraw-clue", object("payload", object("clueId", clueId.toString()).toString()));
+            assertNull(sceneClues(f.view(freshLate), "retellings"));
+            f.share(ShareKind.SCENE, scene, false, first.member, second.member, late.member);
+            assertTrue(sharedSceneNames(f.view(freshFirst)).isEmpty());
+            var current = f.storage.accessSnapshot();
+            f.storage.end(uuid(), current.epoch(), current.revision());
+            f.storage.open(earlyFile);
+            f.invitation = f.host("invite", object()).get("invitation").getAsString();
+            Seat restoredFirst = f.approve("旧检查点斥候", first.member);
+            assertNull(sceneClues(f.view(restoredFirst), "observations"));
+            assertNull(sceneClues(f.view(f.approve("旧检查点迟到者", late.member)), "retellings"));
+            leaveExploration(f, scout);
+            PlayerSpaceFixture.focus(f.storage, CampaignSpaceData.Ref.scene(scene));
+            leaveExploration(f, wolf);
+            f.enterScene(scene, List.of(new Deployment(scout, new Position(1, 1), 0), new Deployment(wolf, new Position(6, 2), 1)));
+            assertEquals(firstClues, sceneClues(f.view(restoredFirst), "observations"));
+            leaveExploration(f, scout);
+            var revisited = sceneClues(f.view(restoredFirst), "observations");
+            assertEquals(List.of("6, 2", "4, 2"), revisited.asList().stream()
+                    .map(row -> row.getAsJsonObject().get("position").getAsString()).toList());
+            PlayerSpaceFixture.focus(f.storage, CampaignSpaceData.Ref.scene(scene));
+            setObservationCell(f, new Position(6, 2), true, true, Cover.TOTAL);
+            PlayerSpaceFixture.focus(f.storage, CampaignSpaceData.Ref.world(world));
+            f.enterScene(scene, List.of(new Deployment(scout, new Position(1, 1), 0)));
+            assertFalse(com.dndtool.service.Schema2ObservationRules.visible(f.battle(), scout, wolf));
+            var obscuredView = f.view(restoredFirst);
+            assertEquals(revisited, sceneClues(obscuredView, "observations"));
+            assertTrue(sharedScene(obscuredView).getAsJsonArray("participants").asList().stream()
+                    .map(JsonElement::getAsJsonObject).noneMatch(row -> row.get("name").getAsString().equals("离场前的狼")));
+            leaveExploration(f, scout);
+            assertEquals(revisited, sceneClues(f.view(restoredFirst), "observations"));
+            assertTrue(dice.isEmpty());
+        }
+    }
+
+    private static void leaveExploration(Fixture f, UUID... subjects) {
+        var input = object();
+        input.add("subjects", selectors(f.state(), subjects));
+        f.send("scene-leave", input);
+    }
+
+    @Test void departureKeepsTheAuthorizedConditionAndCaptureAfterNaturalRecovery() throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture("captive-clues", dice)) {
+            UUID fighter = f.character("离场的战士", "PC"), watcher = f.character("看押的盟友", "PC");
+            UUID sword = f.acquire(fighter, "item.longsword");
+            f.equip(fighter, sword, "MAIN_HAND");
+            UUID world = PlayerSpaceFixture.placeAtWorld(f.storage, fighter, watcher);
+            UUID captive = f.monster("地精俘虏", "monster.goblin"), scene = f.createScene(world);
+            Seat first = f.approve("离场观察席"), second = f.approve("看押观察席");
+            f.assign(fighter, first.member); f.assign(watcher, second.member);
+            f.share(ShareKind.SCENE, scene, true, first.member, second.member);
+            f.share(ShareKind.MONSTER, captive, true, first.member, second.member);
+            dice.add(20, 1, 1);
+            f.enterBattle(scene, List.of(new Deployment(fighter, new Position(2, 2), 0),
+                    new Deployment(watcher, new Position(5, 5), 0), new Deployment(captive, new Position(2, 1), 1)));
+            f.combat(f.battle(), Command.action(Kind.BEGIN_ATTACK, fighter));
+            dice.add(18, 8);
+            f.combat(f.battle(), Command.attack(fighter, captive, sword));
+            var pending = f.battle().activeFlow();
+            dice.add(2);
+            f.combat(f.battle(), Command.knockout(Kind.KNOCK_OUT, fighter, pending.flowKey(), pending.leafFrameKey()));
+            f.combat(f.battle(), Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            f.combat(f.battle(), Command.action(Kind.EXPLORATION_CAPTURE_MONSTER, captive));
+            assertTrue(dice.isEmpty());
+            assertTrue(f.monster(captive).captured());
+            assertEquals(0, f.monster(captive).hitPoints());
+            var sceneRef = CampaignSpaceData.Ref.scene(scene);
+            long recovery = f.monster(captive).stableRecoverySecond();
+            leaveExploration(f, fighter);
+            var observation = sceneClues(f.view(first), "observations").get(0).getAsJsonObject();
+            assertEquals("STABLE", observation.get("condition").getAsString());
+            assertTrue(observation.get("captured").getAsBoolean());
+            assertEquals("2, 1", observation.get("position").getAsString());
+
+            PlayerSpaceFixture.focus(f.storage, sceneRef);
+            f.combat(f.battle(), Command.advanceTime(watcher, Math.toIntExact(recovery - f.state().space().clock(sceneRef).second())));
+            var awake = participants(f.view(second)).asList().stream().map(JsonElement::getAsJsonObject)
+                    .filter(row -> row.get("name").getAsString().equals("地精俘虏")).findFirst().orElseThrow();
+            assertTrue(awake.get("captured").getAsBoolean());
+            assertFalse(awake.has("condition"));
+            assertEquals(observation, sceneClues(f.view(first), "observations").get(0));
+            finishAndOpen(f);
+            f.invitation = f.host("invite", object()).get("invitation").getAsString();
+            assertEquals(observation, sceneClues(f.view(f.approve("重开观察席", first.member)), "observations").get(0));
+        }
+    }
+
+    private static JsonObject sharedScene(JsonObject view) {
+        return view.getAsJsonObject("shared").getAsJsonArray("scenes").get(0).getAsJsonObject();
+    }
+
+    private static JsonArray sceneClues(JsonObject view, String key) {
+        return sharedScene(view).getAsJsonArray(key);
+    }
+
+    private static byte[] preplacedPack(String futureName, String wolfName, Position wolfCell) {
+        return """
+                {"format":2,"name":"Travel test",
+                 "nodes":[{"key":"west","name":"West edge"},{"key":"east","name":"East edge"}],
+                 "links":[{"from":"west","to":"east"}],
+                 "openingScene":"start",
+                 "scenes":[{"key":"start","name":"Shared trail","node":"west","width":8,"height":8},
+                           {"key":"future","name":"%s","node":"east","width":9,"height":9},
+                           {"key":"vault","name":"Closed vault","node":"east","width":4,"height":4}],
+                 "characters":[{"name":"First fighter","classKey":"fighter","backgroundKey":"acolyte","scene":"start","x":1,"y":2},
+                               {"name":"Second fighter","classKey":"fighter","backgroundKey":"acolyte","scene":"start","x":1,"y":4}],
+                 "monsters":[{"name":"%s","ruleKey":"monster.wolf","scene":"future","x":%d,"y":%d}]}
+                """.formatted(futureName, wolfName, wolfCell.x(), wolfCell.y()).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static JsonArray selectors(CampaignDomainData.State state, UUID... selected) {
+        var subjects = new JsonArray();
+        for (UUID id : selected) subjects.add(object("id", id.toString(),
+                "version", Long.toString(CampaignSpaceCommands.position(state, id).version())));
+        return subjects;
+    }
+
+    private static void advanceFocusedTo(Fixture f, UUID actor) {
+        int remaining = f.focusedBattle().initiative().size();
+        while (!actor.equals(f.focusedBattle().activeActor()) && remaining-- > 0) {
+            var battle = f.focusedBattle();
+            f.combat(battle, Command.action(Kind.END_TURN, battle.activeActor()));
+        }
+        assertEquals(actor, f.focusedBattle().activeActor());
+    }
+
+    private static void assertForbiddenUnsharedRoute(Fixture f, Seat seat, UUID pc) {
+        var before = f.storage.accessSnapshot();
+        var command = Command.exploreMove(pc, List.of(new Position(2, 1)));
+        assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class, () ->
+                f.storage.domainCommand(uuid(), before.epoch(), before.revision(), "combat-command",
+                        combatInput(before, command), Actor.player(seat.member, pc), current -> { })).code());
+        assertEquals(before, f.storage.accessSnapshot());
+    }
+
+    private static JsonObject comparableSceneView(JsonObject view) {
+        var comparable = view.deepCopy();
+        comparable.getAsJsonArray("cards").forEach(value -> {
+            var card = value.getAsJsonObject();
+            card.remove("id");
+            // Instance IDs determine the archive's equipment order and differ between new campaigns.
+            card.getAsJsonArray("equipment").asList().sort(Comparator.comparing(JsonElement::toString));
+        });
+        comparable.getAsJsonArray("candidates").forEach(value -> {
+            var candidate = value.getAsJsonObject();
+            for (String token : List.of("id", "characterId", "precondition", "receiptKey")) candidate.remove(token);
+        });
+        return comparable;
+    }
+
+    private static List<String> sharedSceneNames(JsonObject view) {
+        return view.getAsJsonObject("shared").getAsJsonArray("scenes").asList().stream()
+                .map(scene -> scene.getAsJsonObject().get("name").getAsString()).toList();
+    }
+
+    private static void assertMonsterPosition(JsonObject view, String sceneName, String monsterName, Position cell,
+            boolean lastKnown) {
+        var shared = view.getAsJsonObject("shared").getAsJsonArray("scenes").asList().stream()
+                .map(JsonElement::getAsJsonObject).filter(scene -> scene.get("name").getAsString().equals(sceneName))
+                .findFirst().orElseThrow();
+        var monster = shared.getAsJsonArray("participants").asList().stream().map(JsonElement::getAsJsonObject)
+                .filter(subject -> subject.get("name").getAsString().equals(monsterName)).findFirst().orElseThrow();
+        assertEquals(cell.x() + ", " + cell.y(), monster.get("position").getAsString());
+        assertEquals(lastKnown, monster.has("lastKnown") && monster.get("lastKnown").getAsBoolean());
     }
 
     @Test void receiptClosureCannotClearAnUnknownCommit() throws Exception {
@@ -300,6 +676,7 @@ class PlayerParticipationAcceptanceTest {
             Seat player = f.approve("玩家"); f.assign(pc, player.member);
             PlayerSpaceFixture.beginBattle(f.storage, pc, npc);
             Battle battle = f.battle(); if (battle.activeActor().equals(npc)) f.combat(battle, Command.action(Kind.END_TURN, npc));
+            f.share(ShareKind.SCENE, battle.combatId(), true, player.member);
             f.takeover(player);
             JsonObject movement = f.command(player, f.option(player, "向西移动一格"));
             JsonObject accepted = f.post(player, "command", movement).body();
@@ -464,6 +841,13 @@ class PlayerParticipationAcceptanceTest {
             assertAbsent(otherRestoredView, wolf, REVEALED_WOLF, hidden, HIDDEN_WOLF, namesake, fighter, FIGHTER);
             assertReceipt("UNVERIFIED", f.post(firstRestored, "receipt", receiptIdentity(waitingStrike.command())));
             assertReceipt("UNVERIFIED", f.post(firstRestored, "receipt", receiptIdentity(drop.command())));
+            f.combat(f.battle(), Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            leaveExploration(f, fighter);
+            var rememberedWolf = sceneClues(f.view(firstRestored), "observations").asList().stream()
+                    .map(JsonElement::getAsJsonObject).filter(row -> row.get("position").getAsString().equals("2, 1"))
+                    .findFirst().orElseThrow();
+            assertEquals("DEAD", rememberedWolf.get("condition").getAsString());
+            assertAbsent(f.view(secondRestored), REVEALED_WOLF, "DEAD");
         }
     }
 
@@ -939,6 +1323,81 @@ class PlayerParticipationAcceptanceTest {
                 assertEquals(attached.snapshot(), restarted.accessSnapshot().snapshot());
             }
         }
+    }
+
+    @Test void ceasefireEndsPlayerDodgeAndDexteritySaveAdvantageAcrossReopen() throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture("ceasefire-dodge", dice)) {
+            UUID fighter = f.character("闪避的战士", "PC");
+            UUID wizard = f.character("验证豁免的法师", "NPC", "wizard");
+            var casting = f.rules.rule("character.wizard_spellcasting", "spellcasting.wizard");
+            var burningHands = f.rules.rule("adventure.spell", "spell.burning_hands");
+            f.characterCommand(wizard, Schema2CharacterRuntime.Command.spellbook("SPELLBOOK_INITIALIZED",
+                    new Schema2CharacterRuntime.SpellbookInput(casting, f.rules.initialWizardBook(), f.rules.initialWizardPrepared())));
+            UUID world = PlayerSpaceFixture.placeAtWorld(f.storage, fighter, wizard);
+            UUID scene = f.createScene(world);
+            dice.add(20, 1);
+            f.enterBattle(scene, List.of(new Deployment(fighter, new Position(2, 2), 0),
+                    new Deployment(wizard, new Position(1, 2), 1)));
+            Seat owner = f.approve("战士玩家");
+            f.assign(fighter, owner.member);
+            f.share(ShareKind.SCENE, scene, true, owner.member);
+            f.takeover(owner);
+            assertReceipt("ACCEPTED", f.post(owner, "command", f.command(owner, f.option(owner, "闪避"))));
+            f.endTurn();
+            assertEquals(wizard, f.battle().activeActor());
+            assertTrue(f.actor(fighter).dodging());
+            assertTrue(hasDodgeEffect(f.view(owner)));
+
+            var cast = Command.cast(wizard, new CastInput(casting, burningHands, List.of(), null, 1, null, 0));
+            var dodgedSave = burningHandsSave(f, dice, cast, wizard, 1, 20);
+            assertTrue(dodgedSave.advantage());
+            assertEquals(1, dodgedSave.firstD20());
+            assertEquals(20, dodgedSave.secondD20());
+            assertTrue(dodgedSave.success());
+            long before = f.state().space().clock(CampaignSpaceData.Ref.scene(scene)).second();
+            f.combat(f.battle(), Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            assertEquals(Status.EXPLORATION, f.battle().status());
+            assertTrue(f.battle().combatants().stream().noneMatch(Combatant::dodging));
+            assertFalse(hasDodgeEffect(f.view(owner)));
+            rejectCombat(f, cast, null, "DOMAIN_REJECTED", "S2_SPELL_AREA_SCENE");
+            f.combat(f.battle(), Command.advanceTime(fighter, 6));
+            assertEquals(before + 12, f.state().space().clock(CampaignSpaceData.Ref.scene(scene)).second());
+            assertFalse(hasDodgeEffect(f.view(owner)));
+
+            finishAndOpen(f);
+            f.invitation = f.host("invite", object()).get("invitation").getAsString();
+            var restored = f.approve("重开的战士玩家", owner.member);
+            assertEquals(Status.EXPLORATION, f.battle().status());
+            assertTrue(f.battle().combatants().stream().noneMatch(Combatant::dodging));
+            assertFalse(hasDodgeEffect(f.view(restored)));
+
+            dice.add(1, 20);
+            f.combat(f.battle(), Command.reenter(fighter, List.of(fighter, wizard)));
+            assertEquals(wizard, f.battle().activeActor());
+            assertFalse(hasDodgeEffect(f.view(restored)));
+            var freshSave = burningHandsSave(f, dice, cast, wizard, 20);
+            assertFalse(freshSave.advantage());
+            assertEquals(20, freshSave.firstD20());
+            assertNull(freshSave.secondD20());
+            assertTrue(freshSave.success());
+            assertTrue(dice.isEmpty());
+        }
+    }
+
+    private static boolean hasDodgeEffect(JsonObject view) {
+        return view.getAsJsonArray("cards").get(0).getAsJsonObject().getAsJsonArray("effects").asList().stream()
+                .anyMatch(effect -> effect.getAsJsonObject().get("label").getAsString().equals("闪避"));
+    }
+
+    private static BatchCheck burningHandsSave(Fixture fixture, ScriptedDice dice, Command cast, UUID wizard,
+            Integer... saves) {
+        dice.add(1, 1, 1);
+        fixture.combat(fixture.battle(), cast);
+        var pending = fixture.battle().activeFlow();
+        dice.add(saves);
+        fixture.combat(fixture.battle(), Command.continueBreath(wizard, pending.flowKey(), pending.leafFrameKey()));
+        return fixture.battle().saveDamageBatches().getLast().checks().getFirst();
     }
 
     @Test void openingSurpriseSurvivesReopenAndAllowsSameRoundPlayerReactionAfterOwnTurn() throws Exception {
@@ -1457,6 +1916,143 @@ class PlayerParticipationAcceptanceTest {
         }
     }
 
+    @Test void readyAttackRequiresCurrentSharingOfBothTriggerAndTarget() throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture("ready-attack-audience", dice)) {
+            UUID fighter = f.character(FIGHTER, "PC");
+            UUID sword = f.acquire(fighter, "item.longsword");
+            f.equip(fighter, sword, "MAIN_HAND");
+            UUID world = PlayerSpaceFixture.placeAtWorld(f.storage, fighter);
+            UUID mover = f.wolf("触发预备动作的狼");
+            UUID target = f.wolf("预备攻击的目标");
+            UUID scene = f.createScene(world);
+            dice.add(20, 12, 1);
+            f.enterBattle(scene, List.of(new Deployment(fighter, new Position(2, 2), 0),
+                    new Deployment(mover, new Position(3, 2), 1), new Deployment(target, new Position(2, 3), 1)));
+            var owner = f.approve("预备攻击席");
+            f.assign(fighter, owner.member);
+            f.share(ShareKind.SCENE, scene, true, owner.member);
+            f.takeover(owner);
+            var destination = new Position(3, 3);
+            var trigger = new ReadyTrigger(TriggerKind.CREATURE_ENTER_CELL_AFTER, mover, destination);
+            f.combat(f.battle(), Command.ready(fighter, new ReadyInput(trigger, ReadyResponseKind.ATTACK, target, sword, List.of(), null)));
+            f.advanceTo(mover);
+            f.combat(f.battle(), Command.move(mover, List.of(destination)));
+            var release = readyRelease(f, fighter);
+            var player = Actor.player(owner.member, fighter);
+
+            f.share(ShareKind.MONSTER, target, true, owner.member);
+            assertPrivateReaction(f.view(owner));
+            rejectCombat(f, release, player, "PLAYER_COMMAND_FORBIDDEN", null);
+            f.share(ShareKind.MONSTER, mover, true, owner.member);
+            assertTrue(f.view(owner).getAsJsonObject("pending").get("own").getAsBoolean());
+            var issued = f.command(owner, f.option(owner, "释放准备动作"));
+            f.share(ShareKind.MONSTER, target, false, owner.member);
+            assertStale(f, owner, issued);
+            assertPrivateReaction(f.view(owner));
+            rejectCombat(f, release, player, "PLAYER_COMMAND_FORBIDDEN", null);
+            rejectCombat(f, Command.reaction(Kind.PASS_REACTION, fighter, null, release.flowKey(), release.leafKey(),
+                    release.windowKey(), release.opportunityKey()), player, "PLAYER_COMMAND_FORBIDDEN", null);
+
+            f.share(ShareKind.MONSTER, target, true, owner.member);
+            dice.add(1);
+            assertReceipt("ACCEPTED", f.post(owner, "command", f.command(owner, f.option(owner, "释放准备动作"))));
+            assertEquals(player, lastRoot(f).actor());
+            assertEquals(target, f.latestAttack().targetId());
+            assertFalse(f.actor(fighter).reactionAvailable());
+            assertTrue(dice.isEmpty());
+        }
+    }
+
+    @Test void readySpellDropsTheReleaseWhenItsCharacterTargetIsUnshared() throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture("ready-spell-audience", dice)) {
+            UUID cleric = f.character("预备施法者", "PC", "cleric"), target = f.character("治疗目标", "NPC");
+            UUID world = PlayerSpaceFixture.placeAtWorld(f.storage, cleric, target);
+            UUID mover = f.wolf("预备施法的触发者"), scene = f.createScene(world);
+            dice.add(20, 12, 1);
+            f.enterBattle(scene, List.of(new Deployment(cleric, new Position(2, 2), 0),
+                    new Deployment(mover, new Position(3, 2), 1), new Deployment(target, new Position(2, 3), 0)));
+            var owner = f.approve("预备施法席");
+            f.assign(cleric, owner.member);
+            f.share(ShareKind.SCENE, scene, true, owner.member);
+            f.share(ShareKind.MONSTER, mover, true, owner.member);
+            f.share(ShareKind.CHARACTER, target, true, owner.member);
+            f.takeover(owner);
+            var destination = new Position(3, 3);
+            var trigger = new ReadyTrigger(TriggerKind.CREATURE_ENTER_CELL_AFTER, mover, destination);
+            var spell = new CastInput(f.rules.rule("character.spellcasting", "spellcasting.life_domain"),
+                    f.rules.rule("adventure.spell", "spell.cure_wounds"), List.of(target), null);
+            f.combat(f.battle(), Command.ready(cleric, new ReadyInput(trigger, ReadyResponseKind.SPELL, null, null, List.of(), spell)));
+            f.advanceTo(mover);
+            f.combat(f.battle(), Command.move(mover, List.of(destination)));
+            var release = readyRelease(f, cleric);
+            var issued = f.command(owner, f.option(owner, "释放准备动作"));
+            var paidResources = f.card(cleric).resources();
+            f.share(ShareKind.CHARACTER, target, false, owner.member);
+            assertStale(f, owner, issued);
+            assertPrivateReaction(f.view(owner));
+            rejectCombat(f, release, Actor.player(owner.member, cleric), "PLAYER_COMMAND_FORBIDDEN", null);
+
+            dice.add(3);
+            f.combat(f.battle(), release);
+            assertEquals(Actor.dm(cleric, owner.member), lastRoot(f).actor());
+            assertEquals(List.of(new CampaignSpaceData.Die(8, 3)), lastRoot(f).rolls());
+            assertEquals(paidResources, f.card(cleric).resources());
+            assertFalse(f.actor(cleric).reactionAvailable());
+            assertTrue(dice.isEmpty());
+        }
+    }
+
+    @Test void anUnsharedNpcCannotBeTargetedByAPlayerOpportunityAttack() throws Exception {
+        var dice = new ScriptedDice();
+        try (var f = new Fixture("npc-opportunity-audience", dice)) {
+            UUID fighter = f.character(FIGHTER, "PC"), npc = f.character("未授权守卫", "NPC");
+            f.acquire(fighter, true);
+            UUID world = PlayerSpaceFixture.placeAtWorld(f.storage, fighter, npc), scene = f.createScene(world);
+            dice.add(20, 1);
+            f.enterBattle(scene, List.of(new Deployment(fighter, new Position(2, 2), 0), new Deployment(npc, new Position(3, 2), 1)));
+            var owner = f.approve("借机攻击席");
+            f.assign(fighter, owner.member);
+            f.share(ShareKind.SCENE, scene, true, owner.member);
+            f.takeover(owner);
+            f.advanceTo(npc);
+            f.combat(f.battle(), Command.move(npc, List.of(new Position(4, 2))));
+            var flow = f.battle().activeFlow();
+            var window = flow.windows().getFirst();
+            var opportunity = window.opportunities().getFirst();
+            var attack = Command.reaction(Kind.DECLARE_OPPORTUNITY_ATTACK, fighter, opportunity.allowedItems().getFirst(),
+                    flow.flowKey(), flow.leafFrameKey(), window.windowKey(), opportunity.opportunityKey());
+            assertPrivateReaction(f.view(owner));
+            assertAbsent(f.view(owner), npc, "未授权守卫");
+            rejectCombat(f, attack, Actor.player(owner.member, fighter), "PLAYER_COMMAND_FORBIDDEN", null);
+
+            f.share(ShareKind.CHARACTER, npc, true, owner.member);
+            assertTrue(f.view(owner).getAsJsonObject("pending").get("own").getAsBoolean());
+            assertTrue(labels(f.view(owner)).stream().anyMatch(label -> label.startsWith("借机攻击")));
+            assertReceipt("ACCEPTED", f.post(owner, "command", f.command(owner, f.option(owner, "放弃本次反应"))));
+            assertEquals(Actor.player(owner.member, fighter), lastRoot(f).actor());
+            assertTrue(f.actor(fighter).reactionAvailable());
+            assertTrue(dice.isEmpty());
+        }
+    }
+
+    private static Command readyRelease(Fixture f, UUID actor) {
+        var flow = f.battle().activeFlow();
+        var window = flow.windows().getFirst();
+        var opportunity = window.opportunities().getFirst();
+        var option = opportunity.options().getFirst();
+        assertEquals(ReactionKind.READY_RELEASE, option.kind());
+        return Command.releaseReady(actor, option.readyKey(), flow.flowKey(), flow.leafFrameKey(), window.windowKey(), opportunity.opportunityKey());
+    }
+
+    private static void assertPrivateReaction(JsonObject view) {
+        var pending = view.getAsJsonObject("pending");
+        assertFalse(pending.get("active").getAsBoolean());
+        assertFalse(pending.get("own").getAsBoolean());
+        assertEquals(List.of(), labels(view));
+    }
+
     @Test void invalidWolfRoutesWriteNothingAndDisengagingSkipsTheFightersReaction() throws Exception {
         var dice = new ScriptedDice();
         try (Fixture f = new Fixture("wolf-disengage", dice)) {
@@ -1534,6 +2130,8 @@ class PlayerParticipationAcceptanceTest {
             var westVisible = west.deepCopy();
             eastVisible.remove("candidates");
             westVisible.remove("candidates");
+            var departureClues = sharedScene(westVisible).remove("observations").getAsJsonArray();
+            assertEquals(List.of(object("observer", FIGHTER, "name", REVEALED_WOLF, "position", "2, 1")), departureClues.asList());
             assertEquals(eastVisible, westVisible, "the scene, visible initiative and positions are unchanged");
             assertAbsent(west, hidden, HIDDEN_WOLF, outside, OUTSIDE_WOLF);
             assertHiddenMoveRejected(f, first, west, "向西移动一格");
@@ -1556,6 +2154,7 @@ class PlayerParticipationAcceptanceTest {
             assertTrue(attackLabels(formerController).isEmpty());
             assertTrue(participants(formerController).isEmpty());
             assertEquals(0, formerController.getAsJsonObject("shared").getAsJsonArray("cards").size());
+            assertEquals(departureClues, sharedScene(formerController).remove("observations"));
             assertAbsent(formerController, fighter, FIGHTER, wolf, REVEALED_WOLF, hidden, HIDDEN_WOLF);
             var noSceneShare = f.view(second);
             assertCardOwner(noSceneShare, fighter);
@@ -1565,6 +2164,7 @@ class PlayerParticipationAcceptanceTest {
             f.share(ShareKind.SCENE, scene, true, first.member, second.member);
             var newlyShared = f.view(second);
             assertWolfParticipant(newlyShared, "2, 1", false);
+            assertNull(sceneClues(newlyShared, "observations"));
             assertEquals(attackLabels(west), attackLabels(newlyShared));
             assertAbsent(newlyShared, hidden, HIDDEN_WOLF, outside, OUTSIDE_WOLF);
             assertTrue(dice.isEmpty());
@@ -1998,8 +2598,15 @@ class PlayerParticipationAcceptanceTest {
             this(new CampaignStorageService(PlayerParticipationAcceptanceTest.this.temporary.resolve(name), faults, dice), true);
         }
         private Fixture(CampaignStorageService storage, boolean deliveredRules) throws Exception {
+            this(storage, deliveredRules, null);
+        }
+        private Fixture(CampaignStorageService storage, byte[] pack) throws Exception {
+            this(storage, false, pack);
+        }
+        private Fixture(CampaignStorageService storage, boolean deliveredRules, byte[] pack) throws Exception {
             this.storage = storage;
-            if (deliveredRules) CampaignWolfBiteIntegrationTest.createWithDeliveredRules(storage, "玩家怪物验收");
+            if (pack != null) storage.loadPack(pack);
+            else if (deliveredRules) CampaignWolfBiteIntegrationTest.createWithDeliveredRules(storage, "玩家怪物验收");
             else CampaignRuleFixtures.create(storage, "玩家边界验收");
             rules = storage.accessSnapshot().snapshot().domains().material().restore();
             gateway = new PlayerGatewayService(storage, clock); invitation = host("invite", object()).get("invitation").getAsString();
@@ -2097,6 +2704,16 @@ class PlayerParticipationAcceptanceTest {
             JsonObject input = object("characterId", pc.toString(), "permissionVersion", Long.toString(version)); input.addProperty("sceneId", node.toString()); input.addProperty("active", true);
             JsonArray actions = new JsonArray(); actions.add("CHARACTER_COMMAND"); input.add("actions", actions); host("exploration", object("payload", input.toString()));
         }
+        void allowExplorationMove(UUID pc, UUID scene) {
+            long version = state().participation().exploration().stream().filter(permission -> permission.characterId().equals(pc))
+                    .mapToLong(Exploration::version).findFirst().orElse(0);
+            var input = object("characterId", pc.toString(), "permissionVersion", Long.toString(version), "sceneId", scene.toString());
+            input.addProperty("active", true);
+            var actions = new JsonArray();
+            actions.add("EXPLORATION_MOVE");
+            input.add("actions", actions);
+            host("exploration", object("payload", input.toString()));
+        }
         void share(ShareKind kind, UUID subject, boolean active, UUID... members) {
             var previous = storage.accessSnapshot().snapshot().domains().participation().shares().stream().filter(share -> share.kind() == kind && share.subjectId().equals(subject)).findFirst().orElse(null);
             JsonObject input = object("shareVersion", previous == null ? "0" : Long.toString(previous.version()), "kind", kind.name(), "subjectId", subject.toString());
@@ -2151,6 +2768,7 @@ class PlayerParticipationAcceptanceTest {
         }
         void combat(Battle previous, Command command) { PlayerSpaceFixture.combat(storage, previous, command); }
         Battle battle() { return state().combats().getFirst().current(); }
+        Battle focusedBattle() { return CampaignSpaceCommands.currentBattle(state()).current(); }
         Combatant actor(UUID id) {
             return battle().combatants().stream().filter(actor -> actor.characterId().equals(id)).findFirst().orElseThrow();
         }

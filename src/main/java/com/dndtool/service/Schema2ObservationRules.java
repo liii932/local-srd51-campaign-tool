@@ -281,7 +281,7 @@ public final class Schema2ObservationRules {
         Map<UUID, ObservationCheck> checks = checks(battle.observation());
         Map<PairKey, ObservationPair> prior = pairs(battle.observation());
         List<ObservationContest> contests = new ArrayList<>();
-        for (Combatant other : battle.combatants().stream().sorted(Comparator.comparing(Combatant::characterId, UUID_ORDER)).toList()) {
+        for (Combatant other : battle.combatParticipants().stream().sorted(Comparator.comparing(Combatant::characterId, UUID_ORDER)).toList()) {
             UUID counterpart = other.characterId();
             if (other.side() == actor.side() || !Schema2MonsterRules.living(roster, battle, counterpart)) continue;
             ObservationPair old = prior.get(hide ? new PairKey(counterpart, id) : new PairKey(id, counterpart));
