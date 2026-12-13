@@ -23,6 +23,38 @@ import static org.junit.jupiter.api.Assertions.*;
 class CampaignSneakAttackIntegrationTest {
     @TempDir Path temporary;
 
+    @Test void nearbyCaptiveEnablesSneakAttackOnlyAfterRelease() throws Exception {
+        try (var game = new Fixture(temporary)) {
+            CampaignWolfBiteIntegrationTest.createWithDeliveredRules(game.service, "偷袭与俘虏");
+            UUID rogue = rogue(game), target = game.character("卫士", "NPC");
+            game.advance(target, 2);
+            UUID rapier = item(game, rogue, "item.rapier", "MAIN_HAND");
+            UUID prisoner = UUID.randomUUID();
+            game.dice.addAll(List.of(20, 10, 1));
+            CampaignDomainsCombatIntegrationTest.startScene(game.service,
+                    List.of(at(rogue, 1, 1, 0), at(target, 2, 1, 1)),
+                    List.of(new MonsterDeployment(prisoner, game.rule("adventure.monster", "monster.goblin"), new Position(2, 2), 0)));
+            game.combat(Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            game.combat(Command.action(Kind.EXPLORATION_CAPTURE_MONSTER, prisoner));
+            game.combat(Command.reenter(rogue, List.of(rogue, target)), 20, 1);
+            game.combat(Command.action(Kind.BEGIN_ATTACK, rogue));
+            game.combat(Command.attack(rogue, target, rapier), 15, 2);
+            assertTrue(latest(game).hit());
+            assertNull(latest(game).sneakAttack());
+
+            game.combat(Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            game.combat(Command.action(Kind.EXPLORATION_RELEASE_MONSTER, prisoner));
+            game.combat(Command.reenter(rogue, List.of(rogue, target, prisoner)), 20, 10, 1);
+            game.combat(Command.action(Kind.BEGIN_ATTACK, rogue));
+            game.combat(Command.attack(rogue, target, rapier), 15);
+            assertEquals(SneakAttackStatus.PENDING, latest(game).sneakAttack().status());
+            assertEquals(prisoner, latest(game).sneakAttack().nearbyEnemyId());
+            var file = game.end();
+            game.service.open(file);
+            assertEquals(prisoner, latest(game).sneakAttack().nearbyEnemyId());
+        }
+    }
+
     @Test void pendingRapierHitReopensForItsControllerAndCommitsOneDamagePacketEvenOnRetry() throws Exception {
         try (var game = new Fixture(temporary)) {
             CampaignWolfBiteIntegrationTest.createWithDeliveredRules(game.service, "细剑与偷袭");

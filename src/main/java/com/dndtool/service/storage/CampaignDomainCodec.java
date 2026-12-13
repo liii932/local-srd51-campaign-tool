@@ -41,6 +41,7 @@ public final class CampaignDomainCodec {
         register("space", CampaignSpaceData.class);
         register("participation", CampaignParticipationData.class);
         register("participation-command", CampaignParticipationCommands.class);
+        register("clue", CampaignClues.class);
         register("adjudication", CampaignAdjudicationData.class);
         register("adjudication-command", CampaignAdjudicationCommands.class);
         register("check-effects", CampaignCheckEffects.class);

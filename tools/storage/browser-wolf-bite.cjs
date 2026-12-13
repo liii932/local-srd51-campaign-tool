@@ -123,7 +123,7 @@ async function main() {
     const before = monster(target).hitPoints;
     await field('domain-monster', 'actorId').selectOption(wolf);
     await field('domain-monster', 'kind').selectOption('MONSTER_ATTACK');
-    await field('domain-monster', 'attackAction').selectOption({label: 'Bite'});
+    await field('domain-monster', 'attackAction').selectOption({label: '啮咬'});
     await field('domain-monster', 'targetId').selectOption(target);
     await action('domain', () => button('domain-monster').click());
     const attack = lastAttack();
@@ -223,7 +223,7 @@ async function main() {
     assert.deepEqual(lastAttack(), fallen);
     await posture(targetName, '倒地').waitFor();
     await summary.locator('.monster-attack-result').filter({hasText: targetName}).filter({hasText: '力量豁免 DC 11'}).waitFor();
-    assert.match(await readHistory(page), /近战攻击 · Bite.*力量豁免 DC 11.*豁免失败.*目标倒地/);
+    assert.match(await readHistory(page), /近战攻击 · 啮咬.*力量豁免 DC 11.*豁免失败.*目标倒地/);
     await page.setViewportSize({width: 390, height: 844});
     await fitViewport();
 

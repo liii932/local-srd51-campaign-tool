@@ -129,7 +129,7 @@ Java 责任类型，也不要求为每个叶字段保留旧 MySQL 子表。
 
 ## 配置、测试、打包与实际数据
 
-`DND_STORAGE_ROOT` 选择 SQLite 私有根，应用管理 `runs/`、`saves/` 和独立 `rule-library/`。
+`DND_STORAGE_ROOT` 选择 SQLite 私有根，应用管理 `runs/`、`saves/`、本机选档标签 `save-metadata/` 和独立 `rule-library/`。
 本机规则库与运行工作库使用各自的存储和事务。
 
 当前测试入口包括结构/引擎、BundledCampaignRules、CampaignDomainEngine、共享 SQLite

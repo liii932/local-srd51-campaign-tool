@@ -53,7 +53,7 @@ async function main() {
     }
     const host = await newPage(), attacker = await newPage(), observer = await newPage();
     const field = (form, name) => host.locator('#' + form).locator('[name="' + name + '"]');
-    const submit = form => host.locator('#' + form + ' button').click();
+    const submit = form => host.locator('#' + form + ' button:not([type="button"])').click();
     const hostAction = async (action, trigger) => {
       if (action === 'open' || (!cantrips && !fighterFeatures && !rogueFeatures && !sneakAttack && !channelDivinity && !sculptSpells))
         return (await observeStorageAction(host, action, trigger, {})).body;
@@ -78,6 +78,13 @@ async function main() {
       catch (failure) { throw new Error(`Host form #${form}: ${failure.message}`, {cause: failure}); }
     };
     const readHost = () => host.evaluate(async () => (await fetch('/api/host/storage/state')).json());
+    async function syncHostAfterPlayerAction() {
+      const current = await readHost();
+      await host.getByRole('button', {name: '刷新席位', exact: true}).click();
+      await waitForHistoryCount(host, current.campaign.domain.roots.length);
+      await waitForStorageReady(host);
+      return current;
+    }
     async function readPlayer(page) {
       const deadline = Date.now() + 12000;
       // The page polls independently. Only retry a read rejected by the per-seat read budget.
@@ -554,12 +561,17 @@ async function main() {
       };
       const comparableReceipt = ({requestId, ...receipt}) => receipt;
       async function nextWizardTurn() {
+        // The same spell label can still belong to the previous turn until the player's next poll.
+        const turn = attacker.locator('#player-shared p').filter({hasText: card(domain(), wizard).name + '的回合'});
+        await turn.waitFor();
         await endTurn();
+        await turn.waitFor({state: 'hidden'});
         await advanceTo(wizard);
+        await turn.waitFor();
       }
       async function continueAsPlayer() {
         const continued = await clickPlayerCommand(attacker, attacker.locator('#player-actions button').filter({hasText: continueLabel}), continueLabel);
-        state = await readHost();
+        state = await syncHostAfterPlayerAction();
         return continued.receipt;
       }
       function assertSavedTargets(expected, protectedIds) {
@@ -661,7 +673,7 @@ async function main() {
         assert.equal(declared.receipt.outcome, 'WAITING');
         assert.deepEqual(declared.request.sculptedTargets.slice().sort(), targets.map(target => target.key).sort());
         checkRedaction(declared.receipt);
-        state = await readHost();
+        state = await syncHostAfterPlayerAction();
         assert.equal(history().events.at(-1).command.kind, 'CAST');
         assert.deepEqual(history().events.at(-1).command.castInput.sculptedTargets.slice().sort(), [ally, monster].sort());
         assert.deepEqual(battle().flows.at(-1).casts[0].sculptSpells.targets.slice().sort(), [ally, monster].sort());
@@ -708,6 +720,11 @@ async function main() {
         await nextWizardTurn();
         await selectRule(castForm, 'castingRule', 'spellcasting.wizard');
         await selectRule(castForm, 'spell', 'spell.burning_hands');
+        const castTargets = field(castForm, 'targets');
+        assert.ok(await castTargets.isHidden() && await castTargets.isDisabled());
+        assert.equal(await castTargets.locator('option').count(), 0);
+        assert.equal(await host.locator('#domain-cast-target-label').textContent(), '目标');
+        assert.match(await host.locator('#domain-cast-status').innerText(), /选择锥形方向/);
         await field(castForm, 'coneDirection').selectOption('0');
         const hostTargets = host.locator('#domain-sculpt-targets');
         const hostWolf = hostTargets.getByRole('checkbox', {name: monsterName, exact: true});
@@ -742,9 +759,12 @@ async function main() {
         assertSavedTargets([ally], []);
         assert.equal(slots(), 0);
         await nextWizardTurn();
+        assert.equal(await field(castForm, 'spell').locator('option').count(), 0);
+        assert.ok(await castTargets.isHidden() && await castTargets.isDisabled());
+        assert.ok(await host.locator('#domain-cast button').isDisabled());
         const fireBolt = await playerCommand(`火焰箭 · ${monsterName}`);
         assert.ok(['HIT', 'MISS'].includes(fireBolt.cantripResult.outcome));
-        state = await readHost();
+        state = await syncHostAfterPlayerAction();
         assert.equal(slots(), 0);
         assert.equal(history().events.at(-1).command.castInput.slotLevel, 0);
         assert.deepEqual(history().events.at(-1).resolution.ammunitionUses, []);
@@ -807,7 +827,7 @@ async function main() {
       const hostTargets = host.locator('#domain-healing-targets');
       assert.deepEqual((await hostTargets.locator('input').evaluateAll(inputs => inputs.map(input => input.dataset.targetId))).sort(), [cleric, ally].sort());
       for (const id of [cleric, ally]) await hostTargets.locator(`[data-target-id="${id}"]`).fill('1');
-      assert.equal(await host.locator('#domain-combat button').isEnabled(), true);
+      assert.equal(await host.locator('#domain-combat button:not([type="button"])').isEnabled(), true);
       await domOption(preserve).click();
       const playerTargets = attacker.locator('#player-healing-targets');
       assert.equal(await playerTargets.locator('input').count(), 2);
@@ -1145,13 +1165,6 @@ async function main() {
         await button.waitFor();
         return clickPlayerCommand(attacker, button, label);
       }
-      async function syncHostAfterPlayerAction() {
-        const current = await readHost();
-        await host.getByRole('button', {name: '刷新席位', exact: true}).click();
-        await waitForHistoryCount(host, current.campaign.domain.roots.length);
-        await waitForStorageReady(host);
-        return current;
-      }
       const roleCard = attacker.locator('#player-cards .character-card').filter({
         has: attacker.getByRole('heading', {name: characters[0].name, exact: true})
       });
@@ -1479,15 +1492,16 @@ async function main() {
         await kind.selectOption('CONFIRM_CEASEFIRE');
         state = await domainAction(combat);
         await kind.selectOption('REENTER_COMBAT');
-        await openingOptions.locator('summary').click();
+        await host.locator('#domain-opening-edit').click();
         assert.deepEqual(errors, []);
-        assert.deepEqual((await openingOptions.locator('.opening-participant > strong').allTextContents()).sort(),
+        assert.deepEqual((await openingOptions.locator('.opening-participant th strong').allTextContents()).sort(),
           [...wolfNames, '巡林战士', '营地战士'].sort());
         const pick = (name, label, option) => row(name).getByLabel(label, {exact: true}).selectOption({label: option});
         await pick(wolfNames[0], '开场隐匿', '共同隐匿 · 组 1');
         if (attempts === 1) {
+          await host.locator('#domain-opening-done').click();
           await submit(combat);
-          await host.locator('#storage-message').filter({hasText: '共同隐匿至少需要两名同组成员'}).waitFor();
+          await openingOptions.getByRole('alert').filter({hasText: '共同隐匿至少需要两名同组成员'}).waitFor();
           const untouched = (await readHost()).campaign.domain.combats.find(c => c.current.combatId === scene);
           assert.equal(untouched.current.status, 'EXPLORATION');
           assert.equal(untouched.events.length, history().events.length);
@@ -1499,6 +1513,7 @@ async function main() {
         await pick(wolfNames[1], '同分顺位', '1');
         const original = await row(wolfNames[0]).getByLabel('同分顺位', {exact: true}).inputValue();
         assert.ok(Number(original) > 1);
+        await host.locator('#domain-opening-done').click();
 
         const [request, started] = await Promise.all([
           host.waitForRequest(r => r.url() === hostOrigin + '/api/host/storage/domain' && r.method() === 'POST'),

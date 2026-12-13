@@ -2,9 +2,12 @@ package com.dndtool.service.storage;
 
 import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.module.composition.Schema2CompositionKernel.EntryIdentity;
+import com.dndtool.module.composition.Schema2CompositionKernel.FinalSpellcasting;
+import com.dndtool.module.composition.Schema2CompositionKernel.FinalSpell;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CombatRules;
+import com.dndtool.service.Schema2CombatHistory;
 import com.dndtool.service.Schema2CombatState.AttackAttempt;
 import com.dndtool.service.Schema2CombatState.Battle;
 import com.dndtool.service.Schema2CombatState.CastInput;
@@ -25,6 +28,63 @@ import java.util.*;
 /** Current scene dependencies and the read-only turn budget used by both tables. */
 final class CampaignCombatView {
     private CampaignCombatView() { }
+
+    /** Host-only, transient projections. Never copy the complete roster into a player's view. */
+    static JsonObject attackTotals(Schema2CombatHistory.History history) {
+        var totals = new JsonObject();
+        for (var event : history.events()) {
+            for (var flow : event.after().flows()) for (var attack : flow.attacks()) {
+                totals.addProperty(attack.frameKey().toString(), attack.monsterAttack() == null
+                        ? weaponAttackTotal(attack) : attack.selectedD20() + attack.monsterAttack().hitBonus());
+            }
+        }
+        return totals;
+    }
+
+    record CastChoice(UUID actorId, CastInput input, int maxTargets) { }
+
+    // Enumerate single-target options, never the power set. The full selection is rechecked on submission.
+    static List<CastChoice> castChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle,
+                                        ProductionSchema2Projection material) {
+        var choices = new ArrayList<CastChoice>();
+        var rules = new Schema2CombatRules();
+        for (var member : roster.entrySet()) {
+            var actor = member.getKey();
+            if (battle.status() == Status.ACTIVE && !actor.equals(battle.activeActor())) continue;
+            var caster = member.getValue().character();
+            for (var row : material.projection().rules()) {
+                if (!row.enabled()) continue;
+                if (row instanceof FinalSpellcasting life) {
+                    var profile = life.definition();
+                    if (caster.resources().stream().noneMatch(r -> r.identity().equals(profile.slotResource()) && r.current() > 0)) continue;
+                    var implementsHeld = caster.equipment().stream().filter(item -> item.item().equals(profile.materialItem())
+                            && Set.of("MAIN_HAND", "OFF_HAND").contains(item.location())).toList();
+                    for (var target : roster.keySet()) {
+                        offer(choices, rules, roster, battle, actor,
+                                new CastInput(row.identity(), profile.cureWounds(), List.of(target), null), 1);
+                        for (var item : implementsHeld) offer(choices, rules, roster, battle, actor,
+                                new CastInput(row.identity(), profile.bless(), List.of(target), item.itemId()), 3);
+                    }
+                } else if (row instanceof FinalSpell spell && Schema2SpellRules.BURNING_HANDS.equals(spell.definition().algorithm())
+                        && caster.spellbook() != null && caster.spellbook().prepared().contains(row.identity())) {
+                    for (int level = 1; level <= 3; level++) for (int direction = 0; direction < 8; direction++)
+                        offer(choices, rules, roster, battle, actor,
+                                new CastInput(caster.spellbook().castingRule(), row.identity(), List.of(), null, level, null, direction), 0);
+                }
+            }
+        }
+        return List.copyOf(choices);
+    }
+
+    private static void offer(List<CastChoice> choices, Schema2CombatRules rules, Map<UUID, Schema2CombatRules.Context> roster,
+                              Battle battle, UUID actor, CastInput cast, int maxTargets) {
+        try {
+            rules.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle, Command.cast(actor, cast));
+            choices.add(new CastChoice(actor, cast, maxTargets));
+        } catch (IllegalArgumentException unavailable) {
+            // No dice or state changes. Reaction spells have their own window-specific candidates.
+        }
+    }
 
     record CantripChoice(RuleIdentity castingRule, RuleIdentity spell, UUID target) {
         Command command(UUID actor) {
@@ -112,7 +172,7 @@ final class CampaignCombatView {
         Combatant attacker = battle.combatants().stream().filter(actor -> actor.characterId().equals(attackerId))
                 .findFirst().orElseThrow();
         List<UUID> targets = new ArrayList<>();
-        for (Combatant defender : battle.combatants()) {
+        for (Combatant defender : battle.combatParticipants()) {
             if (defender.side() == attacker.side()) continue;
             var aim = Schema2ObservationRules.knownPosition(battle, attackerId, defender.characterId());
             if (aim != null && Schema2ObservationRules.cover(battle, attacker.position(), aim) != Cover.TOTAL)

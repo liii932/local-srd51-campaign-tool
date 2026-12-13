@@ -33,15 +33,24 @@ public final class PlayerCampaignProjection {
             c.addProperty("description", "主持人共享的角色"); summaries.add(c);
         });
         var focus = state.space().focus().space();
+        var observations = CampaignClues.observations(state, member);
+        var retellings = CampaignClues.retellings(state).stream().map(CampaignClues.Retold::retelling)
+                .filter(clue -> clue.memberIds().contains(member)
+                        && CampaignClues.canReceive(state.participation(), member, clue.sceneId(), clue.monsterId()))
+                .collect(java.util.stream.Collectors.groupingBy(CampaignClues.Retelling::sceneId));
+        Map<UUID, Schema2CombatHistory.History> histories = new HashMap<>();
+        state.combats().forEach(history -> histories.put(history.current().combatId(), history));
         for (var local : state.space().scenes()) {
-            if (scenes.size() == 16) break;
-            if (local.mode().equals("CLOSED") || !shared(state, member, ShareKind.SCENE, local.id())) continue;
+            if (!shared(state, member, ShareKind.SCENE, local.id()) || local.mode().equals("CLOSED")
+                    && !observations.containsKey(local.id()) && !retellings.containsKey(local.id())) continue;
             var ref = CampaignSpaceData.Ref.scene(local.id());
-            var history = state.combats().stream().filter(h -> h.current().combatId().equals(local.id())).findFirst().orElse(null);
-            String mode = local.mode().equals("COMBAT") ? "战斗" : "探索";
-            scenes.add(spaceView(state, own, visible, visibleMonsters(state, member, local.id()), ref, local.name(), focus, history, mode));
+            String mode = switch (local.mode()) { case "CLOSED" -> "已关闭"; case "COMBAT" -> "战斗"; default -> "探索"; };
+            JsonObject row = spaceView(state, own, visible, visibleMonsters(state, member, local.id()), ref,
+                    local.name(), focus, histories.get(local.id()), mode);
+            addClues(row, state, observations.get(local.id()), retellings.get(local.id()));
+            scenes.add(row);
         }
-        for (var node : state.nodes()) if (scenes.size() < 16 && shared(state, member, ShareKind.SCENE, node.id()))
+        for (var node : state.nodes()) if (shared(state, member, ShareKind.SCENE, node.id()))
             scenes.add(spaceView(state, own, visible, Set.of(), CampaignSpaceData.Ref.world(node.id()), node.name(), focus, null, "世界节点"));
         List<String> allowedLogs = new ArrayList<>();
         UUID campaign = UUID.fromString(access.snapshot().campaignId());
@@ -56,6 +65,28 @@ public final class PlayerCampaignProjection {
         shared.add("cards", summaries); shared.add("scenes", scenes); shared.add("logs", logs); view.add("shared", shared);
         view.add("pending", pending(state, member, own));
         return view;
+    }
+
+    private static void addClues(JsonObject row, CampaignDomainData.State state, List<CampaignClues.Observation> observed,
+            List<CampaignClues.Retelling> retold) {
+        if (observed != null) {
+            JsonArray clues = new JsonArray();
+            for (var observation : observed) {
+                JsonObject clue = new JsonObject();
+                clue.addProperty("observer", observation.observer());
+                clue.addProperty("name", monsterName(state, observation.monster()));
+                clue.addProperty("position", observation.position().x() + ", " + observation.position().y());
+                if (observation.condition() != null) clue.addProperty("condition", observation.condition());
+                if (observation.captured()) clue.addProperty("captured", true);
+                clues.add(clue);
+            }
+            row.add("observations", clues);
+        }
+        if (retold != null) {
+            JsonArray clues = new JsonArray();
+            for (var retelling : retold) clues.add(retelling.text());
+            row.add("retellings", clues);
+        }
     }
     private static JsonObject spaceView(CampaignDomainData.State state, Set<UUID> own, Set<UUID> visible, Set<UUID> monsters,
             CampaignSpaceData.Ref ref, String name, CampaignSpaceData.Ref focus, Schema2CombatHistory.History history, String mode) {
@@ -129,8 +160,12 @@ public final class PlayerCampaignProjection {
             else {
                 if (turnOutcome != null) person.addProperty("turnUndeadOutcome", turnOutcome);
                 if (battle != null && monsters.contains(placement.subject())) battle.monsters().stream()
-                        .filter(m -> m.monsterId().equals(placement.subject()) && m.hitPoints() == 0).findFirst()
-                        .ifPresent(m -> person.addProperty("condition", m.dead() ? "DEAD" : "STABLE"));
+                        .filter(m -> m.monsterId().equals(placement.subject())).findFirst()
+                        .ifPresent(monster -> {
+                            String condition = CampaignClues.monsterCondition(monster);
+                            if (condition != null) person.addProperty("condition", condition);
+                            if (monster.captured()) person.addProperty("captured", true);
+                        });
             }
             person.addProperty("position", grid == null ? name : grid.x() + ", " + grid.y());
             person.addProperty("current", focused && !placement.lastKnown() && placement.subject().equals(actor));
@@ -437,7 +472,7 @@ public final class PlayerCampaignProjection {
         if (!shared(state, member, ShareKind.SCENE, battle.combatId())) return owned;
         Set<UUID> shared = new HashSet<>(visible(state, member));
         shared.addAll(visibleMonsters(state, member, battle.combatId()));
-        shared.removeIf(target -> !owned.contains(target) && !Schema2ObservationRules.visible(battle, actor, target));
+        shared.removeIf(target -> battle.captive(target) || !owned.contains(target) && !Schema2ObservationRules.visible(battle, actor, target));
         return shared;
     }
     static boolean canViewKnockout(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle,
@@ -541,8 +576,8 @@ public final class PlayerCampaignProjection {
                 effect(effects, "已从战斗撤出");
             for (var actor : battle.combatants()) if (actor.characterId().equals(c.id())) {
                 if (actor.prone()) effect(effects, "倒地");
-                if (actor.dodging()) effect(effects, "闪避");
                 if (battle.status() == Schema2CombatState.Status.ACTIVE) {
+                    if (actor.dodging()) effect(effects, "闪避");
                     var context = new Schema2CombatRules.Context(material, c.initial(), state);
                     card.add("turnBudget", CampaignCombatView.turnBudget(Map.of(c.id(), context), battle, actor));
                 }
@@ -589,21 +624,27 @@ public final class PlayerCampaignProjection {
             if (sneakAttack != null && !own.contains(sneakAttack.actorId())) continue;
             var knockout = CampaignCombatView.pendingKnockout(flow, leaf);
             if (knockout != null && (!own.contains(knockout.actorId()) || !canViewKnockout(state, member, battle, knockout))) continue;
-            var window = flow.windows().stream().filter(w -> w.windowKey().equals(leaf.windowKey())).findFirst().orElse(null);
-            var opportunity = currentOpportunity(window, flow.leafFrameKey());
-            UUID mover = CampaignParticipationCommands.opportunityMonster(battle, window);
-            if (mover != null && !canViewMonsterOpportunity(state, member, battle, own, mover, opportunity)) continue;
+            var window = CampaignParticipationCommands.reactionWindow(flow, leaf);
+            var opportunity = CampaignParticipationCommands.currentOpportunity(window, leaf);
+            var options = CampaignParticipationCommands.playerReactionOptions(state, member, battle, window, opportunity);
+            if (window != null && options.isEmpty() && (!own.contains(window.trigger().subjectId())
+                    || opportunity != null && own.contains(opportunity.actorId()))) continue;
             if (!CampaignSpaceData.Ref.scene(battle.combatId()).equals(focus)) { frozen = true; continue; }
             hasFlow = true;
             if (sneakAttack != null) ownSneakAttack = sneakAttack;
             if (knockout != null) knockoutTarget = combatantName(state, knockout.targetId());
             ownDefense |= battle.meleeControl().contests().stream().anyMatch(contest -> contest.outcome() == null
                     && contest.frameKey().equals(flow.rootFrameKey()) && own.contains(contest.targetId()));
-            if (opportunity != null && own.contains(opportunity.actorId())) {
+            if (!options.isEmpty()) {
                 ownChoice = true;
-                if (mover != null) {
-                    var cell = Schema2ObservationRules.knownPosition(battle, opportunity.actorId(), mover);
-                    opportunityTarget = monsterName(state, mover) + "（" + cell.x() + ", " + cell.y() + "）将离开你的触及范围。可以借机攻击或放弃。";
+                if (window.trigger().kind() == Schema2CombatState.TriggerKind.MOVEMENT_LEAVE_REACH_BEFORE) {
+                    UUID mover = window.trigger().subjectId();
+                    String label = combatantName(state, mover);
+                    if (shared(state, member, ShareKind.SCENE, battle.combatId())) {
+                        var cell = Schema2ObservationRules.knownPosition(battle, opportunity.actorId(), mover);
+                        label += "（" + cell.x() + ", " + cell.y() + "）";
+                    }
+                    opportunityTarget = label + "将离开你的触及范围。可以借机攻击或放弃。";
                 }
             }
         }
@@ -619,27 +660,4 @@ public final class PlayerCampaignProjection {
         return result;
     }
     private static String actionLabel(String action) { return switch (action) { case "combat-command" -> "行动已记录"; case "character-command", "check-effects", "manual-check" -> "角色操作已记录"; default -> "状态已更新"; }; }
-
-    static boolean canViewOpportunity(CampaignDomainData.State state, UUID member, Schema2CombatState.Battle battle,
-            Set<UUID> observers, UUID mover) {
-        var flow = battle.activeFlow();
-        if (flow == null) return false;
-        var leaf = flow.frames().stream().filter(f -> f.frameKey().equals(flow.leafFrameKey())).findFirst().orElseThrow();
-        var window = flow.windows().stream().filter(w -> w.windowKey().equals(leaf.windowKey())).findFirst().orElse(null);
-        return mover.equals(CampaignParticipationCommands.opportunityMonster(battle, window))
-                && canViewMonsterOpportunity(state, member, battle, observers, mover, currentOpportunity(window, leaf.frameKey()));
-    }
-
-    private static Schema2CombatState.Opportunity currentOpportunity(Schema2CombatState.Window window, UUID leaf) {
-        if (window == null || window.status() != Schema2CombatState.WindowStatus.OPEN) return null;
-        return window.opportunities().stream().filter(option -> option.status() == Schema2CombatState.OpportunityStatus.PENDING
-                && Objects.equals(option.selectionFrameKey(), leaf)).findFirst().orElse(null);
-    }
-
-    private static boolean canViewMonsterOpportunity(CampaignDomainData.State state, UUID member,
-            Schema2CombatState.Battle battle, Set<UUID> observers, UUID mover, Schema2CombatState.Opportunity opportunity) {
-        return opportunity != null && observers.contains(opportunity.actorId())
-                && visibleMonsters(state, member, battle.combatId()).contains(mover)
-                && Schema2ObservationRules.visible(battle, opportunity.actorId(), mover);
-    }
 }

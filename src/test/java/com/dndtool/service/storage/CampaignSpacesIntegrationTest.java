@@ -5,6 +5,7 @@ import com.dndtool.service.Schema2CharacterRuntime.EquipmentInput;
 import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
 import com.dndtool.service.Schema2CharacterRuntime.HealthInput;
 import com.dndtool.service.Schema2CombatHistory;
+import com.dndtool.service.Schema2CombatRules;
 import com.dndtool.service.Schema2CombatState.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -145,6 +146,11 @@ class CampaignSpacesIntegrationTest {
             CampaignRuleFixtures.create(service, "旅途和裁定");
             UUID west = node(service, "村口");
             UUID east = node(service, "桥头");
+            focus(service, Ref.world(east));
+            UUID scene = scene(service, east, "桥上遭遇", "DM");
+            focus(service, Ref.scene(scene));
+            send(service, "space-time", object("minutes", 2, "adjudication", "守桥人已经等了两分钟"));
+            var background = state(service).space().clock(Ref.scene(scene));
             focus(service, Ref.world(west));
             send(service, "node-link", object("from", west, "to", east));
             UUID traveler = fighter(service, "行者");
@@ -158,10 +164,10 @@ class CampaignSpacesIntegrationTest {
             assertEquals(0, state(service).space().clock(Ref.world(east)).second());
             assertEquals(780, experiencedSeconds(service, traveler));
             assertEquals(780, experiencedSeconds(service, witness));
+            assertEquals(background, state(service).space().clock(Ref.scene(scene)));
 
             UUID manual = send(service, "manual-create", object("name", "向导", "kind", "NPC", "template", "blank"));
             place(service, manual, east);
-            UUID scene = scene(service, east, "桥上遭遇", "DM");
             enter(service, scene, traveler, manual);
             send(service, "scene-mode", object("mode", "COMBAT"));
             assertEquals("COMBAT", state(service).space().scene(scene).mode());
@@ -177,12 +183,92 @@ class CampaignSpacesIntegrationTest {
             send(service, "space-move", movement);
             assertEquals(new Position(1, 1), CampaignSpaceCommands.position(state(service), traveler).grid());
             assertEquals(new Position(2, 2), CampaignSpaceCommands.position(state(service), manual).grid());
-            assertEquals(60, state(service).space().clock(Ref.scene(scene)).second());
+            assertEquals(background.second() + 60, state(service).space().clock(Ref.scene(scene)).second());
             assertEquals(840, experiencedSeconds(service, traveler));
             assertEquals(780, experiencedSeconds(service, witness));
             send(service, "scene-mode", object("mode", "EXPLORATION"));
             assertEquals("EXPLORATION", state(service).space().scene(scene).mode());
         }
+    }
+
+    @Test void partyChangesScenesAtOneAnchorAndCanReturnWithoutRepeatingAFailedStep() throws Exception {
+        try (var service = new CampaignStorageService(temporary.resolve("return"), ignored -> {},
+                sides -> { throw new AssertionError("Moving a party unexpectedly rolled d" + sides); })) {
+            var startingView = CampaignRuleFixtures.create(service, "沿途回访");
+            var admissionLimits = startingView.domain().getAsJsonObject("sceneAdmissionLimits");
+            assertEquals(Schema2CombatRules.MAX_COMBATANTS, admissionLimits.get("ruleSubjects").getAsInt());
+            assertEquals(Schema2CombatHistory.MAX_CHARACTER_MEMBERS, admissionLimits.get("ruleCharacters").getAsInt());
+            assertEquals(CampaignSpaceCommands.MAX_TRANSFER_SUBJECTS, admissionLimits.get("transferSubjects").getAsInt());
+            UUID west = node(service, "西岸"), east = node(service, "东岸");
+            focus(service, Ref.world(west));
+            send(service, "node-link", object("from", west, "to", east));
+            UUID first = scene(service, west, "渡口", "RULES");
+            UUID a = fighter(service, "行者"), b = fighter(service, "同行者");
+            place(service, a, west);
+            place(service, b, west);
+            focus(service, Ref.world(east));
+            send(service, "node-link", object("from", east, "to", west));
+            UUID second = scene(service, east, "北桥", "RULES");
+            UUID third = scene(service, east, "南桥", "RULES");
+            UUID keeper = fighter(service, "守桥人");
+            place(service, keeper, east);
+            var guard = object("sceneId", second);
+            var guardRows = subjects(service, keeper);
+            var at = guardRows.get(0).getAsJsonObject();
+            at.addProperty("x", "0"); at.addProperty("y", "0"); at.addProperty("side", "1");
+            guard.add("subjects", guardRows);
+            send(service, "scene-enter", guard);
+            var frozen = state(service).positions();
+            focus(service, Ref.world(west));
+            assertEquals(frozen, state(service).positions());
+            assertEquals("SPACE_ANCHOR_MISMATCH", assertThrows(StorageException.class,
+                    () -> enter(service, second, a, b)).code());
+            enter(service, first, a, b);
+            leavePair(service, a, b);
+            travel(service, east, 13, a, b);
+            var invalid = object("sceneId", second);
+            var rows = subjects(service, a, b);
+            for (int i = 0; i < 2; i++) {
+                var row = rows.get(i).getAsJsonObject();
+                row.addProperty("x", Integer.toString(1 - i)); row.addProperty("y", "0"); row.addProperty("side", "0");
+            }
+            invalid.add("subjects", rows);
+            var staleFocus = CampaignSpaceFixtures.focused(state(service), invalid);
+            focus(service, Ref.scene(third));
+            focus(service, Ref.world(east));
+            var refocused = service.accessSnapshot();
+            assertEquals("STALE_FOCUS", assertThrows(StorageException.class,
+                    () -> service.domainCommand(uuid(), refocused.epoch(), refocused.revision(), "scene-enter", staleFocus)).code());
+            assertEquals(refocused, service.accessSnapshot());
+            assertEquals("SCENE_CELL_OCCUPIED", assertThrows(StorageException.class,
+                    () -> send(service, "scene-enter", invalid)).code());
+            assertEquals(refocused, service.accessSnapshot());
+            rows.get(1).getAsJsonObject().addProperty("x", "2");
+            rows.get(1).getAsJsonObject().addProperty("version", "0");
+            assertEquals("STALE_POSITION", assertThrows(StorageException.class,
+                    () -> send(service, "scene-enter", invalid)).code());
+            assertEquals(refocused, service.accessSnapshot());
+            enter(service, second, a, b);
+            leavePair(service, a, b);
+            enter(service, third, a, b);
+            assertEquals(780, experiencedSeconds(service, a));
+            assertEquals(0, state(service).space().clock(Ref.world(east)).second());
+            assertEquals(new Position(0, 0), CampaignSpaceCommands.position(state(service), keeper).grid());
+            leavePair(service, a, b);
+            travel(service, west, 7, a, b);
+            enter(service, first, a, b);
+            assertEquals(Ref.scene(first), state(service).space().focus().space());
+            assertEquals(1200, experiencedSeconds(service, b));
+            assertEquals(3, state(service).positions().size());
+            assertEquals(3, state(service).positions().stream().map(CampaignDomainData.Position::characterId).distinct().count());
+            assertEquals(2, state(service).roots().stream().filter(r -> r.kind().equals("travel")).count());
+        }
+    }
+
+    private static void leavePair(CampaignStorageService service, UUID a, UUID b) {
+        var leave = new JsonObject();
+        leave.add("subjects", subjects(service, a, b));
+        send(service, "scene-leave", leave);
     }
 
     @Test void campaignOperationOwnershipIsEnforcedBeforeDiceAndOnPortableReopen() throws Exception {

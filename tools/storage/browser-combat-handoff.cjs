@@ -15,8 +15,8 @@ const withdrawLabel = '从场景出口撤出';
 
 async function main() {
   const [flag, storageRoot, scenario] = process.argv.slice(2);
-  assert.ok(flag === '--fresh-root' && path.isAbsolute(storageRoot) && ['victory', 'loss'].includes(scenario),
-    'Usage: node tools/storage/browser-combat-handoff.cjs --fresh-root /absolute/disposable/store victory|loss');
+  assert.ok(flag === '--fresh-root' && path.isAbsolute(storageRoot) && ['victory', 'loss', 'recovery'].includes(scenario),
+    'Usage: node tools/storage/browser-combat-handoff.cjs --fresh-root /absolute/disposable/store victory|loss|recovery');
   const root = await fs.realpath(storageRoot), repository = await fs.realpath(path.join(__dirname, '../..'));
   assert.ok(root !== repository && !root.startsWith(repository + path.sep));
   assert.equal((await fs.lstat(storageRoot)).isSymbolicLink(), false);
@@ -33,6 +33,7 @@ async function main() {
   }
   const browser = await chromium.launch({headless: true, args});
   const victory = scenario === 'victory';
+  const recover = scenario === 'recovery';
   let owned = false, host, state;
   let phase = 'open DM workbench';
   const errors = [];
@@ -61,6 +62,7 @@ async function main() {
     const pending = form('domain-pending');
     const history = () => domain().combats.find(row => row.current.combatId === scene);
     const battle = () => history().current;
+    const sceneSecond = () => Number(domain().space.clocks.find(row => row.space.kind === 'SCENE' && row.space.id === scene).second);
     const active = () => battle().initiative[battle().activeOrdinal]?.characterId;
     const actor = id => battle().combatants.find(row => row.characterId === id);
     const flow = () => battle().flows.find(row => row.status === 'ACTIVE');
@@ -276,6 +278,7 @@ async function main() {
       await withdrawCompanion();
       await turnFor(fighter);
       await combat('SET_SCENE_EXIT', {x: 0, y: 1});
+      const decision = recover ? knockoutLabel : normalDamageLabel;
       while (attempts++ < 14) {
         const oldHp = person(fighter).hitPoints;
         assert.ok(oldHp > 0);
@@ -283,11 +286,15 @@ async function main() {
         assert.deepEqual(actor(fighter).position, {x: 1, y: 1});
         assert.equal(await field('domain-combat', 'kind').locator('option[value="WITHDRAW"]').count(), 0);
         await action('domain', () => pending.getByRole('button', {name: /^借机攻击 · /}).click());
-        if (await pending.getByRole('button', {name: normalDamageLabel, exact: true}).count()) {
+        const outcome = pending.getByRole('button', {name: decision, exact: true});
+        if (await outcome.count()) {
           assert.equal(person(fighter).hitPoints, oldHp);
           assert.ok(flow().attacks.at(-1).opportunityAttack);
-          await action('domain', () => pending.getByRole('button', {name: normalDamageLabel, exact: true}).click());
+          await action('domain', () => outcome.click());
           await resolvePending();
+          const attack = battle().flows.flatMap(row => row.attacks).at(-1);
+          assert.equal(attack.knockout.disposition, recover ? 'KNOCKED_OUT' : 'DECLINED');
+          if (recover) assert.ok(attack.knockout.recoveryD4 >= 1 && attack.knockout.recoveryD4 <= 4);
           break;
         }
         await resolvePending();
@@ -298,11 +305,12 @@ async function main() {
         await turnFor(fighter);
       }
       assert.equal(person(fighter).hitPoints, 0);
-      assert.equal(person(fighter).state.health.stable, false);
+      assert.equal(person(fighter).state.health.stable, recover);
+      if (recover) assert.equal(person(fighter).state.health.dead, false);
       assert.deepEqual(position(fighter).grid, {x: 1, y: 1});
       assert.equal(battle().flows.flatMap(row => row.movements).at(-1).status, 'STOPPED');
       assert.ok(monster(wolf).hitPoints > 0);
-      const condition = person(fighter).state.health.dead ? '死亡' : '昏迷 · 未稳定';
+      const condition = recover ? '昏迷且稳定' : person(fighter).state.health.dead ? '死亡' : '昏迷 · 未稳定';
       await player.locator('#player-cards .character-card').filter({hasText: condition}).waitFor();
     }
 
@@ -314,8 +322,11 @@ async function main() {
     assert.match(confirmedText, /撤出战士\s+已撤出 · 最后场景格 \(0, 3\)\s+林间营地/);
     if (victory) {
       assert.match(confirmedText, /阵前灰狼\s+留在场景\s+\(2, 1\)\s+0 · 昏迷且稳定/);
+      assert.ok(confirmedText.includes(`恢复期限为所在空间第 ${monster(wolf).stableRecoverySecond} 秒`));
     } else {
-      const condition = person(fighter).state.health.dead ? '已死亡' : '昏迷 · 未稳定';
+      const {dead, stableRecoveryMinute, stableRecoverySecond} = person(fighter).state.health;
+      const condition = recover ? `昏迷且稳定 · 恢复期限为个人经历第 ${stableRecoveryMinute * 60 + stableRecoverySecond} 秒`
+        : dead ? '已死亡' : '昏迷 · 未稳定';
       const fallen = summary.getByRole('row').filter({hasText: '持剑战士'});
       const cells = await fallen.getByRole('cell').allInnerTexts();
       assert.deepEqual(cells.slice(0, 4), ['持剑战士', '留在场景', '(1, 1)', `0 / ${person(fighter).maximumHitPoints} · ${condition}`]);
@@ -348,19 +359,165 @@ async function main() {
     assert.deepEqual(await pack.getByRole('cell').allInnerTexts(), ['行囊', '撤出战士', '3']);
     if (victory) {
       await pane('combat');
-      const sceneSecond = () => Number(domain().space.clocks.find(row => row.space.kind === 'SCENE' && row.space.id === scene).second);
       const before = sceneSecond(), recovery = monster(wolf).stableRecoverySecond;
+      await field('domain-captive', 'actorId').selectOption(wolf);
+      await domainAction('domain-captive');
+      assert.equal(monster(wolf).disposition, 'CAPTURED');
+      assert.match(await form('domain-combat-map-markers').locator('tr').filter({hasText: wolfName}).textContent(), /看押中/);
+      assert.equal(await form('domain-combat-start').isDisabled(), true);
+      assert.equal(await form('domain-opening-roster').locator(`[data-participant-id="${wolf}"]`).count(), 0);
       await combat('EXPLORATION_ADVANCE_TIME', {seconds: 60});
       assert.equal(sceneSecond(), before + 60);
       assert.equal(monster(wolf).hitPoints, 0);
       assert.equal(monster(wolf).stableRecoverySecond, recovery);
+      assert.ok((await form('domain-combat-summary').locator('.handoff-next').innerText())
+        .includes(`稳定恢复还需 ${recovery - sceneSecond()} 秒`));
       assert.equal(await summary.innerText(), confirmedText);
+      await combat('EXPLORATION_ADVANCE_TIME', {seconds: recovery - sceneSecond()});
+      assert.equal(monster(wolf).hitPoints, 1);
+      assert.equal(monster(wolf).disposition, 'CAPTURED');
+      assert.equal(monster(wolf).stableRecoverySecond, null);
+      await focusSpace(host, action, 'WORLD', anchor);
+      await enterScene(host, action, scene, [[fighter, 1, 1, 0]]);
+      await pane('combat');
+      assert.equal(await form('domain-combat-start').isDisabled(), true, 'Only the returning fighter can enter initiative');
+      phase = 'release the recovered captive with the fighter present';
+      await field('domain-captive', 'kind').selectOption('EXPLORATION_RELEASE_MONSTER');
+      await field('domain-captive', 'actorId').selectOption(wolf);
+      await domainAction('domain-captive');
+      assert.equal(monster(wolf).disposition, 'FREE');
+      assert.equal(await form('domain-combat-start').isEnabled(), true);
+      assert.equal(await form('domain-opening-roster').locator(`[data-participant-id="${wolf}"]`).count(), 1);
+    } else if (recover) {
+      phase = 'recover the fallen fighter and retrieve the original sword';
+      const dropPanel = form('domain-dropped-items');
+      const takeSword = dropPanel.locator(`button[data-item-id="${sword}"]`);
+      assert.match(await dropPanel.innerText(), /持剑战士 · 长剑 · \(1, 1\) · 角色当前无法行动/);
+      assert.equal(await takeSword.isEnabled(), false);
+      await pane('combat');
+      const advice = form('domain-combat-summary').locator('.handoff-next').filter({hasText: '持剑战士'});
+      const deadline = domain().deadlines.find(entry => entry.subjectId === fighter).spaceDeadline;
+      assert.ok(deadline > sceneSecond());
+      await combat('EXPLORATION_ADVANCE_TIME', {seconds: 60});
+      assert.ok((await advice.innerText()).includes(`稳定恢复还需 ${deadline - sceneSecond()} 秒`));
+      assert.equal(person(fighter).hitPoints, 0);
+      assert.equal(actor(fighter).prone, true);
+
+      const health = 'domain-environment';
+      await field(health, 'kind').selectOption('EXPLORATION_HEALTH');
+      await field(health, 'actorId').selectOption(fighter);
+      await field(health, 'targetId').selectOption(fighter);
+      await selectRule(health, 'healthRule', 'health.srd2014');
+      await selectRule(health, 'effect', 'vital_effect.dm_healing');
+      await domainAction(health);
+      assert.ok(person(fighter).hitPoints > 0);
+      assert.equal(person(fighter).state.health.stableRecoveryMinute, null);
+      assert.equal(actor(fighter).prone, true);
+      await pane('world');
+      assert.match(await dropPanel.innerText(), /请先起身/);
+      assert.equal(await takeSword.isEnabled(), false);
+      await pane('combat');
+      await combat('STAND_UP');
+      assert.equal(actor(fighter).prone, false);
+      assert.equal(await summary.innerText(), confirmedText);
+
+      await pane('world');
+      const leave = 'domain-scene-leave', fighterForDeparture = form('domain-scene-leave-subjects')
+        .locator(`[data-character="${fighter}"] [name="join"]`);
+      const beforeLeave = domain();
+      await fighterForDeparture.check();
+      const blockers = form('domain-leave-blockers');
+      assert.match(await blockers.innerText(), /持剑战士的长剑仍掉在 \(1, 1\)/);
+      assert.equal(await submit(leave).isDisabled(), true);
+      await blockers.getByRole('link', {name: '待取回装备'}).click();
+      assert.deepEqual((await readHost()).campaign.domain, beforeLeave);
+      assert.equal(await takeSword.isEnabled(), true);
+      await action('domain', () => takeSword.click());
+      const carried = person(fighter).state.equipment;
+      assert.deepEqual(carried, [{...retainedSword, location: 'CARRIED', groundCombatId: null, groundX: null, groundY: null}]);
+      assert.equal(await dropPanel.count(), 0);
+      await form('campaign-log-toggle').click();
+      await form('storage-history').getByText(/持剑战士 从 林地路口 \(1, 1\) 取回长剑/).waitFor();
+      await form('campaign-log-close').click();
+      await fighterForDeparture.check();
+      await domainAction(leave);
+      assert.deepEqual(position(fighter).space, {kind: 'WORLD', id: anchor});
+      assert.equal(position(fighter).grid, null);
+      assert.deepEqual(person(fighter).state.equipment, carried);
+
+      phase = 'explain last scene subject, numbered destination and the party member left at rest';
+      const zonedScene = await createScene(host, action, '终点测试场景', 'RULES');
+      await enterScene(host, action, zonedScene, [[fighter, 1, 1, 0], [ally, 0, 1, 0]]);
+      await pane('combat');
+      const environment = 'domain-environment';
+      await field(environment, 'actorId').selectOption(fighter);
+      await field(environment, 'kind').selectOption('CREATE_ENVIRONMENT_ZONE');
+      await selectRule(environment, 'rule', 'environment.antimagic_zone');
+      await domainAction(environment);
+      const zone = domain().combats.find(row => row.current.combatId === zonedScene).current.environmentZones.at(-1);
+      await pane('world');
+      const allyForDeparture = form('domain-scene-leave-subjects').locator(`[data-character="${ally}"] [name="join"]`);
+      await fighterForDeparture.check();
+      assert.equal(await submit(leave).isEnabled(), true);
+      await allyForDeparture.check();
+      assert.match(await blockers.innerText(), /最后一批规则主体.*antimagic area.*\(0, 0\)/);
+      assert.equal(await submit(leave).isDisabled(), true);
+      await blockers.getByRole('link', {name: /结束环境区域/}).click();
+      assert.equal(await field(environment, 'kind').inputValue(), 'END_ENVIRONMENT_ZONE');
+      assert.equal(await field(environment, 'zoneKey').inputValue(), zone.zoneKey);
+      await domainAction(environment);
+      await pane('world');
+      await domainAction(leave);
+      assert.equal(position(fighter).space.id, anchor);
+      assert.equal(position(ally).space.id, anchor);
+
+      await createNode(host, action, anchorName);
+      const destination = domain().nodes.find(row => row.id !== anchor && row.name === anchorName).id;
+      await field('domain-link', 'to').selectOption(destination);
+      await domainAction('domain-link');
+      const locationOption = id => form('domain-space-choice').locator(`option[value="WORLD:${id}"]`);
+      const originLabel = (await locationOption(anchor).textContent()).match(/林间营地 #\d+/)[0];
+      const destinationLabel = (await locationOption(destination).textContent()).match(/林间营地 #\d+/)[0];
+      assert.notEqual(originLabel, destinationLabel);
+      assert.equal(await field('domain-travel', 'targetNodeId').locator(`option[value="${destination}"]`).textContent(), destinationLabel);
+      await pane('growth');
+      const rest = 'domain-rest';
+      await field(rest, 'characterId').selectOption(ally);
+      await field(rest, 'kind').selectOption('REST_STARTED');
+      await field(rest, 'restKind').selectOption('SHORT_REST');
+      await domainAction(rest);
+      await field(rest, 'kind').selectOption('TIME_ADVANCED');
+      await field(rest, 'activity').selectOption('LIGHT');
+      await field(rest, 'minutes').fill('60');
+      await domainAction(rest);
+      await field(rest, 'kind').selectOption('REST_COMPLETED');
+      await domainAction(rest);
+      assert.equal(person(ally).state.rest.active.phase, 'SPENDING_HIT_DICE');
+      await pane('world');
+      const travel = 'domain-travel';
+      await form('domain-travel-subjects').locator(`[data-character="${fighter}"] [name="join"]`).check();
+      await field(travel, 'adjudication').fill('验证分开转场与留守休息');
+      assert.equal(await submit(travel).isEnabled(), true);
+      await field(travel, 'minutes').fill('1');
+      const travelBlockers = form('domain-travel-blockers');
+      assert.match(await travelBlockers.innerText(), /撤出战士留在出发节点，仍在花费生命骰.*推进出发节点的时间/);
+      assert.equal(await submit(travel).isDisabled(), true);
+      await travelBlockers.getByRole('link', {name: /结束休息/}).click();
+      assert.equal(await field(rest, 'characterId').inputValue(), ally);
+      assert.equal(await field(rest, 'kind').inputValue(), 'REST_ENDED');
+      await domainAction(rest);
+      await pane('world');
+      await domainAction(travel);
+      assert.equal(position(fighter).space.id, destination);
+      assert.equal(position(ally).space.id, anchor);
     }
     await action('end', () => form('storage-end').click());
     owned = false;
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({result: 'PASSED', scenario, attempts, controlledPlayers: seats.length,
-      knockout: victory, opportunityStoppedBeforeExit: !victory, withdrewThroughExit: true, reopenedExactDomain: true}));
+      knockout: victory || recover, opportunityStoppedBeforeExit: !victory, withdrewThroughExit: true,
+      reopenedExactDomain: true, recoveredOriginalItemAndLeft: recover,
+      explainedLastSubjectAndSourceRest: recover, captiveExcludedFromOpening: victory}));
   } catch (failure) {
     throw new Error(`${phase}: ${failure.message}`, {cause: failure});
   } finally {

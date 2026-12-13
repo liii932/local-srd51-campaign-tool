@@ -21,12 +21,12 @@ class Schema2ExplorationRulesTest {
                 b.combatants(),b.initiative(),b.flows(),b.ongoingEffects(),b.readyPreparations(),b.triggerFacts(),b.shields(),b.concentrationHolders(),b.environmentZones(),b.suppressionCauses());
     }
     @Test void oneAuthoritativeIntervalAdvancesEveryExistingClockOnceAndPreservesOriginalSources() {
-        var plan=Schema2ExplorationRules.advanceTime(fixture.roster,60,UUID.randomUUID());
+        var plan=Schema2ExplorationRules.advanceTime(fixture.roster,28_800,UUID.randomUUID());
         assertEquals(2,plan.changes().size());
-        for(Context c:plan.after().values()) assertEquals(60,Schema2SpellRules.second(c.character()));
+        for(Context c:plan.after().values()) assertEquals(28_800,Schema2SpellRules.second(c.character()));
         for(Context c:fixture.roster.values()) assertEquals(0,Schema2SpellRules.second(c.character()));
-        assertTrue(plan.changes().stream().allMatch(c->c.timeAdvance()&&c.seconds()==60&&c.after().version()==c.before().version()+1));
-        Battle ended=Schema2ExplorationRules.expire(exploration(),60,new ArrayList<>());
+        assertTrue(plan.changes().stream().allMatch(c->c.timeAdvance()&&c.seconds()==28_800&&c.after().version()==c.before().version()+1));
+        Battle ended=Schema2ExplorationRules.expire(exploration(),28_800,new ArrayList<>());
         assertEquals(60,ended.ongoingEffects().getFirst().expiresAtSecond());assertEquals(EffectStatus.ENDED,ended.ongoingEffects().getFirst().status());
     }
     @Test void unstableCharactersCannotSkipTheirNextRealTurnByAdvancingExploration() {
@@ -34,7 +34,7 @@ class Schema2ExplorationRulesTest {
         roster.put(fixture.a,withState(c,withHealth(c.character(),0,HealthState.INITIAL)));
         assertEquals("S2_EXPLORATION_UNSTABLE_CHARACTER",assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.advanceTime(roster,6,UUID.randomUUID())).getMessage());
         assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.advanceTime(fixture.roster,0,UUID.randomUUID()));
-        assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.advanceTime(fixture.roster,61,UUID.randomUUID()));
+        assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.advanceTime(fixture.roster,28_801,UUID.randomUUID()));
     }
     @Test void walkingRequiresContinuousUnoccupiedCellsWithinActualSpeedAndSixSeconds() {
         Battle b=exploration();
@@ -44,6 +44,16 @@ class Schema2ExplorationRulesTest {
         assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.prepareMove(fixture.roster,b,fixture.a,tooLong));
         assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.prepareMove(fixture.roster,fixture.battle,fixture.a,List.of(new Position(1,0))));
     }
+    @Test void equipmentReturnRouteUsesSceneBoundsAndOccupiedCells() {
+        var grid = new Schema2CombatRules.SceneGrid(3, 3);
+        var from = new Position(0, 0);
+        var item = new Position(2, 0);
+        assertEquals(2, Schema2ExplorationRules.groundReturnSteps(grid, from, item, Set.of(new Position(1, 0))));
+        assertEquals(4, Schema2ExplorationRules.groundReturnSteps(grid, from, item,
+                Set.of(new Position(1, 0), new Position(1, 1))));
+        assertEquals(0, Schema2ExplorationRules.groundReturnSteps(grid, item, item, Set.of(new Position(1, 0))));
+    }
+
     @Test void crawlingCannotInventAMissingFrozenMovementRule() {
         var files = packages();
         var definitions = Schema2GrantFixtures.json(files.getFirst().get("rules.json")).getAsJsonArray();

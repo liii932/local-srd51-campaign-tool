@@ -24,7 +24,7 @@ final class Schema2EncounterOpeningRules {
 
     static Plan prepare(Map<UUID, Context> roster, Battle battle, Command command, UUID operation) {
         Map<UUID, Combatant> actors = new HashMap<>();
-        for (Combatant actor : battle.combatants()) actors.put(actor.characterId(), actor);
+        for (Combatant actor : battle.combatParticipants()) actors.put(actor.characterId(), actor);
         OpeningInput input = command.opening();
         Map<UUID, UUID> initiativeSources = input == null ? Map.of() : initiativeSources(battle, input, actors);
         Map<UUID, List<UUID>> opposingThreats = input == null || input.stealthGroups().isEmpty() ? Map.of()
@@ -76,7 +76,7 @@ final class Schema2EncounterOpeningRules {
     }
 
     private static Map<UUID, List<UUID>> opposingThreats(Map<UUID, Context> roster, Battle battle) {
-        List<Combatant> living = battle.combatants().stream()
+        List<Combatant> living = battle.combatParticipants().stream()
                 .filter(actor -> Schema2MonsterRules.living(roster, battle, actor.characterId()))
                 .sorted(Comparator.comparing(Combatant::characterId, Schema2CombatHistory.UUID_ORDER)).toList();
         Map<UUID, List<UUID>> threats = new HashMap<>();

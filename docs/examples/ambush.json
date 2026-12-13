@@ -1,0 +1,20 @@
+{
+  "format": 2,
+  "name": "林道伏击",
+  "nodes": [{"key": "road", "name": "山口驿道"}],
+  "links": [],
+  "openingScene": "bend",
+  "scenes": [{"key": "bend", "name": "弯道", "node": "road", "width": 14, "height": 10}],
+  "characters": [
+    {"name": "飞栎", "classKey": "rogue", "backgroundKey": "custom_artisan", "scene": "bend", "x": 3, "y": 4},
+    {"name": "星灯", "classKey": "cleric", "backgroundKey": "acolyte", "scene": "bend", "x": 2, "y": 5},
+    {"name": "青岚", "classKey": "wizard", "backgroundKey": "acolyte", "scene": "bend", "x": 2, "y": 4},
+    {"name": "砾岩", "classKey": "fighter", "backgroundKey": "custom_artisan", "scene": "bend", "x": 4, "y": 5}
+  ],
+  "monsters": [
+    {"name": "北坡地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 5, "y": 2},
+    {"name": "南坡地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 5, "y": 7},
+    {"name": "树后地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 10, "y": 2},
+    {"name": "岩后地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 10, "y": 7}
+  ]
+}

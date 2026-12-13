@@ -84,6 +84,51 @@ class CampaignChannelDivinityIntegrationTest {
         }
     }
 
+    @Test void capturedCreatureRemainsAnOccupantAndBecomesATargetAgainAfterRelease() throws Exception {
+        try (var game = new Fixture(temporary)) {
+            CampaignWolfBiteIntegrationTest.createWithDeliveredRules(game.service, "生命领域与俘虏");
+            UUID cleric = cleric(game), guard = game.character("卫士", "PC");
+            advance(game, cleric);
+            holySymbol(game, cleric);
+            UUID sword = UUID.randomUUID();
+            game.equipment(sword.toString(), guard, "ITEM_ACQUIRED", new EquipmentInput(sword,
+                    game.rule("equipment.item", "item.greatsword"), "CARRIED", "取得巨剑"));
+            game.equipment(id(), guard, "ITEM_EQUIPPED", new EquipmentInput(sword, null, "BOTH_HANDS", "持巨剑"));
+            UUID prisoner = UUID.randomUUID();
+            game.dice.addAll(List.of(20, 10, 1));
+            CampaignDomainsCombatIntegrationTest.startScene(game.service,
+                    List.of(new Deployment(guard, new Position(1, 1), 0), new Deployment(cleric, new Position(1, 2), 0)),
+                    List.of(new MonsterDeployment(prisoner, game.rule("adventure.monster", "monster.goblin"), new Position(2, 1), 1)));
+            game.combat(Command.action(Kind.BEGIN_ATTACK, guard));
+            game.combat(Command.attack(guard, prisoner, sword), 18, 5, 5);
+            var flow = game.battle().activeFlow();
+            game.combat(Command.knockout(Kind.KNOCK_OUT, guard, flow.flowKey(), flow.leafFrameKey()), 4);
+            game.combat(Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            game.combat(Command.action(Kind.EXPLORATION_CAPTURE_MONSTER, prisoner));
+            game.combat(Command.reenter(cleric, List.of(cleric, guard)), 20, 1);
+
+            var view = game.service.current().domain().getAsJsonArray("combats").get(0).getAsJsonObject();
+            assertEquals(3, view.getAsJsonObject("current").getAsJsonArray("combatants").size());
+            assertFalse(view.getAsJsonObject("turnBudgets").has(prisoner.toString()));
+            assertTrue(view.getAsJsonArray("weaponTargets").isEmpty());
+            assertTrue(view.getAsJsonObject("preserveLifeTargets").isEmpty());
+            var allocation = Command.preserveLife(cleric, List.of(new HealingAllocation(prisoner, 1)));
+            game.reject(allocation, "S2_PRESERVE_LIFE_ALLOCATION");
+            assertEquals(1, resource(game, cleric, CHANNEL).current());
+            assertEquals(0, monster(game, prisoner).hitPoints());
+
+            game.combat(Command.action(Kind.CONFIRM_CEASEFIRE, null));
+            game.combat(Command.action(Kind.EXPLORATION_RELEASE_MONSTER, prisoner));
+            game.combat(Command.reenter(cleric, List.of(cleric, guard, prisoner)), 20, 10, 1);
+            view = game.service.current().domain().getAsJsonArray("combats").get(0).getAsJsonObject();
+            assertTrue(view.getAsJsonObject("turnBudgets").has(prisoner.toString()));
+            assertEquals(prisoner.toString(), view.getAsJsonArray("weaponTargets").get(0).getAsString());
+            assertTrue(view.getAsJsonObject("preserveLifeTargets").has(prisoner.toString()));
+            game.combat(allocation);
+            assertEquals(1, monster(game, prisoner).hitPoints());
+        }
+    }
+
     @Test void hearingAtThirtyFeetPersistsAndDamageEndsOnlyTheFailedSave() throws Exception {
         try (var game = new Fixture(temporary)) {
             CampaignWolfBiteIntegrationTest.createWithDeliveredRules(game.service, "驱散亡灵的范围");

@@ -36,7 +36,7 @@ final class Schema2TurnUndeadRules {
         for (MonsterInstance monster : battle.monsters().stream()
                 .sorted(Comparator.comparing(MonsterInstance::monsterId, Schema2CombatHistory.UUID_ORDER)).toList()) {
             UUID target = monster.monsterId();
-            if (monster.hitPoints() == 0 || origin.distanceFeet(combatant(battle, target).position()) > RANGE_FEET
+            if (monster.captured() || monster.hitPoints() == 0 || origin.distanceFeet(combatant(battle, target).position()) > RANGE_FEET
                     || Schema2MonsterRules.definition(roster, monster.monster()).statBlock().creatureType() != UNDEAD)
                 continue;
             // The finite scene models sight barriers and hiding. The spoken prayer is audible within range.
@@ -123,7 +123,8 @@ final class Schema2TurnUndeadRules {
             UUID target = save.targetId();
             BatchCheck check = save.check();
             MonsterInstance old = previous.get(target);
-            if (old == null || old.hitPoints() == 0 || last != null && Schema2CombatHistory.UUID_ORDER.compare(last, target) >= 0
+            if (old == null || old.captured() || old.hitPoints() == 0
+                    || last != null && Schema2CombatHistory.UUID_ORDER.compare(last, target) >= 0
                     || combatant(before, caster).position().distanceFeet(combatant(before, target).position()) > RANGE_FEET
                     || !save.heardCaster() || save.sawCaster() != Schema2ObservationRules.visible(before, target, caster)
                     || check == null || !SAVE_PURPOSE.equals(check.purpose()) || !WISDOM.equals(check.abilityKey())

@@ -6,6 +6,8 @@ import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.module.composition.ProductionSchema2Projection.StoredMember;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CharacterEquipmentRules;
+import com.dndtool.service.Schema2CombatHistory;
+import com.dndtool.service.Schema2CombatRules;
 import com.dndtool.service.Schema2CombatState;
 import com.google.gson.*;
 import java.io.*;
@@ -15,6 +17,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.*;
 import java.security.SecureRandom;
 import java.sql.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import static com.dndtool.service.storage.CampaignData.*;
@@ -28,7 +31,9 @@ public final class CampaignStorageService implements AutoCloseable {
     }
     @FunctionalInterface public interface CommandGuard { void validate(AccessSnapshot current); }
     public record Status(String state, long epoch, String runId, List<String> residualRunIds, List<String> saveFiles) { }
-    public record HostState(Status status, List<SavedCampaign> savedCampaigns) { }
+    public record HostState(Status status, List<SavedCampaign> savedCampaigns, String lastSavedFileKey,
+                            boolean lastSavedFileAvailable, String sourceFileKey, Integer sourceEventTail,
+                            String runSavedFileKey) { }
     public record EventView(long sequence, String operationId, String kind, String subjectId) { }
     public record CommandResult(String requestId, boolean replayed, long acceptedRevision, long sequence,
                                 String subjectId) { }
@@ -36,8 +41,18 @@ public final class CampaignStorageService implements AutoCloseable {
                                List<EventView> history, CommandResult lastCommand, JsonObject domain) { }
     public record SaveResult(String fileKey, long revision, String sha256) { }
     public record ImportResult(String fileKey, String name, long eventTail, String sha256) { }
-    public record SavedCampaign(String fileKey, String name, long eventTail, boolean available) { }
-    private record SaveEntry(Object fileId, FileTime modified, long size, SavedCampaign summary) { }
+    public record SaveProgress(String spaceName, String spaceKind, String sceneMode, long clockSecond) { }
+    public record SavedCampaign(String fileKey, String name, long eventTail, boolean available,
+                                String savedAt, SaveProgress progress) { }
+    private record SummaryFile(String key, Path path, BasicFileAttributes attributes) { }
+    private record SaveEntry(Object fileId, FileTime modified, long size, String digest, SavedCampaign summary) {
+        SaveEntry(BasicFileAttributes attrs, String digest, SavedCampaign summary) {
+            this(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size(), digest, summary);
+        }
+        boolean matches(BasicFileAttributes attrs) {
+            return Objects.equals(fileId, attrs.fileKey()) && size == attrs.size() && modified.equals(attrs.lastModifiedTime());
+        }
+    }
     public enum Boundary { AFTER_PREPARATION_DIRECTORY, AFTER_PREPARATION_LOCK, AFTER_INPUT_STAGING_CREATE, DURING_INPUT_WRITE, AFTER_INPUT_LINK, AFTER_INPUT_WRITE,
                            AFTER_ALLOCATION_STAGING_CREATE, DURING_ALLOCATION_WRITE, AFTER_ALLOCATION_LINK, AFTER_ALLOCATION_WRITE, AFTER_PREPARATION_PUBLISH, AFTER_DATABASE_PREPARATION, AFTER_DDL, AFTER_INIT_COMMIT, AFTER_CHARACTER_UPDATE, AFTER_BUSINESS_COMMIT,
                            AFTER_P0, AFTER_TEMP, AFTER_P2, BEFORE_P3_COMMIT, AFTER_P3_COMMIT,
@@ -64,13 +79,14 @@ public final class CampaignStorageService implements AutoCloseable {
     private final FaultInjector faults;
     private final java.util.function.IntUnaryOperator dice;
     private final LocalRuleLibrary ruleLibrary;
+    private final CampaignSaveMetadata saveMetadata;
     private final Map<String, SaveEntry> saveSummaries = new HashMap<>();
     private Active active;
     private boolean closed;
 
     private static final class Active implements AutoCloseable {
         final String runId; final Path directory, database; final FileChannel lockChannel; final FileLock lock;
-        StoragePlan plan; String blocked; Snapshot initialInput; VerifiedState verified;
+        StoragePlan plan; String blocked; String sourceFileKey; Snapshot initialInput; VerifiedState verified;
         Active(String id, Path directory, FileChannel channel, FileLock lock, StoragePlan plan) {
             runId = id; this.directory = directory; database = directory.resolve("run.db"); lockChannel = channel; this.lock = lock; this.plan = plan;
         }
@@ -95,7 +111,7 @@ public final class CampaignStorageService implements AutoCloseable {
         for (Path privateDirectory : List.of(this.root, runs, saves)) ManagedCampaignFiles.privateDirectory(privateDirectory);
         OwnedLock ownership = acquireRootLock(this.root);
         instanceChannel = ownership.channel(); instanceLock = ownership.lock();
-        try { catalog = StorageSchemaCatalog.bundled(); }
+        try { catalog = StorageSchemaCatalog.bundled(); saveMetadata = new CampaignSaveMetadata(this.root); }
         catch (RuntimeException | Error e) {
             try { releaseRootLock(this.root, ownership); } catch (IOException | RuntimeException | Error release) { e.addSuppressed(release); }
             throw e;
@@ -105,7 +121,16 @@ public final class CampaignStorageService implements AutoCloseable {
     public synchronized LocalRuleLibrary ruleLibrary() { ensureOpen(); return ruleLibrary; }
     public synchronized HostState hostState() {
         Status status = status();
-        return new HostState(status, summaries(status.saveFiles()));
+        List<SavedCampaign> summaries = summaries(status.saveFiles());
+        var latest = saveMetadata.latest();
+        var stamp = latest != null && latest.accepted() ? latest.stamp() : null;
+        String lastKey = stamp == null ? null : stamp.fileKey();
+        SaveEntry lastEntry = saveSummaries.get(lastKey);
+        boolean available = stamp != null && lastEntry != null && stamp.digest().equals(lastEntry.digest());
+        String source = active == null ? null : active.sourceFileKey;
+        Integer sourceEventTail = source == null ? null : active.initialInput.history().size();
+        String runSaved = active != null && stamp != null && active.runId.equals(stamp.runId()) ? lastKey : null;
+        return new HostState(status, summaries, lastKey, available, source, sourceEventTail, runSaved);
     }
     public synchronized List<SavedCampaign> savedCampaigns() {
         ensureOpen();
@@ -116,35 +141,75 @@ public final class CampaignStorageService implements AutoCloseable {
 
     private List<SavedCampaign> summaries(List<String> visible) {
         saveSummaries.keySet().retainAll(new HashSet<>(visible));
-        return visible.stream().map(this::saveSummary)
-                .sorted(Comparator.comparing(SavedCampaign::available).reversed().thenComparing(SavedCampaign::name)
-                        .thenComparingLong(SavedCampaign::eventTail).thenComparing(SavedCampaign::fileKey)).toList();
+        List<SavedCampaign> rows = new ArrayList<>(visible.size());
+        List<SummaryFile> pending = new ArrayList<>();
+        for (String key : visible) {
+            try {
+                Path path = checkedSavePath(key);
+                var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                SaveEntry cached = saveSummaries.get(key);
+                if (cached != null && cached.matches(attrs)) rows.add(cached.summary());
+                else pending.add(new SummaryFile(key, path, attrs));
+            } catch (IOException | StorageException unreadable) {
+                saveSummaries.remove(key);
+                rows.add(unavailableSummary(key));
+            }
+        }
+        // Smaller saves often contain earlier prefixes. Size only schedules independent validation.
+        pending.sort(Comparator.comparingLong(file -> file.attributes().size()));
+        for (SummaryFile file : pending) rows.add(saveSummary(file));
+        return rows.stream()
+                .sorted(Comparator.comparing(SavedCampaign::available).reversed()
+                        .thenComparing(s -> s.savedAt() == null ? null : Instant.parse(s.savedAt()),
+                                Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(SavedCampaign::name).thenComparing(SavedCampaign::fileKey)).toList();
     }
 
     // This cache supplies list labels only. Every file operation still verifies the selected file.
-    private SavedCampaign saveSummary(String key) {
+    private SavedCampaign saveSummary(SummaryFile file) {
+        String key = file.key();
         try {
-            Path path = checkedSavePath(key);
-            var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            SaveEntry cached = saveSummaries.get(key);
-            if (cached != null && Objects.equals(cached.fileId(), attrs.fileKey()) && cached.size() == attrs.size()
-                    && cached.modified().equals(attrs.lastModifiedTime())) return cached.summary();
-            SavedCampaign summary;
-            try {
-                Document document = codec.decode(readBounded(path));
-                if (!key.equals(document.fileKey())) throw CampaignJson.bad("Saved campaign file identity differs");
-                summary = availableSummary(document);
-            } catch (StorageException invalid) { summary = new SavedCampaign(key, "", 0, false); }
-            saveSummaries.put(key, new SaveEntry(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size(), summary));
+            byte[] bytes = readBounded(file.path());
+            Document document = codec.decode(bytes);
+            if (!key.equals(document.fileKey())) throw CampaignJson.bad("Saved campaign file identity differs");
+            return cacheSummary(file.attributes(), document, CampaignJson.sha256(bytes));
+        } catch (StorageException invalid) {
+            SavedCampaign summary = unavailableSummary(key);
+            saveSummaries.put(key, new SaveEntry(file.attributes(), null, summary));
             return summary;
-        } catch (IOException | StorageException unreadable) {
+        } catch (IOException unreadable) {
             saveSummaries.remove(key);
-            return new SavedCampaign(key, "", 0, false);
+            return unavailableSummary(key);
         }
     }
 
-    private static SavedCampaign availableSummary(Document document) {
-        return new SavedCampaign(document.fileKey(), document.snapshot().name(), document.snapshot().history().size(), true);
+    private SavedCampaign cacheSummary(BasicFileAttributes attrs, Document document, String digest) {
+        SavedCampaign summary = availableSummary(document, digest);
+        saveSummaries.put(document.fileKey(), new SaveEntry(attrs, digest, summary));
+        return summary;
+    }
+
+    private static SavedCampaign unavailableSummary(String key) {
+        return new SavedCampaign(key, "", 0, false, null, null);
+    }
+
+    private SavedCampaign availableSummary(Document document, String digest) {
+        Snapshot snapshot = document.snapshot();
+        var domain = snapshot.domains();
+        var focus = domain.space().focus().space();
+        SaveProgress progress = null;
+        if (focus != null) {
+            long second = domain.space().clock(focus).second();
+            if (focus.kind().equals("SCENE")) {
+                var scene = domain.space().scene(focus.id());
+                progress = new SaveProgress(scene.name(), focus.kind(), scene.mode(), second);
+            } else {
+                var world = domain.nodes().stream().filter(n -> n.id().equals(focus.id())).findFirst().orElseThrow();
+                progress = new SaveProgress(world.name(), focus.kind(), null, second);
+            }
+        }
+        return new SavedCampaign(document.fileKey(), snapshot.name(), snapshot.history().size(), true,
+                saveMetadata.savedAt(document.fileKey(), digest), progress);
     }
     public synchronized Status status() {
         ensureOpen();
@@ -214,7 +279,8 @@ public final class CampaignStorageService implements AutoCloseable {
     public synchronized CampaignView open(String fileKey) {
         ensureIdle(); CampaignJson.uuid(fileKey);
         try {
-            Path file = checkedSavePath(fileKey); Document input = codec.decode(readBounded(file));
+            byte[] bytes = readBounded(checkedSavePath(fileKey));
+            Document input = codec.decode(bytes);
             if (!input.fileKey().equals(fileKey)) throw new StorageException("INVALID_FILE", "Filename and portable file identity differ");
             var frozen = input.snapshot().domains().material();
             var members = frozen.binding().members();
@@ -222,7 +288,7 @@ public final class CampaignStorageService implements AutoCloseable {
                     .orElseGet(() -> prepareRules(members).projection());
             if (!frozen.equals(CampaignDomainData.Material.of(projection)))
                 throw new StorageException("RULE_COMPOSITION_MISMATCH", "The original packages differ from the complete frozen campaign material");
-            return initialize(input.snapshot());
+            return initialize(input.snapshot(), fileKey, bytes);
         } catch (IOException e) { throw io("Cannot read the selected campaign file", e); }
     }
 
@@ -276,7 +342,10 @@ public final class CampaignStorageService implements AutoCloseable {
             if (!document.fileKey().equals(fileKey)) throw new StorageException("INVALID_FILE", "Filename differs from the portable file identity");
             // Remove the verified staging name first: interruption must retain the complete artifact.
             removeVerifiedImportStaging(saves.resolve(fileKey + ".tmp"), bytes);
-            Files.delete(file); forceDirectory(saves);
+            Files.delete(file);
+            saveSummaries.remove(fileKey);
+            forceDirectory(saves);
+            saveMetadata.removeStamp(fileKey, CampaignJson.sha256(bytes));
         } catch (IOException e) { throw io("Cannot delete the exact saved file", e); }
     }
 
@@ -335,12 +404,12 @@ public final class CampaignStorageService implements AutoCloseable {
     private JsonObject discardAuthorization(String runId, Path directory) throws IOException {
         byte[] allocationBytes = readBounded(directory.resolve("allocation.json"));
         JsonObject allocation = CampaignJson.read(allocationBytes);
-        CampaignJson.fields(allocation, "runId", "applicationModel", "storageModel", "planDigest", "inputDigest", "modules");
+        String source = allocationSource(allocation);
         if (!CampaignJson.string(allocation, "runId").equals(runId) || !CampaignJson.string(allocation, "applicationModel").equals(CampaignCodec.APPLICATION_MODEL)
                 || !CampaignJson.string(allocation, "storageModel").equals(CampaignCodec.STORAGE_MODEL)) throw new StorageException("UNSUPPORTED_RUN", "Residual allocation does not belong to this application and run");
         byte[] input = readBounded(directory.resolve("input.json"));
         if (!CampaignJson.sha256(input).equals(CampaignJson.string(allocation, "inputDigest"))) throw new StorageException("STORAGE_INTEGRITY", "Residual input differs from its allocation");
-        if (!codec.decode(input).fileKey().equals(runId)) throw new StorageException("STORAGE_INTEGRITY", "Residual input identity differs");
+        if (!codec.decode(input).fileKey().equals(source == null ? runId : source)) throw new StorageException("STORAGE_INTEGRITY", "Residual input identity differs");
         StoragePlan plan = catalog.plan(Set.of("runtime"));
         JsonArray modules = new JsonArray(); plan.moduleIds().forEach(modules::add);
         if (!plan.digest().equals(CampaignJson.string(allocation, "planDigest")) || !modules.equals(CampaignJson.array(allocation, "modules"))) throw new StorageException("STORAGE_INTEGRITY", "Residual allocation plan differs");
@@ -372,7 +441,7 @@ public final class CampaignStorageService implements AutoCloseable {
         if (allocated) {
             byte[] bytes = readBounded(directory.resolve("allocation.json"));
             JsonObject allocation = CampaignJson.read(bytes);
-            CampaignJson.fields(allocation, "runId", "applicationModel", "storageModel", "planDigest", "inputDigest", "modules");
+            allocationSource(allocation);
             for (String field : List.of("runId", "applicationModel", "storageModel", "planDigest", "inputDigest"))
                 if (!CampaignJson.string(allocation, field).equals(CampaignJson.string(marker, field))) throw new StorageException("STORAGE_INTEGRITY", "Discard allocation identity differs");
             if (!CampaignJson.sha256(bytes).equals(CampaignJson.string(marker, "allocationDigest"))) throw new StorageException("STORAGE_INTEGRITY", "Discard allocation digest differs");
@@ -395,7 +464,7 @@ public final class CampaignStorageService implements AutoCloseable {
 
     private static final Set<String> PREPARATION_FILES = Set.of("run.lock", "input.part", "input.json", "allocation.part", "allocation.json");
     private record Preparation(String runId, String inputDigest, String planDigest, int inputLength, Path directory) { }
-    private record PreparedInput(byte[] bytes, Snapshot snapshot) { }
+    private record PreparedInput(byte[] bytes, Snapshot snapshot, String sourceFileKey) { }
 
     private static Preparation preparation(Path path) {
         String[] pieces = path.getFileName().toString().substring(".prepare-".length()).split("_", -1);
@@ -406,15 +475,31 @@ public final class CampaignStorageService implements AutoCloseable {
         return new Preparation(CampaignJson.uuid(pieces[0]), pieces[1], pieces[2], length, path);
     }
 
-    private JsonObject allocation(String runId, StoragePlan plan, String inputDigest) {
+    private static String allocationSource(JsonObject allocation) {
+        if (allocation.has("sourceFileKey")) {
+            CampaignJson.fields(allocation, "runId", "applicationModel", "storageModel", "planDigest", "inputDigest", "modules", "sourceFileKey");
+            return CampaignJson.uuid(CampaignJson.string(allocation, "sourceFileKey"));
+        }
+        CampaignJson.fields(allocation, "runId", "applicationModel", "storageModel", "planDigest", "inputDigest", "modules");
+        return null;
+    }
+
+    private JsonObject allocation(String runId, StoragePlan plan, String inputDigest, String sourceFileKey) {
         JsonObject marker = new JsonObject(); marker.addProperty("runId", runId); marker.addProperty("applicationModel", CampaignCodec.APPLICATION_MODEL);
         marker.addProperty("storageModel", CampaignCodec.STORAGE_MODEL); marker.addProperty("planDigest", plan.digest()); marker.addProperty("inputDigest", inputDigest);
+        if (sourceFileKey != null) marker.addProperty("sourceFileKey", sourceFileKey);
         JsonArray modules = new JsonArray(); plan.moduleIds().forEach(modules::add); marker.add("modules", modules); return marker;
     }
 
     private CampaignView initialize(Snapshot input) {
+        return initialize(input, null, null);
+    }
+
+    private CampaignView initialize(Snapshot input, String sourceFileKey, byte[] decodedBytes) {
         StoragePlan plan = catalog.plan(Set.of("runtime"));
-        String runId = newId(); byte[] inputBytes = codec.encode(new Document(runId, input));
+        String runId = newId(); byte[] inputBytes = codec.encode(new Document(sourceFileKey == null ? runId : sourceFileKey, input));
+        // A noncanonical import may encode differently. Only reuse the exact bytes decoded by open().
+        PreparedInput opened = Arrays.equals(inputBytes, decodedBytes) ? new PreparedInput(inputBytes, input, sourceFileKey) : null;
         String inputDigest = CampaignJson.sha256(inputBytes);
         Path directory = runs.resolve(".prepare-" + runId + "_" + inputDigest + "_" + plan.digest() + "_" + inputBytes.length);
         // Atomic mkdir publishes the complete ownership binding before any preparation byte or DB exists.
@@ -423,12 +508,12 @@ public final class CampaignStorageService implements AutoCloseable {
             createPrivateDirectory(directory); forceDirectory(runs); faults.at(Boundary.AFTER_PREPARATION_DIRECTORY);
             preparing = lockRun(runId, directory, plan); faults.at(Boundary.AFTER_PREPARATION_LOCK);
             writePreparation(directory, "input", inputBytes, Boundary.DURING_INPUT_WRITE); faults.at(Boundary.AFTER_INPUT_WRITE);
-            writePreparation(directory, "allocation", CampaignJson.canonical(allocation(runId, plan, inputDigest)), Boundary.DURING_ALLOCATION_WRITE);
+            writePreparation(directory, "allocation", CampaignJson.canonical(allocation(runId, plan, inputDigest, sourceFileKey)), Boundary.DURING_ALLOCATION_WRITE);
             faults.at(Boundary.AFTER_ALLOCATION_WRITE);
             preparing.close(); preparing = null;
-            PreparedInput prepared = publishPreparation(preparation(directory), null);
+            PreparedInput prepared = publishPreparation(preparation(directory), opened);
             if (!prepared.snapshot().equals(input)) throw new StorageException("STORAGE_INTEGRITY", "Prepared input differs from its source campaign");
-            active = lockRun(runId, plan); active.initialInput = input; active.blocked = "PREPARING";
+            active = lockRun(runId, plan); active.initialInput = input; active.sourceFileKey = sourceFileKey; active.blocked = "PREPARING";
             faults.at(Boundary.AFTER_PREPARATION_PUBLISH);
             initializeDatabase(input, inputDigest); faults.at(Boundary.AFTER_INIT_COMMIT);
             if (!Arrays.equals(prepared.bytes(), readBounded(active.directory.resolve("input.json"))))
@@ -487,7 +572,7 @@ public final class CampaignStorageService implements AutoCloseable {
             if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue;
             if (full == null) throw new StorageException("STORAGE_INTEGRITY", "Allocation exists before a complete bound input");
             StoragePlan plan = catalog.plan(Set.of("runtime"));
-            byte[] expected = CampaignJson.canonical(allocation(prep.runId(), plan, prep.inputDigest()));
+            byte[] expected = CampaignJson.canonical(allocation(prep.runId(), plan, prep.inputDigest(), full.sourceFileKey()));
             byte[] actual = readPreparationPartial(path);
             if (!(name.endsWith(".part") ? prefix(actual, expected) : Arrays.equals(actual, expected))) throw new StorageException("STORAGE_INTEGRITY", "Allocation differs from its preparation binding");
         }
@@ -503,13 +588,13 @@ public final class CampaignStorageService implements AutoCloseable {
         return candidate.length <= expected.length && Arrays.equals(candidate, 0, candidate.length, expected, 0, candidate.length);
     }
     private PreparedInput validatePreparationInput(Preparation prep, byte[] bytes, PreparedInput verified) {
-        if (verified != null && Arrays.equals(bytes, verified.bytes())) return verified;
         if (bytes.length != prep.inputLength() || !CampaignJson.sha256(bytes).equals(prep.inputDigest())) throw new StorageException("STORAGE_INTEGRITY", "Preparation input digest differs");
-        Document document = codec.decode(bytes);
-        if (!document.fileKey().equals(prep.runId())) throw new StorageException("STORAGE_INTEGRITY", "Preparation input identity differs");
         StoragePlan plan = catalog.plan(Set.of("runtime"));
         if (!plan.digest().equals(prep.planDigest())) throw new StorageException("STORAGE_INTEGRITY", "Preparation plan identity differs");
-        return new PreparedInput(bytes, document.snapshot());
+        if (verified != null && Arrays.equals(bytes, verified.bytes())) return verified;
+        Document document = codec.decode(bytes);
+        // The complete preparation digest binds the opened file identity, or the run identity for new games.
+        return new PreparedInput(bytes, document.snapshot(), document.fileKey().equals(prep.runId()) ? null : document.fileKey());
     }
     private PreparedInput publishPreparation(Preparation prep, PreparedInput verified) throws IOException {
         PreparedInput prepared = verifyPreparation(prep, verified);
@@ -520,7 +605,7 @@ public final class CampaignStorageService implements AutoCloseable {
         if (publishInput) { Files.createLink(input, partial); forceDirectory(prep.directory()); }
         StoragePlan plan = catalog.plan(Set.of("runtime"));
         Path marker = prep.directory().resolve("allocation.json"), markerPartial = prep.directory().resolve("allocation.part");
-        byte[] expected = CampaignJson.canonical(allocation(prep.runId(), plan, prep.inputDigest()));
+        byte[] expected = CampaignJson.canonical(allocation(prep.runId(), plan, prep.inputDigest(), prepared.sourceFileKey()));
         boolean publishMarker = !Files.exists(marker, LinkOption.NOFOLLOW_LINKS);
         if (publishMarker) {
             if (Files.exists(markerPartial, LinkOption.NOFOLLOW_LINKS)) { // Exact prefix was verified before any mutation.
@@ -565,7 +650,7 @@ public final class CampaignStorageService implements AutoCloseable {
             if (!Files.exists(started, LinkOption.NOFOLLOW_LINKS)) {
                 if (!CampaignJson.sha256(readBounded(active.directory.resolve("input.json"))).equals(inputDigest))
                     throw new StorageException("STORAGE_INTEGRITY", "Published initialization input differs from its allocation");
-                writeNewForced(started, CampaignJson.canonical(allocation(active.runId, active.plan, inputDigest)));
+                writeNewForced(started, CampaignJson.canonical(allocation(active.runId, active.plan, inputDigest, active.sourceFileKey)));
                 forceDirectory(active.directory); faults.at(Boundary.AFTER_DATABASE_PREPARATION);
             }
         } catch (IOException e) { throw io("Database preparation did not complete", e); }
@@ -775,15 +860,22 @@ public final class CampaignStorageService implements AutoCloseable {
         JsonArray combats = new JsonArray();
         for (var history : state.combats()) {
             JsonObject view = json.toJsonTree(history).getAsJsonObject();
+            combats.add(view);
             var battle = history.current();
+            view.add("attackTotals", CampaignCombatView.attackTotals(history));
+            boolean focused = CampaignSpaceData.Ref.scene(battle.combatId()).equals(state.space().focus().space());
+            if (battle.status() == Schema2CombatState.Status.ENDED
+                    || (!focused && battle.status() != Schema2CombatState.Status.ACTIVE)) continue;
+            var roster = CampaignCombatView.roster(state, battle, material.projection());
+            if (focused && battle.activeFlow() == null)
+                view.add("castChoices", json.toJsonTree(CampaignCombatView.castChoices(roster, battle, material.projection())));
             if (battle.status() == Schema2CombatState.Status.ACTIVE) {
-                var roster = CampaignCombatView.roster(state, battle, material.projection());
                 JsonObject budgets = new JsonObject();
-                for (var actor : battle.combatants())
+                for (var actor : battle.combatParticipants())
                     budgets.add(actor.characterId().toString(), CampaignCombatView.turnBudget(roster, battle, actor));
                 view.add("turnBudgets", budgets);
                 view.add("weaponTargets", json.toJsonTree(CampaignCombatView.weaponTargets(battle)));
-                if (CampaignSpaceData.Ref.scene(battle.combatId()).equals(state.space().focus().space())) {
+                if (focused) {
                     view.add("monsterAttackChoices", json.toJsonTree(CampaignCombatView.monsterAttackChoices(roster, battle, metadata)));
                     view.addProperty("withdrawAvailable", CampaignCombatView.withdrawAvailable(roster, battle));
                     view.addProperty("actionSurgeAvailable", CampaignCombatView.actionSurgeAvailable(roster, battle));
@@ -798,13 +890,17 @@ public final class CampaignStorageService implements AutoCloseable {
                     view.addProperty("sculptSpellLimit", Schema2CombatState.MAX_SCULPT_TARGETS);
                 }
             }
-            combats.add(view);
         }
         result.add("characters", characters); result.add("combats", combats); result.add("nodes", json.toJsonTree(state.nodes()));
         result.add("positions", json.toJsonTree(state.positions())); result.add("items", json.toJsonTree(state.items())); result.add("roots", json.toJsonTree(state.roots()));
         JsonObject manual = json.toJsonTree(state.manual()).getAsJsonObject();
         manual.add("catalog", json.toJsonTree(CampaignManualData.catalog())); result.add("manual", manual);
         result.add("space", json.toJsonTree(state.space()));
+        JsonObject admissionLimits = new JsonObject();
+        admissionLimits.addProperty("ruleSubjects", Schema2CombatRules.MAX_COMBATANTS);
+        admissionLimits.addProperty("ruleCharacters", Schema2CombatHistory.MAX_CHARACTER_MEMBERS);
+        admissionLimits.addProperty("transferSubjects", CampaignSpaceCommands.MAX_TRANSFER_SUBJECTS);
+        result.add("sceneAdmissionLimits", admissionLimits);
         JsonArray deadlines = new JsonArray();
         for (var character : state.characters()) {
             var current = character.history().current();
@@ -916,7 +1012,12 @@ public final class CampaignStorageService implements AutoCloseable {
             repository.registerSave(c, result); return new SavePreparation(result, snapshot, bytes);
         });
         SaveReceipt receipt = prepared.receipt();
-        if (receipt.accepted()) { verifyActive(); active.blocked = null; return new SaveResult(receipt.fileKey(), receipt.revision(), receipt.rawDigest()); }
+        if (receipt.accepted()) {
+            try { recoverSaveMetadata(verifyActive(null).saves()); }
+            catch (IOException e) { throw new StorageException("SAVE_PENDING", "Accepted save labels require recovery", e); }
+            active.blocked = null;
+            return new SaveResult(receipt.fileKey(), receipt.revision(), receipt.rawDigest());
+        }
         active.blocked = "SAVE";
         try {
             faults.at(Boundary.AFTER_P0);
@@ -948,18 +1049,26 @@ public final class CampaignStorageService implements AutoCloseable {
                 // ATOMIC_MOVE is deliberately not used: POSIX providers may replace an existing target.
                 Files.createLink(target, temporary); forceDirectory(saves);
             }
-            verifyCandidate(target, receipt, source); faults.at(Boundary.AFTER_P2);
+            var attrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            Document verified = verifyCandidate(target, receipt, source); faults.at(Boundary.AFTER_P2);
             if (Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) {
                 rejectUnsafeFile(temporary, false);
                 if (!Files.isSameFile(target, temporary) && !Arrays.equals(readBounded(temporary), bytes)) throw new StorageException("STORAGE_INTEGRITY", "Save temporary file has another owner");
                 Files.delete(temporary); forceDirectory(saves);
             }
+            // Keep a pending pointer before P3 so a later restart never selects an older save on uncertainty.
+            boolean initial = purpose.equals("INITIAL");
+            if (!initial) saveMetadata.stageExplicit(active.runId, receipt);
             transaction(c -> {
                 Control control = verifiedControl(c); Snapshot current = verifiedSnapshot(c, control);
                 if (control.revision() != receipt.revision() || !source.equals(current)) throw new StorageException("STORAGE_INTEGRITY", "P3 source is not the exact P0 source");
                 repository.acceptSave(c, requestId, purpose.equals("FINAL")); faults.at(Boundary.BEFORE_P3_COMMIT); return null;
             });
-            faults.at(Boundary.AFTER_P3_COMMIT); active.blocked = null;
+            faults.at(Boundary.AFTER_P3_COMMIT);
+            if (initial) saveMetadata.acceptInitial(active.runId, receipt);
+            else saveMetadata.acceptExplicit(active.runId, receipt);
+            cacheSummary(attrs, verified, receipt.rawDigest());
+            active.blocked = null;
             return new SaveResult(receipt.fileKey(), receipt.revision(), receipt.rawDigest());
         } catch (IOException e) {
             throw new StorageException("SAVE_PENDING", "The exact save intent remains pending; its source run is retained", e);
@@ -971,11 +1080,18 @@ public final class CampaignStorageService implements AutoCloseable {
         }
     }
 
-    private void verifyCandidate(Path path, SaveReceipt receipt, Snapshot source) throws IOException {
+    private void recoverSaveMetadata(List<SaveReceipt> receipts) throws IOException {
+        var previous = saveMetadata.latest();
+        saveMetadata.acceptPending(active.runId, receipts);
+        if (previous != null && !previous.accepted()) saveSummaries.remove(previous.stamp().fileKey());
+    }
+
+    private Document verifyCandidate(Path path, SaveReceipt receipt, Snapshot source) throws IOException {
         byte[] bytes = readBounded(path);
         if (bytes.length != receipt.byteSize() || !CampaignJson.sha256(bytes).equals(receipt.rawDigest())) throw new StorageException("STORAGE_INTEGRITY", "Candidate bytes differ from the registered save");
         Document decoded = codec.decode(bytes);
         if (!decoded.fileKey().equals(receipt.fileKey()) || !decoded.snapshot().equals(source)) throw new StorageException("STORAGE_INTEGRITY", "Independent candidate decoding differs from the complete source");
+        return decoded;
     }
 
     public synchronized CampaignView recover(String runId) {
@@ -1000,7 +1116,7 @@ public final class CampaignStorageService implements AutoCloseable {
             }
             if (Files.exists(directory.resolve("cleanup.json"), LinkOption.NOFOLLOW_LINKS)) return resumeCleanup(runId, directory);
             JsonObject marker = CampaignJson.read(readBounded(directory.resolve("allocation.json")));
-            CampaignJson.fields(marker, "runId", "applicationModel", "storageModel", "planDigest", "inputDigest", "modules");
+            String sourceFileKey = allocationSource(marker);
             if (!CampaignJson.string(marker, "runId").equals(runId) || !CampaignJson.string(marker, "applicationModel").equals(CampaignCodec.APPLICATION_MODEL) || !CampaignJson.string(marker, "storageModel").equals(CampaignCodec.STORAGE_MODEL)) throw new StorageException("UNSUPPORTED_RUN", "Residual run uses another application or storage model");
             byte[] inputBytes = readBounded(directory.resolve("input.json"));
             String inputDigest = CampaignJson.string(marker, "inputDigest");
@@ -1009,7 +1125,7 @@ public final class CampaignStorageService implements AutoCloseable {
             if (prepared != null && Arrays.equals(inputBytes, prepared.bytes())) original = prepared.snapshot();
             else {
                 Document document = codec.decode(inputBytes);
-                if (!document.fileKey().equals(runId)) throw new StorageException("STORAGE_INTEGRITY", "Original initialization input identity differs");
+                if (!document.fileKey().equals(sourceFileKey == null ? runId : sourceFileKey)) throw new StorageException("STORAGE_INTEGRITY", "Original initialization input identity differs");
                 original = document.snapshot();
             }
             StoragePlan plan = catalog.plan(Set.of("runtime"));
@@ -1020,7 +1136,7 @@ public final class CampaignStorageService implements AutoCloseable {
             }
             if (!plan.digest().equals(CampaignJson.string(marker, "planDigest")) || !plan.moduleIds().equals(markedModules)) throw new StorageException("STORAGE_INTEGRITY", "Residual plan binding differs");
             if (active == null) active = lockRun(runId, plan);
-            active.plan = plan; active.initialInput = original; active.verified = null; active.blocked = "RESTART";
+            active.plan = plan; active.initialInput = original; active.sourceFileKey = sourceFileKey; active.verified = null; active.blocked = "RESTART";
             if (!Files.exists(active.database, LinkOption.NOFOLLOW_LINKS)) {
                 if (Files.exists(directory.resolve("database-started.json"), LinkOption.NOFOLLOW_LINKS) || Files.exists(directory.resolve("initialized.json"), LinkOption.NOFOLLOW_LINKS))
                     throw new StorageException("STORAGE_INTEGRITY", "Residual database is missing after database preparation; committed progress cannot be replaced");
@@ -1035,6 +1151,7 @@ public final class CampaignStorageService implements AutoCloseable {
                 }
             }
             VerifiedRun verified = verifyActive(original);
+            recoverSaveMetadata(verified.saves());
             Control control = verified.control();
             if (control.sealed()) {
                 CampaignView sealed;
@@ -1095,8 +1212,7 @@ public final class CampaignStorageService implements AutoCloseable {
                     Document document = codec.decode(bytes, checkpoint); Snapshot saved = document.snapshot();
                     long expectedEvents = snapshot.history().size() - control.revision() + receipt.revision();
                     if (!document.fileKey().equals(receipt.fileKey()) || !saved.campaignId().equals(snapshot.campaignId()) || !saved.domains().material().equals(snapshot.domains().material()) || !saved.name().equals(snapshot.name()) || saved.history().size() != expectedEvents || saved.history().size() > snapshot.history().size() || !snapshot.history().subList(0, saved.history().size()).equals(saved.history())) throw new StorageException("STORAGE_INTEGRITY", "Accepted checkpoint identity or history differs from its exact live-source revision");
-                    saveSummaries.put(receipt.fileKey(),
-                            new SaveEntry(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size(), availableSummary(document)));
+                    cacheSummary(attrs, document, receipt.rawDigest());
                     checkpoint = saved;
                     if (receipt.purpose().equals("INITIAL")) acceptedInitial = true;
                     if (receipt.purpose().equals("FINAL")) acceptedFinal = true;

@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.dndtool.service.storage.CampaignCodec;
 import com.dndtool.service.storage.CampaignJson;
+import com.dndtool.service.storage.CampaignPack;
 import com.dndtool.service.storage.CampaignDomainCodec;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2CharacterRuntime.Command;
@@ -64,21 +65,54 @@ class StorageHttpIntegrationTest {
         byte[] pack;
         try (var input = getClass().getResourceAsStream("/campaign-packs/phandelver-kennel.json")) {
             assertNotNull(input);
-            pack = input.readAllBytes();
+            var manifest = CampaignJson.read(input.readAllBytes());
+            manifest.getAsJsonArray("scenes").add(JsonParser.parseString("""
+                    {"key":"crossing","name":"Empty crossing","node":"trail","width":3,"height":3}
+                    """));
+            pack = CampaignJson.canonical(manifest);
         }
         try (StorageLoopLauncher ignored = StorageLoopLauncher.start(root)) {
             refresh();
+            var key = fields("packKey", "phandelver-kennel");
+            var loadWithoutCsrf = ruleHeaders("pack-load", key, UUID.randomUUID().toString());
+            loadWithoutCsrf.remove("X-CSRF-Token");
+            assertEquals(403, postRaw("/api/host/storage/pack-load", encode(key), loadWithoutCsrf).statusCode());
+            var uploadFields = fields("fileSha256", CampaignJson.sha256(pack));
+            var uploadWithoutCsrf = ruleHeaders("pack-upload", uploadFields, UUID.randomUUID().toString());
+            uploadWithoutCsrf.remove("X-CSRF-Token");
+            assertEquals(403, upload("pack-upload", pack, uploadWithoutCsrf).statusCode());
+            String staleEpoch = "1";
+            var staleLoad = commandHeaders(staleEpoch, "0", UUID.randomUUID().toString(),
+                    StorageRequestDigest.sha256("pack-load", staleEpoch, "0", key));
+            assertEquals(409, postRaw("/api/host/storage/pack-load", encode(key), staleLoad).statusCode());
+            var staleUpload = commandHeaders(staleEpoch, "0", UUID.randomUUID().toString(),
+                    StorageRequestDigest.sha256("pack-upload", staleEpoch, "0", uploadFields));
+            assertEquals(409, upload("pack-upload", pack, staleUpload).statusCode());
+            var versionedLoad = commandHeaders(epoch(), "1", UUID.randomUUID().toString(),
+                    StorageRequestDigest.sha256("pack-load", epoch(), "1", key));
+            assertError(postRaw("/api/host/storage/pack-load", encode(key), versionedLoad), 400, "INVALID_REQUEST");
+            var versionedUpload = commandHeaders(epoch(), "1", UUID.randomUUID().toString(),
+                    StorageRequestDigest.sha256("pack-upload", epoch(), "1", uploadFields));
+            assertError(upload("pack-upload", pack, versionedUpload), 400, "INVALID_REQUEST");
+
             var unknown = fields("packKey", "../phandelver-kennel");
             assertError(command("pack-load", unknown), 409, "CAMPAIGN_PACK_UNAVAILABLE");
             var wrongSha = ruleHeaders("pack-upload", fields("fileSha256", "0".repeat(64)), UUID.randomUUID().toString());
             assertError(upload("pack-upload", pack, wrongSha), 400, "INVALID_REQUEST_DIGEST");
-            byte[] badPack = "{\"format\":1,\"path\":\"../run.db\"}".getBytes(StandardCharsets.UTF_8);
+            var malformed = CampaignJson.read(pack);
+            malformed.getAsJsonArray("scenes").get(1).getAsJsonObject().addProperty("width", 0);
+            byte[] badPack = CampaignJson.canonical(malformed);
             var badHeaders = ruleHeaders("pack-upload", fields("fileSha256", CampaignJson.sha256(badPack)), UUID.randomUUID().toString());
             assertError(upload("pack-upload", badPack, badHeaders), 400, "INVALID_CAMPAIGN_PACK");
+            var surplus = new byte[CampaignPack.MAX_BYTES + 1];
+            var surplusHeaders = ruleHeaders("pack-upload", fields("fileSha256", CampaignJson.sha256(surplus)), UUID.randomUUID().toString());
+            assertError(upload("pack-upload", surplus, surplusHeaders), 400, "INVALID_REQUEST");
             refresh();
             assertTrue(state.getAsJsonArray("savedCampaigns").isEmpty());
+            try (var runs = Files.list(root.resolve("runs"))) {
+                assertEquals(0, runs.count());
+            }
 
-            var key = fields("packKey", "phandelver-kennel");
             fieldsCommand("pack-load", key);
             String first = campaign().get("campaignId").getAsString();
             assertEquals(4, domainState().getAsJsonArray("characters").size());
@@ -101,7 +135,7 @@ class StorageHttpIntegrationTest {
             assertEquals(first, campaign().get("campaignId").getAsString());
             fieldsCommand("end", Map.of());
 
-            var headers = ruleHeaders("pack-upload", fields("fileSha256", CampaignJson.sha256(pack)), UUID.randomUUID().toString());
+            var headers = ruleHeaders("pack-upload", uploadFields, UUID.randomUUID().toString());
             headers.put("Prefer", "return=minimal");
             var uploaded = upload("pack-upload", pack, headers);
             assertEquals(204, uploaded.statusCode(), uploaded.body());
@@ -110,6 +144,12 @@ class StorageHttpIntegrationTest {
             refresh();
             assertNotEquals(first, campaign().get("campaignId").getAsString());
             assertEquals(4, domainState().getAsJsonArray("characters").size());
+            var scenes = spaces().getAsJsonArray("scenes").asList().stream().map(JsonElement::getAsJsonObject).toList();
+            assertEquals(2, scenes.size());
+            String focus = spaces().getAsJsonObject("focus").getAsJsonObject("space").get("id").getAsString();
+            assertEquals("洞口狼舍", scenes.stream().filter(scene -> scene.get("id").getAsString().equals(focus))
+                    .findFirst().orElseThrow().get("name").getAsString());
+            assertTrue(scenes.stream().allMatch(scene -> scene.get("mode").getAsString().equals("EXPLORATION")));
         }
     }
 

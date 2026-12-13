@@ -5,14 +5,16 @@ import com.dndtool.service.Schema2CharacterRuntime.*;
 
 /** Advances the existing character clock for a completed combat round; no second time store or dice. */
 public final class Schema2CombatTimeRules {
+    static final int MAX_EXPLORATION_SECONDS = 28_800;
+
     private Schema2CombatTimeRules() { }
 
     /** The combat owner supplies the registered duration after proving the full round is complete. */
     public static State advanceSeconds(ProductionSchema2Projection material, State before, int seconds) {
         if(seconds>60)throw invalid("S2_COMBAT_TIME_INPUT");return advance(material,before,seconds);
     }
-    /** Only the typed monster-rest completion owner may derive this longer interval. */
-    static State advanceRestSeconds(ProductionSchema2Projection material, State before, int seconds) {
+    /** A validated exploration owner supplies an interval of up to eight hours. */
+    static State advanceExplorationSeconds(ProductionSchema2Projection material, State before, int seconds) {
         return advance(material,before,seconds);
     }
     private static State advance(ProductionSchema2Projection material, State before, int seconds) {
@@ -22,7 +24,7 @@ public final class Schema2CombatTimeRules {
         growth.validateState(material, before);
         rests.validateState(material, before);
         healthRules.validateState(before);
-        if (seconds < 1 || seconds > 28800 || before.rest().active() != null)
+        if (seconds < 1 || seconds > MAX_EXPLORATION_SECONDS || before.rest().active() != null)
             throw invalid("S2_COMBAT_TIME_INPUT");
         if (before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1)
             throw invalid("S2_COMBAT_TIME_CAPACITY");
@@ -30,6 +32,7 @@ public final class Schema2CombatTimeRules {
         long minute = before.rest().minute() + totalSeconds / 60;
         int second = (int) (totalSeconds % 60);
         if (minute > Schema2CharacterRestRules.MAX_MINUTE) throw invalid("S2_COMBAT_TIME_CAPACITY");
+        Schema2ExplorationRules.requireSceneTime(minute * 60 + second, 0);
         RestState clock = new RestState(minute, second, before.rest().lastLongRestEndMinute(),
                 before.rest().lastLongRestEndSecond(), null);
         long hp = before.hitPoints();

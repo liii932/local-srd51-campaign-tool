@@ -16,6 +16,20 @@ public final class Schema2CombatEquipmentFacts {
         List<EquipmentItem> items = state.equipment().stream().filter(item -> !item.equals(spent)).toList();
         return withEquipment(state, items, state.version() + 1);
     }
+    static EquipmentItem droppedItem(State state, UUID scene, UUID itemId) {
+        if (state.hitPoints() == 0 || state.health().dead()) throw Schema2CombatState.invalid("S2_COMBAT_ACTOR_INACTIVE");
+        if (state.rest().active() != null) throw Schema2CombatState.invalid("S2_EQUIPMENT_REST_ACTIVE");
+        return state.equipment().stream().filter(item -> item.itemId().equals(itemId) && item.location().equals("GROUND")
+                && item.groundCombatId().equals(scene)).findFirst()
+                .orElseThrow(() -> Schema2CombatState.invalid("S2_EXPLORATION_DROPPED_ITEM_UNAVAILABLE"));
+    }
+
+    static State recoverDroppedItem(State state, UUID scene, UUID itemId) {
+        EquipmentItem dropped = droppedItem(state, scene, itemId);
+        List<EquipmentItem> items = state.equipment().stream().map(item -> item.equals(dropped)
+                ? new EquipmentItem(item.itemId(), item.item(), "CARRIED") : item).toList();
+        return withEquipment(state, items, state.version() + 1);
+    }
     public static State drop(State state,UUID combatId,Position position) {
         Schema2CombatState.uuid(combatId);Objects.requireNonNull(position);
         if(state.hitPoints()!=0)throw Schema2CombatState.invalid("S2_COMBAT_DROP_STATE");

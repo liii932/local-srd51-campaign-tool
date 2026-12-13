@@ -22,12 +22,12 @@ final class Schema2MonsterRestRules {
         if(c.kind()==Kind.BEGIN_MONSTER_REST) {
             if(c.monsterRestInput().restKey()!=null||b.monsterRests().size()>=128||b.monsterRests().stream().anyMatch(r->r.monsterId().equals(c.actorId())&&r.status()==MonsterRestStatus.ACTIVE))throw invalid("S2_MONSTER_REST_COMMAND");
             Schema2ExplorationRules.requireSceneTime(now,duration(c.monsterRestInput().kind()));
-            for(var context:roster.values())Schema2CombatTimeRules.advanceRestSeconds(context.material(),context.character(),duration(c.monsterRestInput().kind()));
+            for(var context:roster.values())Schema2CombatTimeRules.advanceExplorationSeconds(context.material(),context.character(),duration(c.monsterRestInput().kind()));
         } else {
             int seconds=secondsRemaining(b,c,now);
             for(var context:roster.values()) {
                 var s=context.character();if(s.hitPoints()==0&&!s.health().stable()&&!s.health().dead())throw invalid("S2_EXPLORATION_UNSTABLE_CHARACTER");
-                if(seconds>0)Schema2CombatTimeRules.advanceRestSeconds(context.material(),s,seconds);
+                if(seconds>0)Schema2CombatTimeRules.advanceExplorationSeconds(context.material(),s,seconds);
             }
             for(var action:monster.actionUses())Schema2MonsterRules.action(roster,action.action());
         }
@@ -40,7 +40,7 @@ final class Schema2MonsterRestRules {
         } else {
             var rest=rest(b,c);restKey=rest.restKey();int seconds=secondsRemaining(b,c,now);
             if(seconds>0)for(UUID id:roster.keySet().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
-                var ctx=roster.get(id);var before=ctx.character();var after=Schema2CombatTimeRules.advanceRestSeconds(ctx.material(),before,seconds);
+                var ctx=roster.get(id);var before=ctx.character();var after=Schema2CombatTimeRules.advanceExplorationSeconds(ctx.material(),before,seconds);
                 changes.add(new HealthChange(id,before,after,restKey,0,false,new HealthResult(List.of(),null,null,0,(int)Math.max(0,after.hitPoints()-before.hitPoints())),false,true,seconds));
             }
             for(int i=0;i<rests.size();i++)if(rests.get(i).restKey().equals(restKey))rests.set(i,new MonsterRest(restKey,c.actorId(),rest.kind(),rest.startedAtSecond(),rest.completesAtSecond(),MonsterRestStatus.COMPLETED,operation));

@@ -9,6 +9,8 @@ import com.dndtool.service.Schema2CombatState.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.dndtool.service.Schema2CombatTestFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -118,6 +120,54 @@ class Schema2CombatRulesTest {
         var attempt=battle.flows().getLast().attacks().getFirst();assertTrue(attempt.disadvantage());assertEquals(1,attempt.selectedD20());assertFalse(attempt.hit());
         apply(Command.action(Kind.END_TURN,a));assertFalse(actor(b).dodging());
     }
+
+    @ParameterizedTest
+    @EnumSource(value = Kind.class, names = {"END_COMBAT", "CONFIRM_CEASEFIRE"})
+    void combatHandoffClearsDodgeForEveryParticipant(Kind kind) {
+        start(new Position(0, 0), new Position(1, 0));
+        apply(Command.action(Kind.DODGE, a));
+        apply(Command.action(Kind.END_TURN, a));
+        apply(Command.action(Kind.DODGE, b));
+        Combatant first = actor(a), second = actor(b);
+        assertTrue(first.dodging());
+        assertTrue(second.dodging());
+        var subject = new CreatureRef(CreatureKind.CHARACTER, a);
+        var dice = new ArrayDeque<>(List.of(1, 20, 1));
+        var rolls = new ArrayList<Roll>();
+        Schema2ActionFlowRules.Roller roller = (purpose, id, sides) -> {
+            int value = dice.removeFirst();
+            rolls.add(new Roll(purpose, id, sides, value));
+            return value;
+        };
+        var dodging = Schema2SavingThrowRules.prepare(roster, battle, subject, "ability.dexterity");
+        var combatSave = Schema2SavingThrowRules.resolve(dodging, 0, "DEX_SAVE", a, 10, roller);
+        assertTrue(combatSave.advantage());
+        assertEquals(20, Schema2SavingThrowRules.selectedD20(combatSave));
+        assertTrue(combatSave.success());
+
+        var handoff = apply(Command.action(kind, kind == Kind.END_COMBAT ? b : null));
+        assertEquals(Status.EXPLORATION, battle.status());
+        assertEquals(List.of(), handoff.rolls());
+        assertFalse(actor(a).dodging());
+        assertFalse(actor(b).dodging());
+        assertEquals(List.of(first.position(), second.position()), List.of(actor(a).position(), actor(b).position()));
+        assertEquals(List.of(0, 0), List.of(actor(a).actionsRemaining(), actor(b).actionsRemaining()));
+        var exploring = Schema2SavingThrowRules.prepare(roster, battle, subject, "ability.dexterity");
+        var explorationSave = Schema2SavingThrowRules.resolve(exploring, 0, "DEX_SAVE", a, 10, roller);
+        assertFalse(explorationSave.advantage());
+        assertFalse(explorationSave.disadvantage());
+        assertNull(explorationSave.secondD20());
+        assertEquals(1, Schema2SavingThrowRules.selectedD20(explorationSave));
+        assertEquals(1 + explorationSave.abilityModifier() + explorationSave.proficiencyBonus(), explorationSave.total());
+        assertFalse(explorationSave.success());
+        assertEquals(List.of(new Roll("DEX_SAVE_D20", a, 20, 1), new Roll("DEX_SAVE_SECOND_D20", a, 20, 20),
+                new Roll("DEX_SAVE_D20", a, 20, 1)), rolls);
+        assertTrue(dice.isEmpty());
+        var malformed = Schema2CombatRules.replaceActor(battle, first);
+        assertEquals("ACTION_FLOW_FROZEN_DATA_INVALID", assertThrows(IllegalArgumentException.class,
+                () -> Schema2CombatStateValidator.validate(malformed)).getMessage());
+    }
+
     @Test void savedDiceAndDomainOutcomeAreVerifiedWithoutAnyRng() {
         UUID operation=UUID.randomUUID();Command command=Command.start(List.of(new Deployment(a,new Position(0,0),0),new Deployment(b,new Position(2,0),1)),List.of(a,b));
         var prepared=rules.preflight(operation,combat,campaign,roster,null,command);var saved=rules.resolve(prepared,sides->10);

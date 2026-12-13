@@ -96,7 +96,7 @@
     $('player-actions-count').textContent = `${candidates.length} 项`;
     if (key !== actionsRenderKey) {
       actionsRenderKey = key; container.replaceChildren();
-      if (!candidates.length) container.append(element('p', 'empty-state', '此刻没有可直接提交的行动。等待当前机会，或向 DM 提出尝试。'));
+      if (!candidates.length) container.append(element('p', 'empty-state', '可以向 DM 提出尝试。'));
       for (const candidate of candidates) {
       const button = element('button', 'action-button'); button.type = 'button'; button.disabled = !canWrite();
       const content = element('span'); content.append(element('strong', '', candidate.label || '当前行动'));
@@ -215,7 +215,7 @@
     const [, dx, dy] = directionSteps[index], route = routeDraft.candidate.route;
     const last = routeDraft.steps.at(-1) || route;
     const x = last.x + dx, y = last.y + dy;
-    if (x < 0 || y < 0 || x >= (route.width ?? 201) || y >= (route.height ?? 201)) return null;
+    if (x < 0 || y < 0 || x >= route.width || y >= route.height) return null;
     return {x, y, direction: directionSteps[index][0]};
   }
   function renderRoute() {
@@ -312,6 +312,7 @@
     for (const card of view.cards || []) { const option = element('option', '', card.name); option.value = card.id; select.append(option); }
     if ((view.cards || []).some(card => card.id === selected)) select.value = selected;
   }
+  const visibleCondition = {DEAD: '已死亡', STABLE: '昏迷且稳定'};
   function renderShared() {
     const container = $('player-shared'); container.replaceChildren();
     const shared = view.shared || {};
@@ -327,10 +328,25 @@
         for (const person of perspective.participants || []) {
           const position = person.lastKnown ? '最后已知 ' + person.position + '（当前不可见）' : person.position;
           const outcome = person.turnUndeadOutcome === 'TURNED' ? '上次驱散豁免失败' : person.turnUndeadOutcome === 'SAVED' ? '上次驱散豁免成功' : '';
-          const condition = {DEAD: '已死亡', STABLE: '昏迷且稳定'}[person.condition];
-          list.append(element('li', '', [person.name, position, person.current ? '当前行动者' : '', condition, outcome].filter(Boolean).join(' · ')));
+          const condition = visibleCondition[person.condition];
+          list.append(element('li', '', [person.name, position, person.current ? '当前行动者' : '',
+            condition, person.captured ? '被俘' : '', outcome].filter(Boolean).join(' · ')));
         }
         article.append(list);
+      }
+      if (scene.observations?.length) {
+        const clues = element('ul', 'mini-list departure-clues');
+        for (const observation of scene.observations) {
+          const text = [`${observation.observer}最后见到${observation.name}`,
+            observation.position, visibleCondition[observation.condition], observation.captured ? '被俘' : ''].filter(Boolean).join(' · ');
+          clues.append(element('li', '', text));
+        }
+        article.append(element('h4', '', '离场前的观察'), clues);
+      }
+      if (scene.retellings?.length) {
+        const retold = element('ul', 'mini-list retold-clues');
+        for (const clue of scene.retellings) retold.append(element('li', '', clue));
+        article.append(element('h4', '', 'DM 转述的线索'), retold);
       }
     }
     for (const log of shared.logs || []) add('行动记录', log.title || '桌上发生的事', typeof log === 'string' ? log : log.text || '');
@@ -414,6 +430,7 @@
     else if (!synchronized) status('正在同步当前进度', '操作暂时锁定，完整同步后再继续。', 'warning');
     else if (session.paused) status('DM 暂停了玩家操作', '你仍可查看角色与已共享内容。当前待处理行动保留，等待 DM 恢复。', 'warning');
     else if (!session.writeEnabled) status('此设备当前只读', '需要在这里行动时，请明确点击“在此设备启用操作”。', 'warning');
+    else if (!candidates.length) status('等待可用行动', '请等轮到你的角色，或请 DM 共享当前场景并授予探索许可。');
     else status('你的席位已就绪', '选择当前允许的行动，或把新的尝试交给 DM 裁定。');
     renderActions();
   }

@@ -48,6 +48,11 @@ public final class CampaignDomainCommands {
                 var result = CampaignParticipationCommands.resolve(before, action, input, operationId, UUID.fromString(snapshot.campaignId()));
                 participation = result.state(); subject = result.subjectId(); newText = CampaignDomainCodec.text(result.audit());
             }
+            case CampaignClues.RETELL -> {
+                subject = operationId;
+                newText = CampaignDomainCodec.text(CampaignClues.retell(before, input));
+            }
+            case CampaignClues.WITHDRAW -> subject = CampaignClues.withdraw(before, input);
             case "manual-create", "manual-profile", "manual-field", "manual-class", "manual-proficiency", "manual-item", "manual-check" -> {
                 var result=CampaignManualCommands.resolve(before,action,input,operationId,dice);
                 manual=result.state().manual();positions=new ArrayList<>(result.state().positions());items=new ArrayList<>(result.state().items());
@@ -109,7 +114,8 @@ public final class CampaignDomainCommands {
                             new Schema2CharacterRuntime.EquipmentInput(operationId, e.item(), e.location(), e.adjudication()), null);
                 }
                 var members = unplaced ? List.of(new CampaignDomainEngine.CharacterRecord(target.name(), target.kind(), target.initial(), target.history())) : CampaignSpaceCommands.focusedRecords(before);
-                var changed = engine.executeSpaceCharacter(material, members, subject, command, operationId, dice, retainedOperations);
+                var changed = engine.executeSpaceCharacter(material, members, subject, command, operationId, dice,
+                        retainedOperations, CampaignSpaceCommands.recoveryScene(before));
                 characters = new ArrayList<>(CampaignSpaceCommands.merge(characters, changed));
                 long elapsed = personalSecond(characters.get(characterIndex(characters, subject))) - personalSecond(target);
                 if (elapsed > 0) space = CampaignSpaceCommands.advance(before, elapsed);
@@ -143,12 +149,20 @@ public final class CampaignDomainCommands {
                 newText = CampaignDomainCodec.text(audit);
             }
             case "combat-command" -> {
-                CampaignJson.fields(input, "combatId", "combatVersion", "command");
                 var command = CampaignDomainCodec.fromJson(input.get("command"), Schema2CombatState.Command.class);
+                boolean recovery = command.kind() == Schema2CombatState.Kind.RECOVER_DROPPED_ITEM;
+                if (recovery) CampaignJson.fields(input, "combatId", "combatVersion", "characterVersion", "command");
+                else CampaignJson.fields(input, "combatId", "combatVersion", "command");
                 var existing = CampaignSpaceCommands.currentBattle(before);
                 if (existing == null || input.get("combatId").isJsonNull() || !existing.current().combatId().equals(id(input, "combatId"))) throw new StorageException("SPACE_FROZEN", "Only the focused rule scene can execute");
                 long version = signed(s(input, "combatVersion"));
                 if (existing.current().version() != version) throw new StorageException("STALE_COMBAT", "Refresh scene state");
+                if (recovery) {
+                    var owner = characters.get(characterIndex(characters, command.actorId()));
+                    CampaignSpaceCommands.requirePlaced(before, owner.id());
+                    if (owner.history().current().version() != CampaignJson.integer(input, "characterVersion"))
+                        throw new StorageException("STALE_CHARACTER", "Refresh the character card");
+                }
                 if (Set.of("START", "OPEN_SCENE", "SET_SCENE_ROSTER", "CLOSE_SCENE").contains(command.kind().name())) throw CampaignJson.bad("Use the explicit spatial lifecycle command");
                 combatId = existing.current().combatId(); subject = combatId;
                 preflightGrid(before, command);

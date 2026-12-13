@@ -22,13 +22,14 @@ final class Schema2CombatStateValidator {
             id(b.combatId());id(b.campaignId());check(!b.combatId().equals(b.campaignId())&&b.combatRule()!=null&&b.combatRule().ruleType().equals("adventure.combat")&&b.status()!=null&&b.round()>0&&b.turnNumber()>0&&b.version()>=0&&b.version()<Schema2CombatRules.MAX_FACTS);
             check(b.combatants().size()<=64&&b.flows().size()<=128&&Schema2CombatHandoffRules.validState(b));
             check(b.initiative().isEmpty() ? Schema2CombatHandoffRules.canHaveEmptyInitiative(b)
-                    : b.initiative().size()==b.combatants().size()
+                    : b.initiative().size()<=b.combatants().size()
+                        && (b.status()!=Status.ACTIVE || b.initiative().size()==b.combatParticipants().size())
                         && b.activeOrdinal()>=0 && b.activeOrdinal()<b.initiative().size());
             Set<UUID> actors=new HashSet<>(),keys=new HashSet<>();Set<Position> positions=new HashSet<>();
             for(Combatant a:b.combatants()) {
                 id(a.characterId());
                 check(actors.add(a.characterId()) && positions.add(a.position()) && a.side() >= 0 && a.side() < 16
-                        && validActionBudgets(b, a) && a.movementSpentHalfFeet() >= 0
+                        && validCombatantTurnState(b, a) && a.movementSpentHalfFeet() >= 0
                         && a.movementSpentHalfFeet() <= MAX_TURN_MOVEMENT_HALF_FEET
                         && a.movementBonus() >= 0 && a.movementBonus() <= MAX_DASH_BONUS_FEET && a.movementBonus() % 5 == 0);
                 AttackSequence s=a.sequence();if(s!=null) {
@@ -39,6 +40,13 @@ final class Schema2CombatStateValidator {
                 }
             }
             Set<UUID> ordered=new HashSet<>();for(int i=0;i<b.initiative().size();i++) {Initiative v=b.initiative().get(i);check(actors.contains(v.characterId())&&ordered.add(v.characterId())&&v.ordinal()==i&&v.d20()>=1&&v.d20()<=20&&v.dexterityModifier()>=-5&&v.dexterityModifier()<=10&&v.total()==v.d20()+v.dexterityModifier()&&(i==0||b.initiative().get(i-1).total()>=v.total()));}
+            if (b.status() == Status.ACTIVE) {
+                for (MonsterInstance monster : b.monsters()) if (monster.captured()) {
+                    check(!ordered.contains(monster.monsterId()));
+                    Combatant occupant = Schema2CombatRules.combatant(b, monster.monsterId());
+                    check(!occupant.actionAvailable() && occupant.bonusActionsRemaining() == 0 && !occupant.reactionAvailable());
+                }
+            }
             check(validOpeningState(b));
             Map<UUID,Frame> allFrames=new HashMap<>();Map<UUID,CastAttempt> allCasts=new HashMap<>();Map<UUID,TriggerFact> triggers=new HashMap<>();int active=0;
             Map<UUID,List<TriggerFact>> movementTriggers=new HashMap<>();
@@ -162,9 +170,10 @@ final class Schema2CombatStateValidator {
         return true;
     }
 
-    static boolean validActionBudgets(Battle battle, Combatant actor) {
+    static boolean validCombatantTurnState(Battle battle, Combatant actor) {
         boolean surged = actor.actionSurged();
-        return (!surged || battle.status() == Status.ACTIVE && actor.characterId().equals(battle.activeActor())
+        return (!actor.dodging() || battle.status() == Status.ACTIVE)
+                && (!surged || battle.status() == Status.ACTIVE && actor.characterId().equals(battle.activeActor())
                     && !battle.surprised(actor.characterId()) && !Schema2MonsterRules.isMonster(battle, actor.characterId()))
                 && actor.actionsRemaining() >= 0 && actor.actionsRemaining() <= Combatant.TURN_ACTIONS + (surged ? 1 : 0)
                 && actor.bonusActionsRemaining() >= 0 && actor.bonusActionsRemaining() <= Combatant.TURN_BONUS_ACTIONS;
@@ -448,6 +457,8 @@ final class Schema2CombatStateValidator {
             }
             var p=batch.targetProof();check(p.policy().equals(Schema2SaveDamageRules.SPACE_POLICY)&&p.rosterVersion()>=0&&p.rosterVersion()<b.version()&&p.direction()>=0&&p.direction()<8&&p.candidates().size()<=64&&(!live||p.candidates().size()==actors.size())&&p.targets().size()<=64&&new HashSet<>(p.targets()).size()==p.targets().size());
             Set<UUID> candidates=new HashSet<>();for(var candidate:p.candidates())check(reference(actors,candidate.creature().creatureId(),live)&&candidates.add(candidate.creature().creatureId())&&candidate.position()!=null&&candidate.reason()!=null&&candidate.included()==p.targets().contains(candidate.creature())&&(!live||(candidate.creature().kind()==CreatureKind.MONSTER)==monsters.contains(candidate.creature().creatureId())));
+            if (live) check(!b.captive(batch.sourceId()) && p.candidates().stream()
+                    .allMatch(candidate -> Schema2SaveDamageRules.validCaptureEvidence(b, candidate)));
             if(p.targets().isEmpty())check((batch.status()==BatchStatus.NO_TARGETS||batch.spellSource()!=null&&live)
                     &&batch.sharedRoll()==null&&batch.checks().isEmpty()&&batch.packets().isEmpty()&&batch.concentrationObligations().isEmpty());
             else {var roll=batch.sharedRoll();check(batch.status()!=BatchStatus.NO_TARGETS&&roll!=null&&roll.dice().size()==batch.diceCount()&&roll.dice().stream().allMatch(d->d>=1&&d<=6)&&roll.rawTotal()==roll.dice().stream().mapToInt(Integer::intValue).sum()&&roll.effectiveTotal()==roll.rawTotal());id(roll.rollKey());}

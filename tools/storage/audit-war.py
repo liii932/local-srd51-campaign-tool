@@ -31,7 +31,7 @@ REQUIRED_WEB = {
     "WEB-INF/web.xml", "WEB-INF/storage.html", "WEB-INF/player.html",
     "host/assets/host-storage.js", "host/assets/host-storage.css",
     "host/assets/host-command-line.js", "host/assets/host-combat-map.js", "host/assets/host-combat-map.css",
-    "host/assets/host-campaign-pack.js",
+    "host/assets/host-campaign-pack.js", "host/assets/host-save-files.js",
     "host/assets/host-player-participation.js", "host/assets/host-player-participation.css",
     "host/assets/local-invite-qr.js", "player/assets/player.js", "player/assets/player.css",
 }
@@ -89,7 +89,7 @@ FORBIDDEN_LEGACY = re.compile(
 )
 SENSITIVE_PATH = re.compile(
     r"(^|/)(?:\.git|\.env(?:\.[^/]+)?|\.agents|\.codex|test-classes|fixtures|logs?|backups?|saves?|evidence"
-    r"|private|module-references|server\.xml|context\.xml|root\.xml|setenv\.[^/]+|credentials?\.[^/]+|secrets?\.[^/]+)(/|$)"
+    r"|save-metadata|private|module-references|server\.xml|context\.xml|root\.xml|setenv\.[^/]+|credentials?\.[^/]+|secrets?\.[^/]+)(/|$)"
     r"|\.(?:sql|p12|pfx|jks|keystore|key|pem|cer|crt|db(?:-journal|-wal|-shm)?|sqlite3?|log|bak|etl|dmp)$"
     r"|(?-i:Test|IT|TestProcess|LoopLauncher)(?:\$[^/]*)?\.class$",
     re.IGNORECASE,

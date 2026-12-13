@@ -60,7 +60,7 @@ public final class Schema2ChannelDivinityRules {
     private static Map<UUID, Integer> capacities(Map<UUID, Context> roster, Battle battle, UUID actor, int pool) {
         var origin = Schema2CombatRules.combatant(battle, actor).position();
         Map<UUID, Integer> targets = new LinkedHashMap<>();
-        for (Combatant subject : battle.combatants()) {
+        for (Combatant subject : battle.combatParticipants()) {
             if (origin.distanceFeet(subject.position()) > RANGE_FEET) continue;
             UUID id = subject.characterId();
             Context character = roster.get(id);

@@ -90,7 +90,8 @@ public final class CampaignCheckEffects {
         Objects.requireNonNull(dice); Input input = prepared.input();
         var material = before.material().restore().projection(); var engine = new CampaignDomainEngine();
         List<CampaignDomainEngine.CharacterRecord> changed = engine.executeSpaceCharacter(material,
-                CampaignSpaceCommands.focusedRecords(before), input.characterId(), input.command(), prepared.checkOperation(), dice);
+                CampaignSpaceCommands.focusedRecords(before), input.characterId(), input.command(), prepared.checkOperation(), dice,
+                Set.of(), CampaignSpaceCommands.recoveryScene(before));
         Event check = changed.stream().filter(c -> c.initial().characterId().equals(input.characterId()))
                 .findFirst().orElseThrow().history().events().getLast();
         boolean success = check.checkResult().success(); Plan chosen = success ? prepared.success() : prepared.failure();
@@ -131,7 +132,8 @@ public final class CampaignCheckEffects {
         // Check results never mutate HP, equipment or time. This minimum projection reserves its
         // event before proving the health event of either branch, including a same-character target.
         List<CampaignDomainEngine.CharacterRecord> candidate = engine.executeSpaceCharacter(material,
-                CampaignSpaceCommands.focusedRecords(before), input.characterId(), input.command(), checkOperation, sides -> 1);
+                CampaignSpaceCommands.focusedRecords(before), input.characterId(), input.command(), checkOperation, sides -> 1,
+                Set.of(), CampaignSpaceCommands.recoveryScene(before));
         Plan success = plan(before, material, input.success(), successHealth, candidate, engine);
         Plan failure = plan(before, material, input.failure(), failureHealth, candidate, engine);
         return new Prepared(input, checkOperation, versions, success, failure);

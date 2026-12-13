@@ -52,6 +52,20 @@ class Schema2CharacterEquipmentRulesTest {
         assertEquals(0, state.rest().minute());
     }
 
+    @Test void ordinaryEquipmentCommandsCannotClearGroundBindings() {
+        UUID weapon = acquire(ITEM_WEAPON);
+        equip(weapon, "MAIN_HAND");
+        var health = new Schema2CharacterHealthRules();
+        var unconscious = health.applyDamage(material, state, Math.toIntExact(state.hitPoints()), false).state();
+        UUID scene = UUID.randomUUID();
+        state = health.applyHealing(Schema2CombatEquipmentFacts.drop(unconscious, scene, new Schema2CombatState.Position(1, 2)), 1).state();
+        for (Command command : List.of(equipment("ITEM_UNEQUIPPED", weapon, null, null),
+                equipment("ITEM_REMOVED", weapon, null, null), equipment("ITEM_EQUIPPED", weapon, null, "MAIN_HAND"))) {
+            assertEquals("S2_EQUIPMENT_ON_GROUND", assertThrows(IllegalArgumentException.class, () -> apply(command)).getMessage());
+        }
+        assertEquals(new EquipmentItem(weapon, ITEM_WEAPON, "GROUND", scene, 1, 2), state.equipment().getFirst());
+    }
+
     @Test void armorAndProficiencyAutomaticallyComposeCheckDisadvantageAndPreserveDmFlags() {
         UUID medium = acquire(ITEM_MEDIUM); equip(medium, "WORN");
         var checks = new Schema2CharacterCheckRules();

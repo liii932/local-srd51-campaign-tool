@@ -58,7 +58,7 @@ mvn '-Dtest=CampaignCheckEffectsTest' test
 
 运行 `Schema2KnockoutRulesTest`、`Schema2CombatHandoffRulesTest`、`CampaignCombatHandoffIntegrationTest` 和 `Schema2EquipmentHealthCompositionTest`。SQLite 用例分别部署三名和两名参战者，设置不同出口。从同一份待选命中分别选择普通伤害和击昏，重试、注入写入故障，再逐一比对完整文件、离场安置和掉落装备。独立作者入口使用同一候选 WAR 验证标准组合的 `melee-knockout` 和 `scene-withdrawal`。[作者场景](../rule-packages/srd51-runtime/scenarios/README.md)
 
-按[隔离浏览器流程](#玩家参与原型验证)分别启动一次性主持端和玩家入口，每次使用全新的私有临时根。运行 `node tools/storage/browser-combat-handoff.cjs --fresh-root "$storage_root" victory` 和使用另一临时根的 `loss`。在获准的玩家会话中实际选择动作。胜方与败方分别尝试从指定出口撤出，停战时场内人数不同，再由 DM 保存、结束、重开。核对每个实例的位置、生命状态与装备，以及退出者和未完成移动者在交接中的记录。
+按[隔离浏览器流程](#玩家参与原型验证)启动一次性主持端和玩家入口，每个分支使用全新的私有临时根。运行 `node tools/storage/browser-combat-handoff.cjs --fresh-root "$storage_root" victory`，再分别用 `loss` 和 `recovery` 替换末尾参数。前两项用实际玩家回合验证停战、撤出、普通伤害和重开。第三项验证非致死落败、原格和恢复期限，重开后合法治疗、起身，核对掉落物阻止离场，再用工作台取回原实例并离场。两件物品之间的重开、陈旧命令、重复提交与失败回滚由 `CampaignCombatHandoffIntegrationTest` 覆盖。
 
 ### 对抗检定验证
 
@@ -94,7 +94,7 @@ python3 rule-packages/srd51-runtime/build-bundles.py --check
 ```bash
 candidates="$(mktemp -d)"
 python3 rule-packages/srd51-runtime/build-bundles.py --output-dir "$candidates" dm-runtime-check-variant
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
   --module @srd51-runtime --module @srd51-characters --module @srd51-magic \
   --module "$candidates/dm-runtime-check-variant.zip" --case fixed-damage --case skill-check \
   rule-packages/srd51-runtime/scenarios/check-variant.json
@@ -257,7 +257,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    源的一致性及 DRAFT 作者向量。以下为 Bash 示例，Windows 使用对应候选路径及本机 Python。
 
    ```bash
-   war=target/dnd-tool-se-0.18.4.war
+   war=target/dnd-tool-se-0.19.0.war
    scenarios=rule-packages/srd51-runtime/scenarios
    python3 rule-packages/srd51-runtime/build-bundles.py --check
    python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" "$scenarios/standard.json"
@@ -418,7 +418,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 生产代码或打包资源变化后，从候选对应源码的根目录运行。使用 Python 3.11+ 和环境中的 JDK 21+（`java`、`javac`、`jdeps`）。
 
 ```bash
-python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.18.4.war
+python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.19.0.war
 ```
 
 保存命令、退出码及 JSON 输出，记录字节数、SHA-256、全部 ZIP 条目数、应用类和嵌套 JAR 数。
@@ -445,6 +445,14 @@ python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.18.4.war
 比较延迟时，两个版本使用同一份生成的战役文件和同一临时文件系统，并记录历史条数、文件字节数和本地 revision。
 打开后预热，分别计时 `current()`、`PlayerGatewayService.hostState()` 和带正确版本的
 `domainCommand()`。浏览器点击耗时另计网络传输、解析和绘制。
+
+用 `CampaignVerifiedPrefixTest` 和 `CampaignSaveSummaryTest` 核对先读晚档再读早档、历史分叉、
+同名保存点、完整结果被改动、准备输入变化以及发布后的首次列表。配合 `CampaignPreparationTest`
+和 `CampaignStorageCrashTest` 验证中断恢复。延迟对照使用同一组生成的长历史文件，分别在仅放目标档
+和放入多份同战役保存点的全新临时根中测量。记录 JVM 启动及预热顺序，分开计时首次列表、再次列表、
+`open()`、首存后列表和当前战役读回。先读较晚进度，再重开同一条历史的较早保存点，核对来源标识、
+记录数、本地 revision 0 和新增首存，追加便笺后保存结束并确认无残留。
+浏览器另记一次打开操作的 POST、状态 GET 和工作台恢复可操作的耗时，用同一请求的响应确认结果。
 
 恢复需要单独测量。在独立存储根打开一份长历史的合成战役，执行一条命令、手动保存、再执行一条命令，
 关闭并重新启动测试进程。记录历史长度、已接受保存点数，分别计时残留枚举、`recover(runId)`、
@@ -526,11 +534,27 @@ Ctrl+C 仅停止这个隔离验证实例；未 END 的运行下次启动必须�
 
 验证 DM 命令行时，在全新的隔离应用上运行 `node tools/storage/browser-dm-command-line.cjs --fresh-root "$storage_root"`。
 脚本用实际表单建立战役，核对两栏最近 100 条的顺序、展开和新增时滚到底部、命令错误及切换战役清空，以及检定、回合操作和地图导航。单独运行 `node tools/storage/browser-combat-map.cjs`
-可用只读场景夹具检查地图选格只填表、单位悬停详情和标记折叠。宽屏、窄屏和矮窗口都用滚轮滚动表单，核对战役信息、命令栏、八个页签及下方的整张地图保持原位。
+可用只读场景夹具检查中栏地图开合、右栏缩放平移、拖动与点选区分、悬停详情和标记折叠。宽屏、窄屏和矮窗口分别核对表单可用空间、滚动、当前回合和移动草稿。
+
+在同一 Playwright 环境运行 `node tools/storage/browser-scene-entry.cjs`，离线检查宽屏多列到窄屏单列的阵营与坐标边界、点击命中、手填值和同格冲突，核对主体上限、历史名册、自由卡占格和入场请求。脚本拦截页面请求，无需启动应用。通过改变 CSS 视口和设备像素比模拟 125%、150%、200% 缩放，实际设备仍需核对浏览器缩放和系统字号。对同名长战役分别检查仅有打开来源和已另存的工具栏，覆盖 100%、125%、150%、200% 对应的视口、独立窄窗和矮窗。核对下载指向、按钮命中、无水平溢出、可滚动表单高度与短标识冲突时的完整文件标识。用 `CampaignSpacesIntegrationTest` 核对主持端收到的容量限制与服务端规则一致。
+
+下面各条命令分别使用新启动的隔离测试应用和对应的空战役根。先核对专属测试进程与监听地址，禁止指向实际工作台。
+
+```bash
+node tools/storage/browser-encounter-opening.cjs --fresh-root "$storage_root"
+node tools/storage/browser-dodge-feedback.cjs --fresh-root "$storage_root"
+node tools/storage/browser-workbench-feedback.cjs --fresh-root "$storage_root"
+```
+
+开场用例核对八人对话框、键盘操作、窄窗滚动、同分交换、个人例外和再次打开，比较分组与独立两次提交的原骰数量和先攻来源。再用十二人混合名单核对仅向选中的同类怪物应用一列、单人组被阻止且不发送开战请求。闪避用例逐项比对攻击事件、命令明细与历史，并确认查看明细不再发起写请求。工作台用例默认使用公开多场景样例，覆盖中文规则、检定回执、施法候选、场景顺序、停战、计时与换场、便笺及早晚进度重开。牧师在世界节点卸下钉头锤并持用圣徽，再入场核对疗伤术和祝福术的真实候选、零选、上限、超限与切换施法者。用下文的 `--sculpt-spells` 核对只选方向的法术和法术位用尽后的表单。
+
+用 `Schema2CombatRulesTest` 在同一主体上固定原骰，分别比较结束战斗和确认停战前后的敏捷豁免选骰。用 `PlayerParticipationAcceptanceTest` 核对玩家投影、重开、再次开战及探索期不能用战斗法术制造豁免。内核对照不证明工作台存在通用的探索豁免入口。
 
 验证战役包入口时，先运行 `mvn -DskipTests test-compile dependency:build-classpath -Dmdep.includeScope=test -Dmdep.outputFile=target/storage-loop-classpath.txt`。
 在 8080 空闲且已配置 Playwright 的环境运行 `node tools/storage/browser-campaign-pack.cjs /var/tmp`。脚本自建临时存储并启动专属测试进程，
 检查内置开团、先攻与行动者、守洞狼啮咬的合法目标与动作消耗、从地图选格后提交移动、结束保存、本机文件上传和新实例身份。上传的狼舍还核对无效装备的错误原因及整场状态不变，再用单次普通攻击核对一个请求、一个历史事件、动作消耗和命令输出中的实际伤害与生命值。
+
+同样准备测试 classpath 后，在专用空闲端口环境运行 `node tools/storage/browser-save-files.cjs /var/tmp`。脚本自建临时根和测试进程，检查同名同记录数、旧进度另存、打开来源、刷新预选、移除最近保存和下载回导。用 `CampaignStorageLifecycleTest` 核对标签与准确文件的绑定、P3 中断、恢复和不可确认时的处理。
 
 浏览器还会逐张翻阅狼舍角色卡，核对四种职业、代表性特性和资源，以及牧师、法师的戏法来源。使用 `CampaignRuleLabelsTest` 核对标准组合与检定变体的内置译名和可见说明，区分同名物品与法术，并保留第三方或作者改写的原文。使用 `CampaignPackTest` 检查包格式、预设、保存重开和首存中断恢复。使用
 `StorageHttpIntegrationTest#campaignPackHttpUsesProtectedDistinctLoadAndUploadRoutes` 检查内置与上传入口的请求校验。
@@ -554,7 +578,7 @@ node tools/storage/browser-workspace.cjs /absolute/empty/workspace-evidence \
   --fresh-root /absolute/disposable/player-store
 ```
 
-脚本通过实际表单创建角色和自由卡，在已有战斗行动者与攻击目标的情况下翻页，核对选择值和服务器刷新后的卡片身份。桌面及 390px 截图和滚动、焦点、请求检查的结果写入证据目录。详情见[工作台使用说明](storage-vitality-loop.md#战役工作台)。
+脚本通过实际表单创建角色和自由卡，在已有战斗行动者与攻击目标的情况下翻页，核对选择值和服务器刷新后的卡片身份。在战役记录、命令输出与帮助打开时，分别用指针和键盘切页，检查一次激活就显示目标页顶部，未提交草稿、右栏卡片和执行焦点保持，且没有额外业务请求。另测显式关闭和 Esc 返回入口及原滚动位置。桌面及 390px 截图和滚动、焦点、请求检查的结果写入证据目录。详情见[工作台使用说明](storage-vitality-loop.md#战役工作台)。
 
 聚焦短冒险体验时，先用 `tools/storage/run-local.sh` 启用全新临时根，再执行：
 
@@ -725,7 +749,7 @@ mvn '-Dtest=CampaignParticipationIntegrationTest,PlayerGatewayServiceTest,Player
 已通过集合不为收尾重复执行；打包复用本次有效证据并审计 WAR。
 `PlayerParticipationAcceptanceTest` 使用可控时钟和独立 SQLite，补查邀请轮换及准确到期、
 END 后新运行的身份/收据隔离、后来成员的共享范围、控制转交与排队命令的串行边界，
-以及真实反应窗口暂停时不代选、不追加业务事实。
+以及真实反应窗口暂停时不代选、不追加业务事实。用不同对象触发预备攻击和施法，分别撤回触发者或实际目标的授权。核对未共享 NPC 的借机窗口、撤回后的新候选、原候选重试和重新授权后的合法操作。
 玩家怪物用例用两名独立成员比较共享场景、先攻、目标和可选方向，在隐藏占位阻挡时验证整次拒绝。
 通过真实玩家网关提交战士的长剑攻击，核对狼的权威 HP、玩家收到的命中/伤害/击倒结果、
 失去共享或控制后的旧候选，以及响应丢失后的原收据。治理与完整文件重开见 `CampaignParticipationIntegrationTest`。
@@ -772,9 +796,43 @@ QR 像素核验还需独立 Python 环境中的
 指定包含这两个包的临时目录。解码实际页面截图并比对本次邀请链接，不向报告输出邀请值。
 脚本不使用通用 `ignoreHTTPSErrors`；此证据只覆盖隔离原型交互。
 其单次旅程覆盖申请/批准、本人卡、合法候选、响应丢失后只读查证、从提案发起检定、关联原骰、回执可见性、共享撤回、
-暂停、双标签接管及结束。刷新 DM 页面后，按战役记录的序号核对玩家管理、提案裁定和检定关联的中文名称。截图/证书/日志和临时库不入 Git/WAR。
+暂停、双标签接管及结束。选择共享行动记录时检查既往便笺和以后加入者的提示，共享与撤回后分别核对便笺编辑区的当前受众。刷新 DM 页面后，按战役记录的序号核对玩家管理、提案裁定和检定关联的中文名称。截图/证书/日志和临时库不入 Git/WAR。
 若前段已成功而邀请阶段中止，可用 `--resume-after-roster` 续跑；脚本先核对固定角色、
 装备、版本和空参与状态，任何检查点差异都拒绝继续，不重放已完成的建队操作。
+
+<a id="continuous-adventure"></a>
+#### 一名 DM 和四名一级角色连续冒险
+
+本机隔离的四个玩家会话可核对审批、共享、反应恢复、原成员重绑、失联查回收据，以及第二场停战前后各席本人卡的闪避状态。真实设备仍需各自验证网络可达、浏览器信任、断线重连和重新邀请。按实际掷骰记录移动续走或倒地停止的分支。
+
+先用公开的[单场伏击](examples/ambush.json)和[多场旅程](examples/journey.json)检查加载、交接、分段旅行和同版恢复。定向测试在战役命令的骰源边界提供固定序列，分别验证胜利、撤出及截停、俘虏和非致死落败。旅程用例再对照短休与赶路、追踪与向导、原实例回访和第二场独立开战。HTTP 集成用例要独占回环 8080 端口，在启动浏览器测试容器之前运行。
+
+```bash
+mvn '-Dtest=CampaignPackTest,StorageHttpIntegrationTest#campaignPackHttpUsesProtectedDistinctLoadAndUploadRoutes,CampaignAmbushIntegrationTest,Schema2EncounterOpeningTest,Schema2ObservationRulesTest' test
+mvn '-Dtest=CampaignAmbushHandoffIntegrationTest,CampaignCombatHandoffIntegrationTest,CampaignCaptiveIntegrationTest,Schema2CombatHandoffRulesTest,Schema2CharacterEquipmentRulesTest,Schema2ExplorationRulesTest' test
+mvn '-Dtest=PlayerProjectionAndCandidatesTest,PlayerParticipationAcceptanceTest#readyAttackRequiresCurrentSharingOfBothTriggerAndTarget+readySpellDropsTheReleaseWhenItsCharacterTargetIsUnshared+anUnsharedNpcCannotBeTargetedByAPlayerOpportunityAttack+allAudienceIncludesLaterApprovedMembersAndPreviouslyAuthorizedLogsUntilWithdrawal' test
+mvn '-Dtest=CampaignSpacesIntegrationTest,CampaignMonsterSpaceIntegrationTest,CampaignJourneyIntegrationTest,CampaignPassiveCheckIntegrationTest,PlayerGatewayServiceTest#proposalCanLinkOneLaterOwnedCheckAndKeepItsResultWhenTheFileReopens,PlayerParticipationAcceptanceTest#preplacedFutureScenesStayPrivateThroughTravelAndPortableReopen+departureObservationsAndRetellingsRespectEachMomentAndSave' test
+mvn -DskipTests package
+war=target/dnd-tool-se-0.19.0.war
+python3 -B tools/storage/audit-war.py "$war"
+python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" \
+  --case surprise-initiative --case observer-hiding --case melee-knockout \
+  --case scene-withdrawal --case passive-check --case wolf-bite \
+  rule-packages/srd51-runtime/scenarios/standard.json
+```
+
+集成测试的 `-DjourneyPack=/absolute/path/to/journey.json` 可指定同一布置的另一份本机样例。仅对 `CampaignJourneyIntegrationTest` 和 `CampaignAmbushHandoffIntegrationTest` 生效。保留公开样例中的职业、起始格位、场景次序和路线结构。仅有开场的样例可用交接用例单独验证。
+
+按[四席隔离容器流程](#four-player-combat)准备 Playwright、测试证书和独立空存储根。以下命令各启动一轮测试，执行下一条前结束上一轮容器并更新 `store` 与证书 SPKI。
+
+```bash
+node tools/storage/browser-ambush.cjs --fresh-root "$store" --pack docs/examples/ambush.json
+node tools/storage/browser-journey.cjs --fresh-root "$store" --pack docs/examples/journey.json
+```
+
+两者均从工作台上传，四个隔离的 HTTPS 会话绑定各自的一级角色，全程接受服务器实骰。单场覆盖开场调查、共同隐匿、分组先攻、按个人回合解除受惊及重开。旅程分别在借机攻击待决时和掷骰后、原移动尚未续走时重开，核对决定者、原骰、已付步数和反应余额。调查提案的原骰回执只在原席出现。前庭离场后由侦察者回顾观察，DM 给指定同伴转述，随后撤回并重新授予原观察者的揭示以核对结果。脚本还核对两张地图同格的不同标记、撞格提示、第二场新先攻以及丢失响应后查回的唯一收据。
+
+在旅途中实际消耗一环法术位、扣减战士 HP 并卸下原剑，再分别打开途中保存和第二场停战后的最终文件。每次先比对完整领域状态及这些非默认值，再按原成员重新批准四席，逐席比对角色卡、检定回执、共享线索和待决行动。四人获准后各走一格，回到首场做一次新调查。如首条便笺后还没有超过 100 条其他记录，脚本会在首场和锚点之间切换执行焦点，核对队伍位置未变。通过“只看便笺”查回这条早期记录，并核对查阅前后状态一致，再次保存。结果 JSON 的 `continuation.bytes` 给出输入包、途中、终点和回访的字节数。`events.characters` 按游荡者、牧师、法师、战士排列，`events.battles` 按包内场景顺序排列。核对 64 KiB 输入、16 MiB 完整文件和每名角色、每场各 128 条事件的余量。自动化结果与真人试玩分别记录。
 
 <a id="four-player-combat"></a>
 #### 一名 DM 和四名玩家完成同一场战斗
@@ -783,7 +841,7 @@ QR 像素核验还需独立 Python 环境中的
 
 ```bash
 mvn -DskipTests package
-war=target/dnd-tool-se-0.18.4.war
+war=target/dnd-tool-se-0.19.0.war
 python3 -B tools/storage/audit-war.py "$war"
 python3 -B rule-packages/srd51-runtime/scenarios/verify-four-player-combat.py --war "$war"
 mvn '-Dtest=CampaignParticipationIntegrationTest,CampaignCombatHandoffIntegrationTest,CampaignChannelDivinityIntegrationTest,CampaignSculptSpellsIntegrationTest,CampaignRogueCombatIntegrationTest,Schema2CompositionRejectionTest,CampaignRuleBindingIntegrationTest#variantRejectsBadUnselectedBranchAndStaleVersionsThenRecoversOneCommit+standardOpenRejectsDifferentOriginalsAndForgedProjectionEvenUnderTheSameModuleVersions' test
@@ -866,7 +924,7 @@ mvn '-Dtest=Schema2EncounterOpeningTest,Schema2SpellSaveDamageRequestDigestTest'
 mvn '-Dtest=PlayerParticipationAcceptanceTest#openingSurpriseSurvivesReopenAndAllowsSameRoundPlayerReactionAfterOwnTurn' test
 ```
 
-按上述玩家测试容器流程在全新隔离根运行浏览器用例。DM 在实际开场表单选择隐匿组与先攻组、调整同分顺序，两名玩家从各自页面核对本人的状态、回合和反应资格。
+按上述玩家测试容器流程在全新隔离根运行浏览器用例。DM 在“设置开场”对话框选择隐匿组与先攻组、调整同分顺序，两名玩家从各自页面核对本人的状态、回合和反应资格。
 
 ```bash
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/surprise-store --surprise
@@ -896,7 +954,7 @@ node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable
 
 ```bash
 mvn '-Dtest=CampaignSculptSpellsIntegrationTest,CampaignImprovedCriticalIntegrationTest,Schema2KnownCantripCombatTest,Schema2ReactionSpellRulesTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
   --case wizard-evocation --case wizard-sculpt-spells --case wizard-shield-reaction \
   --case burning-hands --case known-combat-cantrips rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/wizard-store --sculpt-spells
@@ -952,7 +1010,7 @@ WAR 须额外包含玩家与主持参与界面、局部 QR 编码器、玩家边
 
 ```bash
 mvn '-Dtest=CampaignChannelDivinityIntegrationTest,Schema2TurnUndeadRulesTest,Schema2SpellSaveDamageRequestDigestTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.18.4.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
   --case cleric-preserve-life --case cleric-turn-undead rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/cleric-store --channel-divinity
 ```

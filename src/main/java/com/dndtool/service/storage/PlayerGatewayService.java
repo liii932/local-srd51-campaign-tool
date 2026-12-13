@@ -396,10 +396,8 @@ public final class PlayerGatewayService {
                     selection.addProperty("y", route.y());
                     selection.addProperty("maxSteps", route.maxSteps());
                     selection.addProperty("stepCostFeet", route.stepCostFeet());
-                    if (route.width() != null) {
-                        selection.addProperty("width", route.width());
-                        selection.addProperty("height", route.height());
-                    }
+                    selection.addProperty("width", route.width());
+                    selection.addProperty("height", route.height());
                     choice.add("route", selection);
                 }
                 if (!authorized.healingTargets().isEmpty()) {
@@ -452,7 +450,11 @@ public final class PlayerGatewayService {
             body.add("applications", pending);
             body.add("proposals", proposalRows(access.snapshot().domains(), null));
             // Portable business facts are safe on the existing protected Host surface.
-            body.add("participation", new Gson().toJsonTree(access.snapshot().domains().participation()));
+            var state = access.snapshot().domains();
+            Gson gson = new Gson();
+            body.add("participation", gson.toJsonTree(state.participation()));
+            body.add("clueDepartures", gson.toJsonTree(CampaignClues.departures(state)));
+            body.add("retoldClues", gson.toJsonTree(CampaignClues.retellings(state)));
             return body;
         });
     }
@@ -492,9 +494,15 @@ public final class PlayerGatewayService {
                     fields(input,"proposalId","text");
                     respond(access, input, "NARRATIVE", CampaignManualData.text(text(input,"text"),1,1000));
                 }
-                case "control", "member", "share", "exploration" -> {
+                case "control", "member", "share", "exploration", CampaignClues.RETELL, CampaignClues.WITHDRAW -> {
                     fields(input, "payload"); JsonObject payload = CampaignJson.read(text(input, "payload").getBytes(StandardCharsets.UTF_8));
-                    String command = switch(action) { case "control" -> "control-set"; case "member" -> "member-update"; case "share" -> "share-set"; default -> "exploration-set"; };
+                    String command = switch (action) {
+                        case "control" -> "control-set";
+                        case "member" -> "member-update";
+                        case "share" -> "share-set";
+                        case "exploration" -> "exploration-set";
+                        default -> action;
+                    };
                     storage.domainCommand(requestId, expectedEpoch, revision, command, payload);
                     if (action.equals("member") && !payload.get("active").getAsBoolean()) revokeBindings(UUID.fromString(payload.get("memberId").getAsString()));
                 }

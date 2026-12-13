@@ -167,7 +167,7 @@ async function main() {
     await chooseRule('#domain-cast [name="castingRule"]', 'spellcasting.life_domain');
     await chooseRule('#domain-cast [name="spell"]', 'spell.cure_wounds');
     await form('domain-cast').locator('[name="targets"]').selectOption(fighterId);
-    await form('domain-cast').locator('[name="slotLevel"]').fill('1');
+    await form('domain-cast').locator('[name="slotLevel"]').selectOption('1');
     await action('domain', () => form('domain-cast').getByRole('button', {name: '宣告施法', exact: true}).click()); await settle();
     assert.equal(slot().current, beforeSlots - 1);
     assert.ok(card('持剑战士').hitPoints > beforeHp && card('持剑战士').hitPoints <= card('持剑战士').maximumHitPoints);

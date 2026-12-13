@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 const {chromium} = require('playwright');
-const {waitForHistoryCount, waitForStorageReady} = require('./browser-action.cjs');
+const {observeStorageAction, waitForHistoryCount, waitForStorageReady} = require('./browser-action.cjs');
 const {setupCampaign, approveSeats} = require('./browser-four-player-setup.cjs');
 const {runClassActions, openOpportunity} = require('./browser-four-player-actions.cjs');
 const {finishBattle} = require('./browser-four-player-handoff.cjs');
@@ -32,7 +32,21 @@ async function checkFreshStore(root) {
 
 function tableFor(host, players, store) {
   const receiptRecovery = {};
-  const read = (page, endpoint) => page.evaluate(async url => (await fetch(url, {cache: 'no-store'})).json(), endpoint);
+  // The player page also polls. Retry only a read, never a command or a missing receipt.
+  async function read(page, endpoint) {
+    const deadline = Date.now() + 12000;
+    for (;;) {
+      const result = await page.evaluate(async url => {
+        let response;
+        try { response = await fetch(url, {cache: 'no-store'}); }
+        catch (error) { return {failure: error.message}; }
+        return {status: response.status, body: await response.json()};
+      }, endpoint);
+      if (!result.failure && !(result.status === 429 && result.body.code === 'PLAYER_RATE_LIMITED')) return result.body;
+      assert.ok(Date.now() < deadline, endpoint + ' ' + (result.failure || result.body.code));
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
   const hostState = () => read(host, '/api/host/storage/state');
   const playerState = role => read(players[role], '/api/player/state');
   const button = (role, label) => typeof label === 'string' || label instanceof RegExp
@@ -48,9 +62,11 @@ function tableFor(host, players, store) {
     return body;
   }
   async function hostAction(action, trigger) {
-    const body = await hostPost(action, trigger);
+    const load = ['open', 'pack-load', 'pack-upload'].includes(action);
+    const body = load ? (await observeStorageAction(host, action, trigger, {}, timeout)).body
+      : await hostPost(action, trigger);
     await waitForStorageReady(host);
-    if (action === 'create' || action === 'open') {
+    if (action === 'create' || load) {
       assert.deepEqual(await fs.readdir(path.join(store, 'runs')), [body.storage.runId],
         'The browser and the disposable launcher must use the same storage root');
     }
@@ -242,9 +258,7 @@ async function restoreAndReact(table, fixture, window) {
     paidStepsAtSave: window.cursor, reaction: hit, d20: complete.attacks[0].firstD20, finalSteps: steps};
 }
 
-async function main() {
-  const [flag, store] = process.argv.slice(2);
-  assert.ok(process.argv.length === 4 && flag === '--fresh-root', 'Usage: node browser-four-player.cjs --fresh-root /absolute/disposable/store');
+async function withTable(store, seats, exercise) {
   await checkFreshStore(store);
   const args = [];
   if (process.env.DND_PLAYER_TEST_SPKI) {
@@ -263,34 +277,50 @@ async function main() {
     });
     return page;
   }
+  try {
+    const host = await openPage(), players = {};
+    for (const role of seats) players[role] = await openPage();
+    const table = tableFor(host, players, store);
+    await host.goto(hostOrigin + '/host/storage');
+    await waitForStorageReady(host);
+    const result = await exercise(table);
+    assert.deepEqual(errors, []);
+    return result;
+  } finally { await browser.close(); }
+}
+
+async function main() {
+  const [flag, store] = process.argv.slice(2);
+  assert.ok(process.argv.length === 4 && flag === '--fresh-root', 'Usage: node browser-four-player.cjs --fresh-root /absolute/disposable/store');
   let phase = '建档与四席审批';
   function progress(next) {
     phase = next;
     console.error(phase);
   }
   try {
-    const host = await openPage(), players = {};
-    for (const role of roles) players[role] = await openPage();
-    const table = tableFor(host, players, store);
-    await host.goto(hostOrigin + '/host/storage');
-    progress(phase);
-    const fixture = await setupCampaign(table);
-    progress('四项职业行动与丢失响应');
-    const actions = await runClassActions(table, fixture);
-    progress('等待借机反应');
-    const window = await openOpportunity(table, fixture);
-    progress('同版重开、重新审批与继续原反应');
-    const recovery = await restoreAndReact(table, fixture, window);
-    progress('停战与四人探索');
-    const exploration = await finishBattle(table, fixture);
-    const ended = await table.hostAction('end', () => host.locator('#storage-end').click());
-    assert.equal(ended.storage.state, 'IDLE');
-    assert.deepEqual(await fs.readdir(path.join(store, 'runs')), []);
-    assert.deepEqual(errors, []);
-    console.log(JSON.stringify({result: 'PASSED', playerSessions: roles.length, actions, receiptRecovery: table.receiptRecovery, recovery, exploration}));
+    const result = await withTable(store, roles, async table => {
+      const {host} = table;
+      progress(phase);
+      const fixture = await setupCampaign(table);
+      progress('四项职业行动与丢失响应');
+      const actions = await runClassActions(table, fixture);
+      progress('等待借机反应');
+      const window = await openOpportunity(table, fixture);
+      progress('同版重开、重新审批与继续原反应');
+      const recovery = await restoreAndReact(table, fixture, window);
+      progress('停战与四人探索');
+      const exploration = await finishBattle(table, fixture);
+      const ended = await table.hostAction('end', () => host.locator('#storage-end').click());
+      assert.equal(ended.storage.state, 'IDLE');
+      assert.deepEqual(await fs.readdir(path.join(store, 'runs')), []);
+      return {result: 'PASSED', playerSessions: roles.length, actions, receiptRecovery: table.receiptRecovery, recovery, exploration};
+    });
+    console.log(JSON.stringify(result));
   } catch (error) {
     throw new Error(phase + ' / ' + error.message, {cause: error});
-  } finally { await browser.close(); }
+  }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+
+module.exports = {withTable};

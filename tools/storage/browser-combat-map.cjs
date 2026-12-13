@@ -17,14 +17,19 @@ const arena = {id: 'arena', nodeId: world.id, name: '规则竞技场', resolutio
 const field = {id: 'field', nodeId: world.id, name: '裁定场地', resolution: 'DM', mode: 'COMBAT', width: 201, height: 201};
 const empty = {id: 'empty', nodeId: world.id, name: '空场景', resolution: 'DM', mode: 'EXPLORATION', width: 1, height: 1};
 const character = {id: 'hero', name: '战士', kind: 'PC', active: true, level: 1, hitPoints: 10, maximumHitPoints: 10,
-  state: {proficiencyBonus: 2, classes: [], knownCantrips: [], resources: [], equipment: [], proficiencies: [], health: {dead: false}}};
+  state: {proficiencyBonus: 2, classes: [], knownCantrips: [], resources: [], equipment: [], proficiencies: [],
+    health: {dead: false}, rest: {active: null}}};
 const manual = {id: 'manual', name: '<自由卡>', kind: 'NPC', active: true};
 const monsterRule = {moduleKey: 'test', ruleType: 'adventure.monster', ruleKey: 'monster.wolf'};
 const environment = {moduleKey: 'test', ruleType: 'adventure.environment', ruleKey: 'environment.antimagic'};
 
 const projection = {
   characters: [character], manual: {characters: [{current: manual}]},
-  nodes: [{id: world.id, name: '世界节点', adjacent: []}], roots: [], items: [],
+  nodes: [{id: world.id, name: '世界节点', adjacent: []}], items: [],
+  roots: [
+    {kind: 'monster-create', subjectId: 'wolf', sequence: 1},
+    {kind: 'monster-create', subjectId: 'other-wolf', sequence: 2}
+  ],
   positions: [
     {characterId: character.id, space: sceneRef(arena.id), side: 0, grid: {x: 0, y: 0}},
     {characterId: 'wolf', space: sceneRef(arena.id), side: 1, grid: {x: 7, y: 0}},
@@ -32,7 +37,7 @@ const projection = {
   ],
   space: {
     focus: {space: world, generation: 0}, scenes: [arena, field, empty],
-    monsters: [{id: 'wolf', name: '狼'}],
+    monsters: [{id: 'wolf', name: '狼', disposition: 'FREE'}, {id: 'other-wolf', name: '狼', disposition: 'FREE'}],
     clocks: [world, ...[arena, field, empty].map(scene => sceneRef(scene.id))].map(space => ({space, second: 0}))
   },
   rules: {catalog: [{moduleKey: environment.moduleKey, type: environment.ruleType, key: environment.ruleKey, name: '抗魔区域'}]},
@@ -42,7 +47,8 @@ const projection = {
       dexterityModifier: 0, total: 18 - i})),
     combatants: [{characterId: character.id, position: {x: 0, y: 0}, side: 0},
       {characterId: 'wolf', position: {x: 7, y: 0}, side: 1}],
-    monsters: [{monsterId: 'wolf', monster: monsterRule, hitPoints: 11}], flows: [],
+    monsters: [{monsterId: 'wolf', monster: monsterRule, hitPoints: 11, disposition: 'FREE'}], flows: [],
+    monsterRests: [], concentrationHolders: [], shields: [], readyPreparations: [], ongoingEffects: [],
     observation: {cells: [{position: {x: 0, y: 0}, hideAllowed: true, blocksSight: true, cover: 'HALF'},
       {position: {x: 7, y: 0}, hideAllowed: false, blocksSight: false, cover: 'THREE_QUARTERS'}], pairs: [], checks: []},
     handoff: {exit: {x: 7, y: 0}, withdrawals: []},
@@ -84,6 +90,13 @@ async function run() {
         if (this.canvas.id === 'domain-combat-map-canvas') window.mapLabels.push(label);
         return fillText.call(this, label, ...rest);
       };
+      const strokeRect = CanvasRenderingContext2D.prototype.strokeRect;
+      CanvasRenderingContext2D.prototype.strokeRect = function (left, top, width, height) {
+        if (this.canvas.id === 'sidebar-combat-map-canvas' && this.strokeStyle === '#797979') {
+          window.sidebarGrid = {left, top, width, height};
+        }
+        strokeRect.call(this, left, top, width, height);
+      };
     });
 
     let stateReads = 0, active = true, nextStateReadBarrier = null;
@@ -117,7 +130,10 @@ async function run() {
     await page.getByText('战役已就绪。', {exact: true}).waitFor();
     await page.locator('[data-pane="combat"]').click();
     const map = page.locator('#domain-combat-map');
+    const toggle = map.getByRole('button', {name: '战斗地图', exact: true});
     const status = page.locator('#domain-combat-map-status');
+    const sidebar = page.locator('#sidebar-combat-map');
+    const sidebarCanvas = sidebar.locator('canvas');
     const markerList = page.locator('#domain-combat-map-marker-list');
     const markerTable = markerList.locator('table');
     const rows = page.locator('#domain-combat-map-markers tr');
@@ -175,6 +191,8 @@ async function run() {
     await tab('combat').click();
     assert.match(await status.innerText(), /局部场景获得执行焦点/);
     assert.equal(await canvas.isVisible(), false);
+    assert.equal(await sidebar.isVisible(), false);
+    assert.equal(await map.getByRole('button', {name: '世界地图'}).isDisabled(), true);
 
     const refresh = async (focus, expected) => {
       projection.space.focus = {space: focus, generation: projection.space.focus.generation + 1};
@@ -184,6 +202,18 @@ async function run() {
       await settled();
     };
     await refresh(sceneRef(arena.id), /X 0–7，Y 0–4/);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await canvas.isVisible(), false);
+    await sidebarCanvas.waitFor();
+    assert.match(await sidebar.innerText(), /规则竞技场.*当前回合 战士/);
+    const cardsBounds = await page.locator('#character-browser-scroll').boundingBox();
+    assert.ok((await sidebar.boundingBox()).y >= cardsBounds.y + cardsBounds.height);
+    const collapsedHeight = (await scroller.boundingBox()).height;
+    await toggle.click();
+    await canvas.waitFor();
+    await nextPaint();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.ok((await scroller.boundingBox()).height < collapsedHeight);
     assert.equal(await prepare.isVisible(), false);
     assert.match(await status.innerText(), /第 1 轮，当前回合 战士/);
     assert.match(await combatControls.innerText(), /第 1 轮 · 当前行动者 战士/);
@@ -202,7 +232,7 @@ async function run() {
     assert.match(await rows.filter({hasText: '抗魔区域'}).innerText(), /\(7, 0\).*环境区域中心/s);
     assert.match(await rows.filter({hasText: '场景撤出格'}).innerText(), /\(7, 0\)/);
     assert.match(await markerList.locator('[data-current-turn]').innerText(), /战士.*\(0, 0\)/s);
-    assert.match(await rows.filter({hasText: '狼'}).innerText(), /\(7, 0\).*怪物/s);
+    assert.match(await rows.filter({hasText: '狼'}).innerText(), /狼 #1.*\(7, 0\).*怪物/s);
     assert.match(await rows.filter({hasText: '可躲藏'}).innerText(), /\(0, 0\).*可躲藏.*遮挡视线.*半掩护/s);
     assert.match(await rows.filter({hasText: '四分之三掩护'}).innerText(), /\(7, 0\)/);
     await markerList.locator('summary').press('Enter');
@@ -224,7 +254,7 @@ async function run() {
     const detailsRows = details.locator('tbody tr');
     assert.equal(await detailsRows.count(), 4);
     assert.deepEqual(await detailsRows.locator('td:nth-child(3)').allTextContents(), Array(4).fill('(7, 0)'));
-    for (const name of ['狼', '场景撤出格', '观察标记格', '抗魔区域']) {
+    for (const name of ['狼 #1', '场景撤出格', '观察标记格', '抗魔区域']) {
       assert.equal(await detailsRows.getByText(name, {exact: true}).count(), 1);
     }
     await page.mouse.move(0, 0);
@@ -290,6 +320,7 @@ async function run() {
       await tab('world').click();
       assert.equal(await tab('world').getAttribute('aria-pressed'), 'true');
       assert.equal(await canvas.isVisible(), false);
+      assert.equal(await sidebarCanvas.isVisible(), true);
       assertLayoutUnchanged(viewport, combatLayout, await measureLayout(), toolbar);
       await tab('combat').click();
       assert.equal(await tab('combat').getAttribute('aria-pressed'), 'true');
@@ -310,6 +341,42 @@ async function run() {
     await page.mouse.click(outside.x, outside.y);
     assert.deepEqual(await draft(), updatedPath);
     assert.equal(stateReads, readsBeforeDraft);
+
+    await page.setViewportSize({width: 1440, height: 1050});
+    await toggle.click();
+    assert.equal(await canvas.isVisible(), false);
+    assert.deepEqual(await draft(), updatedPath);
+    await nextPaint();
+    const sidebarBounds = await sidebarCanvas.boundingBox();
+    const board = () => page.evaluate(() => window.sidebarGrid);
+    const fitted = await board();
+    await sidebar.getByRole('button', {name: '放大地图'}).click();
+    const zoomed = await board();
+    assert.ok(zoomed.width > fitted.width);
+    assert.deepEqual(await draft(), updatedPath);
+    const center = {x: sidebarBounds.x + sidebarBounds.width / 2, y: sidebarBounds.y + sidebarBounds.height / 2};
+    await page.mouse.move(center.x, center.y);
+    await page.mouse.down();
+    await page.mouse.move(center.x + 24, center.y + 18, {steps: 4});
+    await page.mouse.up();
+    await nextPaint();
+    const panned = await board();
+    assert.ok(panned.left > zoomed.left);
+    assert.deepEqual(await draft(), updatedPath);
+    await page.mouse.click(sidebarBounds.x + panned.left + panned.width * 4.5 / arena.width,
+      sidebarBounds.y + panned.top + panned.height * 2.5 / arena.height);
+    const sidebarDraft = await draft();
+    assert.deepEqual([sidebarDraft.x, sidebarDraft.y, sidebarDraft.path], ['4', '2', '1,0\n2,1\n4,2']);
+    await tab('world').click();
+    assert.equal(await sidebarCanvas.isVisible(), true);
+    assert.deepEqual(await board(), panned);
+    await page.mouse.click(center.x, center.y);
+    assert.deepEqual(await draft(), sidebarDraft);
+    await tab('combat').click();
+    await sidebar.getByRole('button', {name: '适应窗口'}).click();
+    assert.deepEqual(await board(), fitted);
+    await toggle.click();
+    await nextPaint();
 
     await clickGrid(1, 0);
     const preserved = await draft();
@@ -352,9 +419,31 @@ async function run() {
     });
 
     const battle = projection.combats[0].current;
+    battle.meleeControl = {grapples: [{grappleKey: 'test-grapple', grapplerId: character.id, targetId: 'wolf', hand: 'MAIN_HAND'}], contests: []};
+    battle.shields = [{actorId: character.id, status: 'ACTIVE'}];
+    battle.readyPreparations = [{actorId: character.id, status: 'ARMED'}];
+    await refresh(sceneRef(arena.id), /当前回合 狼/);
+    await tab('world').click();
+    const leave = page.locator('#domain-leave-blockers');
+    assert.match(await leave.innerText(), /战士仍在擒抱狼 #1/);
+    for (const issue of [/战士的护盾术.*其下一回合开始/, /战士仍持有预备动作.*其下一回合开始/]) {
+      const turn = leave.getByRole('listitem').filter({hasText: issue}).getByRole('link', {name: '下一行动者'});
+      assert.equal(await turn.isVisible(), true);
+      await turn.click();
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'domain-combat-next');
+    }
+    await leave.getByRole('link', {name: '释放擒抱（无需动作）'}).click();
+    assert.equal(await page.evaluate(() => document.activeElement.parentElement.id), 'grapple-status-test-grapple');
+    assert.equal(await page.locator('#grapple-status-test-grapple button').isEnabled(), true);
+
     battle.flows = [{status: 'ACTIVE', frames: [], movements: [], windows: [], attacks: [], casts: []}];
+    battle.readyPreparations[0].status = 'PREPARING';
     await refresh(sceneRef(arena.id), /当前回合 狼/);
     assert.equal(await nextTurn.isDisabled(), true);
+    await tab('world').click();
+    for (const issue of [/战士的护盾术/, /战士的预备动作尚在结算/])
+      assert.equal(await leave.getByRole('listitem').filter({hasText: issue}).getByRole('link', {name: '下一步与反应'}).isVisible(), true);
+    await tab('combat').click();
     const pendingDraft = await draft();
     await clickGrid(4, 4);
     assert.deepEqual(await draft(), pendingDraft);
@@ -362,9 +451,29 @@ async function run() {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'domain-pending-section');
 
     battle.flows = [];
+    battle.meleeControl = {grapples: [], contests: []};
+    battle.shields = [];
+    battle.readyPreparations = [];
     battle.status = arena.mode = 'EXPLORATION';
     battle.activeOrdinal = -1;
+    character.state.health.dead = true;
+    character.state.equipment = [{itemId: 'sword', item: {moduleKey: 'test', ruleType: 'equipment.item', ruleKey: 'item.longsword'},
+      location: 'GROUND', groundCombatId: arena.id, groundX: 0, groundY: 0}];
     await refresh(sceneRef(arena.id), /X 0–7，Y 0–4/);
+    await tab('world').click();
+    const fallen = page.locator('#domain-scene-leave-subjects-hero');
+    await fallen.check();
+    await page.locator('#domain-scene-leave-subjects-wolf').check();
+    assert.match(await leave.innerText(), /战士已死亡，无法取回装备。可取消勾选该角色/);
+    const depart = page.locator('#domain-scene-leave button');
+    assert.equal(await depart.isDisabled(), true);
+    await leave.getByRole('link', {name: '返回该角色的勾选项'}).click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'domain-scene-leave-subjects-hero');
+    await fallen.uncheck();
+    assert.equal(await depart.isEnabled(), true);
+    character.state.health.dead = false;
+    character.state.equipment = [];
+    await tab('combat').click();
     assert.equal(await nextTurn.isVisible(), false);
     assert.equal(await page.locator('#domain-combat-start').isEnabled(), true);
     assert.equal(await page.locator('#check-with-effects').isDisabled(), true);
@@ -374,6 +483,19 @@ async function run() {
     await page.locator('#domain-combat-opening-settings').click();
     assert.equal(await page.locator('#domain-opening').getAttribute('open'), '');
     assert.equal(await page.locator('#domain-opening-roster .opening-participant').count(), 2);
+    const stealth = page.locator('[data-participant-id="wolf"] .opening-stealth');
+    await stealth.selectOption('solo');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#domain-opening').isVisible(), false);
+    await toggle.click();
+    assert.equal(await canvas.isVisible(), false);
+    await sidebar.getByRole('button', {name: '放大地图'}).click();
+    assert.equal(await stealth.inputValue(), 'solo');
+    await page.locator('#domain-opening-edit').click();
+    assert.equal(await page.locator('#domain-opening').getAttribute('open'), '');
+    await page.locator('#domain-opening-done').click();
+    await toggle.click();
+    assert.equal(await stealth.inputValue(), 'solo');
 
     await page.setViewportSize({width: 390, height: 900});
     await page.evaluate(() => { window.mapLabels = []; });
@@ -403,6 +525,7 @@ async function run() {
     });
     await refresh(world, /局部场景获得执行焦点/);
     assert.equal(await canvas.isVisible(), false);
+    assert.equal(await sidebarCanvas.isVisible(), false);
     assert.equal(await rows.count(), 0);
     projection.space.scenes = [];
     projection.positions = [];
@@ -428,7 +551,7 @@ async function run() {
     const idleDraft = await draft();
     await dispatchHiddenClick(oldCanvasPoint);
     assert.deepEqual(await draft(), idleDraft);
-    assert.equal(stateReads, 12);
+    assert.equal(stateReads, 13);
     assert.equal(await page.evaluate(() => window.formSubmits), 0);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);

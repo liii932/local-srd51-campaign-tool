@@ -11,14 +11,14 @@ import java.util.*;
 public final class Schema2CombatState {
     private Schema2CombatState() { }
     public enum Status { ACTIVE, EXPLORATION, ENDED }
-    public enum Kind { START, OPEN_SCENE, SET_SCENE_ROSTER, MONSTER_BREATH, MONSTER_ATTACK, BEGIN_MONSTER_REST, COMPLETE_MONSTER_REST, END_TURN, DASH, DISENGAGE, DODGE, DROP_PRONE, STAND_UP, SECOND_WIND, ACTION_SURGE, BEGIN_ATTACK, ATTACK, FORFEIT_ATTACKS,
+    public enum Kind { START, OPEN_SCENE, SET_SCENE_ROSTER, MONSTER_BREATH, MONSTER_ATTACK, BEGIN_MONSTER_REST, COMPLETE_MONSTER_REST, END_TURN, DASH, DISENGAGE, DODGE, DROP_PRONE, STAND_UP, RECOVER_DROPPED_ITEM, SECOND_WIND, ACTION_SURGE, BEGIN_ATTACK, ATTACK, FORFEIT_ATTACKS,
         GRAPPLE, SHOVE_PRONE, SHOVE_PUSH, CHOOSE_MELEE_DEFENSE, ESCAPE_GRAPPLE, RELEASE_GRAPPLE,
         HIDE, SEARCH, NIMBLE_HIDE, NIMBLE_DISENGAGE, CUNNING_DASH, CUNNING_DISENGAGE, CUNNING_HIDE, SET_OBSERVATION_CELL,
         MOVE, PASS_REACTION, DECLARE_OPPORTUNITY_ATTACK, DECLARE_SHIELD, DECLARE_COUNTERSPELL, RELEASE_READY,
         USE_SNEAK_ATTACK, DECLINE_SNEAK_ATTACK, KNOCK_OUT, DECLINE_KNOCKOUT, PRESERVE_LIFE, TURN_UNDEAD,
         ADVANCE_WINDOW, CONTINUE_MOVEMENT, CONTINUE_FLOW, CAST, READY_ATTACK, READY_MOVE, READY_SPELL,
         CREATE_ENVIRONMENT_ZONE, END_ENVIRONMENT_ZONE, EXPLORATION_HEALTH, EXPLORATION_ADVANCE_TIME, EXPLORATION_MOVE, REENTER_COMBAT, CLOSE_SCENE, END_CONCENTRATION, END_COMBAT,
-        SET_SCENE_EXIT, WITHDRAW, CONFIRM_CEASEFIRE }
+        EXPLORATION_CAPTURE_MONSTER, EXPLORATION_RELEASE_MONSTER, SET_SCENE_EXIT, WITHDRAW, CONFIRM_CEASEFIRE }
     public enum FlowStatus { ACTIVE, COMPLETED }
     public enum FrameKind { SAVE_DAMAGE, MOVEMENT, ATTACK, CAST, READY_RELEASE, HEALTH, SAVING_THROW, REACTION_SELECTION, GRAPPLE_CONTEST, DOMAIN_CHOICE }
     public enum Invocation { ROOT, REACTION, CONTINUATION }
@@ -242,6 +242,10 @@ public final class Schema2CombatState {
             return new Command(kind,null,null,null,List.of(),deployments,List.of(),null,null,null,null,null,null,null,null,null,null,0,monsters,null);
         }
         public static Command action(Kind kind, UUID actor) { return new Command(kind,actor,null,null,List.of(),List.of(),List.of(),null,null,null,null); }
+        public static Command recoverDroppedItem(UUID actor, UUID item) {
+            uuid(actor); uuid(item);
+            return new Command(Kind.RECOVER_DROPPED_ITEM, actor, null, item, List.of(), List.of(), List.of(), null, null, null, null);
+        }
         public static Command preserveLife(UUID actor, List<HealingAllocation> allocations) {
             return new Command(Kind.PRESERVE_LIFE, actor, null, null, List.of(), List.of(), List.of(),
                     null, null, null, null, null, null, null, null, null, null, 0, List.of(), null,
@@ -466,6 +470,12 @@ public final class Schema2CombatState {
             return new Combatant(characterId, position, side, Math.max(0, actionsRemaining - 1),
                     bonusActionsRemaining, reactionAvailable, movementSpentHalfFeet, movementBonus,
                     disengaged, dodging, ended.sequence(), prone, false);
+        }
+
+        Combatant endDodge() {
+            if (!dodging) return this;
+            return new Combatant(characterId, position, side, actionsRemaining, bonusActionsRemaining,
+                    reactionAvailable, movementSpentHalfFeet, movementBonus, disengaged, false, sequence, prone, actionSurged);
         }
 
         Combatant withDisengaged() {
@@ -714,30 +724,35 @@ public final class Schema2CombatState {
     }
     public record MonsterActionUse(EntryIdentity action, boolean available) { }
     public record TurnedEffect(UUID operationId, UUID casterId, long startedAtSecond, long expiresAtSecond) { }
-    /** The sole mutable health owner for this finite monster domain. */
+    public enum MonsterDisposition { FREE, CAPTURED }
+    /** Scene snapshot of the original monster instance and its independent disposition. */
     public record MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
-            List<MonsterActionUse> actionUses, TurnedEffect turned, Long stableRecoverySecond) {
-        public MonsterInstance { actionUses=List.copyOf(actionUses); }
-        public MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
-                List<MonsterActionUse> actionUses, TurnedEffect turned) {
-            this(monsterId, monster, hitPoints, dead, actionUses, turned, null);
+            List<MonsterActionUse> actionUses, TurnedEffect turned, Long stableRecoverySecond, MonsterDisposition disposition) {
+        public MonsterInstance {
+            actionUses = List.copyOf(actionUses);
+            if (disposition == null || dead && disposition == MonsterDisposition.CAPTURED)
+                throw invalid("S2_MONSTER_DISPOSITION");
         }
         public MonsterInstance(UUID monsterId, RuleIdentity monster, int hitPoints, boolean dead,
                 List<MonsterActionUse> actionUses) {
-            this(monsterId, monster, hitPoints, dead, actionUses, null);
+            this(monsterId, monster, hitPoints, dead, actionUses, null, null, MonsterDisposition.FREE);
         }
         public boolean stable() { return stableRecoverySecond != null; }
+        public boolean captured() { return disposition == MonsterDisposition.CAPTURED; }
+        MonsterInstance withDisposition(MonsterDisposition value) {
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, actionUses, turned, stableRecoverySecond, value);
+        }
         public MonsterInstance withHitPoints(int hp) {
-            return new MonsterInstance(monsterId, monster, hp, hp == 0, actionUses, hp < hitPoints ? null : turned);
+            return new MonsterInstance(monsterId, monster, hp, hp == 0, actionUses, hp < hitPoints ? null : turned, null, disposition);
         }
         MonsterInstance knockedOut(long recoverySecond) {
-            return new MonsterInstance(monsterId, monster, 0, false, actionUses, null, recoverySecond);
+            return new MonsterInstance(monsterId, monster, 0, false, actionUses, null, recoverySecond, disposition);
         }
         MonsterInstance withActionUses(List<MonsterActionUse> uses) {
-            return new MonsterInstance(monsterId, monster, hitPoints, dead, uses, turned, stableRecoverySecond);
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, uses, turned, stableRecoverySecond, disposition);
         }
         MonsterInstance withTurned(TurnedEffect effect) {
-            return new MonsterInstance(monsterId, monster, hitPoints, dead, actionUses, effect, stableRecoverySecond);
+            return new MonsterInstance(monsterId, monster, hitPoints, dead, actionUses, effect, stableRecoverySecond, disposition);
         }
     }
     public record AreaCandidate(CreatureRef creature, Position position, boolean included, String reason) { }
@@ -849,6 +864,15 @@ public final class Schema2CombatState {
             this(combatId,campaignId,combatRule,status,round,turnNumber,activeOrdinal,version,combatants,initiative,flows,List.of());
         }
         public Battle { combatants = List.copyOf(combatants); initiative = List.copyOf(initiative); flows = List.copyOf(flows); ongoingEffects = List.copyOf(ongoingEffects); readyPreparations=List.copyOf(readyPreparations);triggerFacts=List.copyOf(triggerFacts);shields=List.copyOf(shields);concentrationHolders=List.copyOf(concentrationHolders);environmentZones=List.copyOf(environmentZones);suppressionCauses=List.copyOf(suppressionCauses);monsters=List.copyOf(monsters);saveDamageBatches=List.copyOf(saveDamageBatches);monsterRests=List.copyOf(monsterRests); if (meleeControl == null || observation == null || handoff == null) throw invalid("ACTION_FLOW_FROZEN_DATA_INVALID"); }
+        public boolean captive(UUID id) {
+            return monsters.stream().anyMatch(monster -> monster.monsterId().equals(id) && monster.captured());
+        }
+        public List<Combatant> combatParticipants() {
+            var captives = monsters.stream().filter(MonsterInstance::captured).map(MonsterInstance::monsterId)
+                    .collect(java.util.stream.Collectors.toSet());
+            return captives.isEmpty() ? combatants
+                    : combatants.stream().filter(actor -> !captives.contains(actor.characterId())).toList();
+        }
         public UUID activeActor() { return initiative.isEmpty() ? null : initiative.get(activeOrdinal).characterId(); }
         public boolean surprised(UUID actorId) {
             return status == Status.ACTIVE && round == 1 && initiative.stream().anyMatch(value ->

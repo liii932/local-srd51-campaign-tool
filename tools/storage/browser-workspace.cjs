@@ -133,7 +133,9 @@ async function main() {
     await form('campaign-log-overlay').waitFor({state: 'visible'});
     assert.equal(await form('campaign-log-toggle').getAttribute('aria-expanded'), 'true');
     assert.equal(await scroll.evaluate(element => element.inert), true);
-    assert.equal(await toolbar.evaluate(element => element.inert), true);
+    assert.equal(await toolbar.evaluate(element => element.inert), false);
+    for (const id of ['storage-save', 'storage-end', 'dm-command-line', 'domain-combat-controls', 'domain-combat-map'])
+      assert.ok(await form(id).evaluate(element => !!element.closest('[inert]')), id);
     assert.deepEqual(await dimensions(), original, 'Opening the log must preserve the underlying scroll geometry');
     assert.ok((await form('storage-history').innerText()).length > 0);
     const history = form('storage-history');
@@ -160,6 +162,37 @@ async function main() {
     assert.deepEqual(await toolbar.boundingBox(), positionBeforeLog);
     assert.equal(await form('campaign-log-toggle').evaluate(element => element === document.activeElement), true, 'Closing must restore the opener focus');
     assert.ok(Math.abs(await scroll.evaluate(element => element.scrollTop) - position) <= 1, 'Closing must restore the exact working position');
+  }
+
+  async function verifyOverlayNavigation() {
+    const original = await formSnapshot(), card = await identity();
+    const focus = await form('domain-focus-current').textContent();
+    const requests = [report.storageReads, report.storagePosts];
+    const world = page.locator('[data-pane="world"]');
+    const center = form('workspace-center-scroll');
+    for (const [opener, overlay, keyboard] of [
+      ['campaign-log-toggle', 'campaign-log-overlay', false],
+      ['campaign-log-toggle', 'campaign-log-overlay', true],
+      ['dm-command-output-toggle', 'dm-command-output', true],
+      ['dm-command-help-toggle', 'dm-command-output', false]
+    ]) {
+      await center.evaluate(el => { el.scrollTop = 120; });
+      await form(opener).click();
+      assert.ok(await form(overlay).isVisible());
+      if (keyboard) await world.press('Enter');
+      else await world.click({timeout: 3000});
+      assert.equal(await form(overlay).isVisible(), false);
+      assert.equal(await form(opener).getAttribute('aria-expanded'), 'false');
+      assert.equal(await world.getAttribute('aria-pressed'), 'true');
+      assert.ok(await world.evaluate(el => el === document.activeElement));
+      assert.equal(await center.evaluate(el => el.scrollTop), 0);
+      assert.ok(await form('domain-note').isVisible());
+      await pane('actions');
+      assert.deepEqual(await formSnapshot(), original);
+      assert.deepEqual(await identity(), card);
+      assert.equal(await form('domain-focus-current').textContent(), focus);
+      assert.deepEqual([report.storageReads, report.storagePosts], requests);
+    }
   }
 
   try {
@@ -238,10 +271,12 @@ async function main() {
     await field('domain-check', 'successTarget').selectOption(fighter);
     await field('domain-check', 'successMessage').fill('记录打开后仍保留的检定草稿');
     const draft = await formSnapshot();
+    await verifyOverlayNavigation();
     await verifyLog(false); assert.deepEqual(await formSnapshot(), draft);
     await verifyLog(true); assert.deepEqual(await formSnapshot(), draft);
     assert.ok((await readHistory(page)).length > 0);
     await page.setViewportSize({width: 390, height: 844});
+    await verifyOverlayNavigation();
     await verifyLog(true, true); assert.deepEqual(await formSnapshot(), draft);
     await page.setViewportSize({width: 1440, height: 1050});
     report.checks.push('Center-only record overlay, explicit close and Esc preserved working draft, exact inner scroll and opener focus at desktop and 390px');

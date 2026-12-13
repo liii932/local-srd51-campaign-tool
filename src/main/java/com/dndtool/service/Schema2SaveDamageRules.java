@@ -10,6 +10,12 @@ import static com.dndtool.service.Schema2CombatState.*;
 
 /** Shared save-damage consumer for the finite monster action and real spell producers. */
 final class Schema2SaveDamageRules {
+    private static final String CAPTURED_BYSTANDER = "CAPTURED_BYSTANDER";
+
+    static boolean validCaptureEvidence(Battle battle, AreaCandidate candidate) {
+        boolean captive = battle.captive(candidate.creature().creatureId());
+        return captive == CAPTURED_BYSTANDER.equals(candidate.reason()) && (!captive || !candidate.included());
+    }
     static final String SPACE_POLICY="S2_POINT_CONE_CHEBYSHEV_V1";
     private static final int[][] DIRECTIONS={{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}};
     private final Schema2CharacterHealthRules health=new Schema2CharacterHealthRules();
@@ -251,8 +257,12 @@ final class Schema2SaveDamageRules {
         for(var a:b.combatants()) {
             boolean monster=Schema2MonsterRules.isMonster(b,a.characterId());CreatureRef ref=new CreatureRef(monster?CreatureKind.MONSTER:CreatureKind.CHARACTER,a.characterId());
             boolean corpse=monster?Schema2MonsterRules.instance(b,a.characterId()).dead():roster.get(a.characterId()).character().health().dead();
-            boolean included=!corpse&&inside(origin,a.position(),direction);
-            candidates.add(new AreaCandidate(ref,a.position(),included,corpse?"CORPSE_NOT_CREATURE":a.position().equals(origin)?"ORIGIN_EXCLUDED":included?"INSIDE_CONE":"OUTSIDE_CONE"));if(included)targets.add(ref);
+            boolean captive = b.captive(a.characterId());
+            boolean included = !captive && !corpse && inside(origin, a.position(), direction);
+            String reason = captive ? CAPTURED_BYSTANDER : corpse ? "CORPSE_NOT_CREATURE"
+                    : a.position().equals(origin) ? "ORIGIN_EXCLUDED" : included ? "INSIDE_CONE" : "OUTSIDE_CONE";
+            candidates.add(new AreaCandidate(ref, a.position(), included, reason));
+            if (included) targets.add(ref);
         }
         Comparator<CreatureRef> order=Comparator.comparing(CreatureRef::kind).thenComparing(CreatureRef::creatureId,(a,z)-> {int high=Long.compareUnsigned(a.getMostSignificantBits(),z.getMostSignificantBits());return high!=0?high:Long.compareUnsigned(a.getLeastSignificantBits(),z.getLeastSignificantBits());});
         targets.sort(order);candidates.sort(Comparator.comparing(AreaCandidate::creature,order));

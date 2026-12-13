@@ -59,6 +59,14 @@ class PlayerProneCandidateTest {
             assertTrue(options(gateway.read(token, connection, false).body(), DROP).isEmpty());
             PlayerSpaceFixture.combat(storage, battle(storage), Command.action(Kind.END_TURN, guard));
             assertEquals(fighter, battle(storage).activeActor());
+            assertTrue(options(gateway.read(token, connection, false).body(), "向南移动一格").isEmpty());
+            var scene = CampaignSpaceData.Ref.scene(battle(storage).combatId());
+            var share = fields("shareVersion", 0, "kind", "SCENE", "subjectId", scene.id());
+            share.add("shareId", null);
+            share.addProperty("active", true);
+            share.add("audience", CampaignDomainCodec.toJson(new CampaignParticipationData.Audience(
+                    CampaignParticipationData.AudienceKind.SPECIFIC, List.of(member))));
+            host(gateway, storage, "share", fields("payload", share));
 
             var before = storage.accessSnapshot();
             var standing = combatant(storage, fighter);
@@ -120,13 +128,23 @@ class PlayerProneCandidateTest {
             for (String label : List.of(DROP, EXPLORE_CRAWL, EXPLORE_WALK, STAND))
                 assertTrue(options(unauthorized, label).isEmpty(), label);
 
-            var scene = CampaignSpaceData.Ref.scene(battle(storage).combatId());
+            var policy = storage.accessSnapshot().snapshot().domains().participation().shares().getFirst();
+            share.addProperty("shareId", policy.id().toString());
+            share.addProperty("shareVersion", "1");
+            share.addProperty("active", false);
+            host(gateway, storage, "share", fields("payload", share));
             var permission = fields("characterId", fighter, "permissionVersion", 0, "sceneId", scene.id());
             permission.addProperty("active", true);
             var actions = new JsonArray();
             actions.add("EXPLORATION_MOVE");
             permission.add("actions", actions);
             host(gateway, storage, "exploration", fields("payload", permission));
+            var withoutGrid = gateway.read(token, connection, false).body();
+            assertTrue(options(withoutGrid, EXPLORE_CRAWL).isEmpty());
+            assertEquals(1, options(withoutGrid, STAND).size());
+            share.addProperty("shareVersion", "2");
+            share.addProperty("active", true);
+            host(gateway, storage, "share", fields("payload", share));
             var exploration = gateway.read(token, connection, false).body();
             assertTrue(options(exploration, DROP).isEmpty());
             assertTrue(options(exploration, CRAWL).isEmpty());
@@ -137,7 +155,7 @@ class PlayerProneCandidateTest {
             var explorationCrawl = onlyOption(exploration, EXPLORE_CRAWL);
             assertEquals(Set.of("id", "label", "characterId", "precondition", "receiptKey", "route"), explorationCrawl.keySet());
             JsonObject crawlBudget = explorationCrawl.getAsJsonObject("route");
-            assertEquals(Set.of("x", "y", "maxSteps", "stepCostFeet"), crawlBudget.keySet(), "unshared scene bounds remain private");
+            assertEquals(Set.of("x", "y", "maxSteps", "stepCostFeet", "width", "height"), crawlBudget.keySet());
             assertEquals(1, crawlBudget.get("x").getAsInt());
             assertEquals(1, crawlBudget.get("y").getAsInt());
             assertEquals(3, crawlBudget.get("maxSteps").getAsInt());

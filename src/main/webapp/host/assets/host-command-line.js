@@ -66,13 +66,23 @@
       notice.textContent = text;
       feedback.append(notice);
     }
-    function appendOutput(text, isError = false, open = true) {
+    function appendOutput(text, isError = false, open = true, roll = '') {
       if (!scope) return;
       notice.remove();
       if (feedback.childElementCount >= outputLimit) feedback.firstElementChild.remove();
       const row = document.createElement('li');
       if (isError) row.className = 'is-error';
       row.textContent = text;
+      if (roll) {
+        const summary = document.createElement('span');
+        summary.textContent = text;
+        row.replaceChildren(summary);
+        const details = document.createElement('details');
+        const title = document.createElement('summary');
+        title.textContent = '掷骰明细';
+        details.append(title, document.createTextNode(roll));
+        row.append(details);
+      }
       feedback.append(row);
       if (open) showOutput(true);
       else if (!output.hidden && help.hidden) result.scrollTop = result.scrollHeight;

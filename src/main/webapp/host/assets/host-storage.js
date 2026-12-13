@@ -4,7 +4,7 @@
   const byId = id => document.getElementById(id);
   let view = null;
   let busy = false;
-  let lastSaved = null;
+  const savedFiles = window.DndHostSaveFiles.create({endpoint, command});
   let manualSelected = null;
   let workspaceScope;
   let characterBrowserKey = null;
@@ -16,6 +16,8 @@
   let reviewedRule = null;
   let selectedRules = [];
   let previewedRules = null;
+  let namedSubjects = new Map();
+  let namedSpaces = new Map();
   const messages = {
     STORAGE_ROOT_INVALID: '存储目录配置无效，请检查运行账号使用的绝对路径。',
     STORAGE_ROOT_IN_USE: '另一个实例正在使用此存储目录。',
@@ -72,10 +74,16 @@
     S2_COMBAT_TOTAL_COVER: '目标受到全掩护。',
     S2_COMBAT_AMMUNITION_UNAVAILABLE: '没有可用的弹药。',
     S2_COMBAT_WEAPON_NOT_PREPARED: '所选物品不是可用的持用武器，请核对装备和持用方式。',
+    S2_EQUIPMENT_ON_GROUND: '掉落的物品须在场景中取回。',
+    S2_EXPLORATION_DROPPED_ITEM_UNAVAILABLE: '所选角色在本场景没有这件待取回物品。',
+    S2_EXPLORATION_DROPPED_ITEM_PRONE: '请先让角色起身。',
+    S2_EXPLORATION_DROPPED_ITEM_WRONG_CELL: '请先让角色移动到物品的掉落格。',
     SCENE_GRID_BOUNDS: '所选格位超出场景范围。',
     SCENE_CELL_OCCUPIED: '所选格位已有主体。',
+    SPACE_ANCHOR_MISMATCH: '先回到目标场景所属的世界节点，再安排入场。',
     SCENE_PATH_INVALID: '路径须使用相邻空格。',
     SPACE_OBLIGATION_PENDING: '请先结清本次转移涉及的场景、行动或持续义务。',
+    S2_SCENE_OBLIGATIONS_PENDING: '请核对转场表单列出的场景义务。',
     WORLD_ROUTE_INVALID: '目的节点须从出发节点沿有效有向路线到达。',
     DOMAIN_REJECTED: '此操作不满足当前规则或状态，请检查角色、装备、轮次与待处理行动。',
     SCENE_ACTIVE: '请通过当前战斗或探索场景处理这项操作，关闭场景后再修改队伍与位置。',
@@ -109,14 +117,6 @@
     save: '正在保存完整战役文件…', end: '正在保存并结束战役…',
     import: '正在核验并导入完整战役…', delete: '正在删除所选保存文件…', discard: '正在放弃所选未结束运行…',
     domain: '正在提交行动并读取结果…', 'pack-load': '正在加载内置战役包…', 'pack-upload': '正在核验并加载战役包…'})[action] || '正在处理操作…';
-  function refreshSavedFileActions() {
-    const key = byId('storage-files').value;
-    const file = view.savedCampaigns.find(entry => entry.fileKey === key);
-    const usable = view.storage.state === 'IDLE' && file?.available;
-    byId('storage-open').querySelector('button').disabled = !usable;
-    byId('storage-delete').disabled = !usable;
-    downloadLink(byId('storage-download'), usable ? key : null);
-  }
   function options(select, items, label) {
     const selected = new Set(Array.from(select.selectedOptions, option => option.value));
     select.replaceChildren();
@@ -128,12 +128,6 @@
       option.textContent = label(item, index); option.selected = selected.has(item); select.append(option);
     }
   }
-  function downloadLink(link, key) {
-    const available = key && view.savedCampaigns.some(file => file.fileKey === key && file.available);
-    link.hidden = !available;
-    if (available) link.href = endpoint + 'download?fileKey=' + encodeURIComponent(key);
-    else link.removeAttribute('href');
-  }
   function openCampaignLog() {
     const overlay = byId('campaign-log-overlay');
     if (!view?.campaign || !overlay.hidden) return;
@@ -141,7 +135,7 @@
     const center = byId('workspace-center-scroll');
     campaignLogScroll = {top: center.scrollTop, left: center.scrollLeft};
     center.inert = true;
-    byId('campaign-toolbar').inert = true;
+    byId('campaign-operations').inert = true;
     byId('domain-combat-controls').inert = true;
     byId('domain-combat-map').inert = true;
     overlay.hidden = false;
@@ -156,7 +150,7 @@
     overlay.hidden = true;
     byId('campaign-log-toggle').setAttribute('aria-expanded', 'false');
     center.inert = false;
-    byId('campaign-toolbar').inert = false;
+    byId('campaign-operations').inert = false;
     byId('domain-combat-controls').inert = false;
     byId('domain-combat-map').inert = false;
     if (campaignLogScroll) {
@@ -172,6 +166,10 @@
     let manualCheckDraft = null;
     if (scope !== workspaceScope) {
       clearCombatMapDraft();
+      for (const receipt of document.querySelectorAll('.action-receipt')) receipt.remove();
+      byId('domain-note').reset();
+      byId('domain-note-feedback').textContent = '';
+      byId('domain-check').reset();
       manualCheckDraft = resetManualCheck(workspaceScope === undefined ? scope : null);
       const creation = byId('domain-create').elements;
       creation.skillKeys.selectedIndex = -1;
@@ -182,28 +180,22 @@
       characterBrowserKey = null;
       characterBrowserIndex = 0;
       closeCampaignLog(false);
+      byId('domain-opening').close();
+      showCampaignNotes(false);
     }
+    refreshDisplayNames();
     document.dispatchEvent(new CustomEvent('dnd:storage-view', {detail: view}));
     byId('storage-idle').hidden = active;
     byId('storage-active').hidden = !active;
     byId('campaign-log-entry').hidden = !active;
     const recoverable = [...view.storage.residualRunIds];
     if (!active && view.storage.runId && !recoverable.includes(view.storage.runId)) recoverable.push(view.storage.runId);
-    const saved = new Map(view.savedCampaigns.map(file => [file.fileKey, file]));
-    const files = [...saved.keys()];
-    options(byId('storage-files'), files, id => {
-      const file = saved.get(id);
-      const label = file.available ? `${file.name} · ${file.eventTail} 条记录` : '文件损坏、不可读或版本不受支持';
-      return `${label} · 文件 ${id.substring(0, 8)}`;
-    });
-    if (preferredFile && files.includes(preferredFile)) byId('storage-files').value = preferredFile;
+    savedFiles.render(view, preferredFile);
     options(byId('storage-residuals'), recoverable, (_, i) => `未结束战役 ${i + 1}`);
-    refreshSavedFileActions();
     byId('storage-recover').querySelector('button').disabled = recoverable.length === 0;
     refreshCreateButton();
     byId('storage-import').querySelector('button').disabled = view.storage.state !== 'IDLE';
     byId('storage-discard').disabled = recoverable.length === 0;
-    downloadLink(byId('storage-last-download'), lastSaved && view.storage.saveFiles.includes(lastSaved) ? lastSaved : null);
     if (!active) {
       byId('domain-combat-controls').hidden = true;
       byId('storage-history').replaceChildren();
@@ -228,7 +220,7 @@
     'character.spellcasting': '施法', 'character.wizard_spellcasting': '法师施法', 'character.class_cantrips': '职业戏法',
     'catalog.language_set': '语言选项', 'catalog.tool_set': '工具选项', 'catalog.proficiency_set': '熟练选项',
     'adventure.environment': '环境', 'adventure.monster': '怪物'})[value] || '规则资料';
-  const domain = () => view.campaign?.domain;
+  const domain = () => view?.campaign?.domain;
   const roster = () => domain()?.characters || [];
   const manualData = () => domain()?.manual;
   const manualCards = () => (manualData()?.characters || []).map(history => history.current);
@@ -253,13 +245,24 @@
     const found = catalog().find(rule => rule.moduleKey === identity.moduleKey && (rule.type || rule.ruleType) === identity.ruleType && (rule.key || rule.ruleKey) === identity.ruleKey);
     return found?.name || identity.ruleKey;
   }
-  function personName(id) {
-    const character = allPeople().find(character => character.id === id);
-    if (character) return character.name;
-    const placedMonster = domain()?.space.monsters.find(monster => monster.id === id);
-    if (placedMonster) return placedMonster.name;
-    return '生物';
+  function displayNames(entities, creationNumbers) {
+    const counts = new Map();
+    for (const {name} of entities) counts.set(name, (counts.get(name) || 0) + 1);
+    return new Map(entities.map(({id, name}) => {
+      const number = creationNumbers.get(id);
+      return [id, counts.get(name) > 1 && number != null ? `${name} #${number}` : name];
+    }));
   }
+  function refreshDisplayNames() {
+    const state = domain();
+    const creationKinds = new Set(['character-create', 'manual-create', 'monster-create', 'node-create', 'scene-create']);
+    // Committed creation sequence survives sorting, filtering, moving and reopening.
+    const creationNumbers = new Map((state?.roots || []).filter(root => creationKinds.has(root.kind))
+      .map(root => [root.subjectId, root.sequence]));
+    namedSubjects = displayNames([...allPeople(), ...(state?.space.monsters || [])], creationNumbers);
+    namedSpaces = displayNames([...(state?.nodes || []), ...(state?.space.scenes || [])], creationNumbers);
+  }
+  const personName = id => namedSubjects.get(id) || '生物';
   function text(parent, tag, value, className) {
     const element = document.createElement(tag); element.textContent = value;
     if (className) element.className = className;
@@ -296,7 +299,7 @@
         ? character.active && inFocus(character.id) : !placeFor(character.id) || inFocus(character.id));
       options(select, eligible.map(character => character.id), personName);
     }
-    for (const select of document.querySelectorAll('.node-choice')) options(select, (domain().nodes || []).map(node => node.id), id => domain().nodes.find(node => node.id === id).name);
+    for (const select of document.querySelectorAll('.node-choice')) options(select, (domain().nodes || []).map(node => node.id), id => spaceName({kind: 'WORLD', id}));
     refreshCreationSubraces();
     refreshCreationClassChoices();
     refreshCheckAvailability();
@@ -458,6 +461,7 @@
       if (kind === 'COMPLETE_MONSTER_REST' && !rest) return '该怪物没有进行中的休息。';
       return '';
     }
+    if (monster.disposition === 'CAPTURED') return `${name}正被看押，无法参战。`;
     if (battle.status !== 'ACTIVE') return '请先开始战斗。';
     const active = currentTurnActor(battle);
     if (!active) return '当前没有行动者。';
@@ -498,7 +502,7 @@
       if (firstAvailable) fields.attackAction.value = entryValue(firstAvailable.action);
     }
     const attackChoice = attacksByAction.get(fields.attackAction.value);
-    const targets = targetsByAction.get(fields.attackAction.value) || [];
+    const targets = (targetsByAction.get(fields.attackAction.value) || []).filter(id => !captured(battle, id));
     options(fields.targetId, targets, personName);
     options(fields.breathAction, breathUses.map((_, index) => String(index)), value => {
       const action = breathUses[Number(value)];
@@ -592,10 +596,8 @@
   };
   const placeFor = id => domain().positions.find(position => position.characterId === id);
   const inFocus = id => Boolean(placeFor(id) && sameSpace(placeFor(id).space, domain().space.focus.space));
-  const spaceName = ref => {
-    if (!ref) return '尚未选择';
-    return (ref.kind === 'WORLD' ? domain().nodes : domain().space.scenes).find(space => space.id === ref.id)?.name || '空间';
-  };
+  const spaceName = ref => ref ? namedSpaces.get(ref.id) || '空间' : '尚未选择';
+  window.DndHostLabels = Object.freeze({subject: personName, space: spaceName});
   function focusedBattle() {
     const ref = domain()?.space.focus.space;
     if (ref?.kind === 'SCENE') {
@@ -646,33 +648,320 @@
     const clock = state.space.clocks.find(clock => sameSpace(clock.space, ref));
     const mode = scene ? ` · ${sceneMode(scene.mode)} · ${scene.resolution === 'RULES' ? '规则' : 'DM 裁定'} · 锚点 ${spaceName({kind: 'WORLD', id: scene.nodeId})} · ${scene.width} × ${scene.height} 格` : '';
     label.textContent = `${sameSpace(ref, focus) ? '执行焦点' : '只读浏览'} · ${clock.second} 秒${mode}${pendingIn(ref.id) ? ' · 有待决行动' : ''}`;
+    const captives = new Set(state.space.monsters.filter(monster => monster.disposition === 'CAPTURED').map(monster => monster.id));
     table(occupants, ['主体', '位置', '阵营'], state.positions.filter(p => sameSpace(p.space, ref))
-      .map(p => [personName(p.characterId), p.grid ? `${p.grid.x}, ${p.grid.y}` : '世界节点', p.grid ? p.side : '—']));
+      .map(p => [personName(p.characterId) + (captives.has(p.characterId) ? ' · 看押中' : ''),
+        p.grid ? `${p.grid.x}, ${p.grid.y}` : '世界节点', p.grid ? p.side : '—']));
+  }
+  const battleAction = (label, kind, actorId) => ({target: 'domain-combat', label, fields: {kind, actorId}});
+  const restAction = characterId => ({target: 'domain-rest', label: '休息与时间 → 结束休息',
+    fields: {kind: 'REST_ENDED', characterId}});
+  const environmentAction = (label, fields) => ({target: 'domain-environment', label, fields});
+  function subjectTransferBlockers(id, battle) {
+    const card = roster().find(row => row.id === id)?.state;
+    const name = personName(id), blockers = [];
+    if (card?.rest?.active) blockers.push({issue: `${name}已被勾选，目前仍在${card.rest.active.kind === 'SHORT_REST' ? '短休' : '长休'}`, ...restAction(id)});
+    const actor = battle?.combatants.find(row => row.characterId === id);
+    if (!actor || battle.status !== 'EXPLORATION') return blockers;
+    if (card && !card.health.dead && actor.prone) {
+      const stand = battleAction('战斗与探索行动 → 起身', 'STAND_UP', id);
+      blockers.push(card.hitPoints > 0 ? {issue: `${name}仍然倒地`, ...stand}
+        : {issue: `${name}倒地且昏迷，须先恢复意识再起身`,
+          ...environmentAction('探索健康 → 治疗', {kind: 'EXPLORATION_HEALTH', targetId: id})});
+    }
+    for (const item of card?.equipment || []) {
+      if (item.groundCombatId !== battle.combatId) continue;
+      const dropped = `${name}的${ruleName(item.item)}仍掉在 ${cellLabel({x: item.groundX, y: item.groundY})}`;
+      blockers.push(card.health.dead ? {
+        issue: `${dropped}。${name}已死亡，无法取回装备。可取消勾选该角色，让其余队员离场`,
+        target: `domain-scene-leave-subjects-${id}`, label: '返回该角色的勾选项'
+      } : {
+        issue: dropped, target: 'domain-dropped-items', label: '待取回装备'
+      });
+    }
+    if (battle.monsterRests.some(rest => rest.monsterId === id && rest.status === 'ACTIVE'))
+      blockers.push({issue: `${name}的怪物休息尚在进行`, target: 'domain-monster', label: '怪物动作与恢复 → 完成休息',
+        fields: {actorId: id, kind: 'COMPLETE_MONSTER_REST'}});
+    if (battle.concentrationHolders.some(row => row.actorId === id))
+      blockers.push({issue: `${name}正在维持专注`, ...battleAction('战斗与探索行动 → 结束专注', 'END_CONCENTRATION', id)});
+    return blockers;
+  }
+  function sceneTransferBlockers(scene, selected, entering) {
+    if (!scene) return [];
+    const battle = battleFor(scene.id);
+    const ref = {kind: 'SCENE', id: scene.id}, name = spaceName(ref);
+    const blockers = [];
+    const pending = {target: 'domain-pending-section', label: '下一步与反应', ref};
+    const flow = battle?.flows.find(row => row.status === 'ACTIVE');
+    if (flow) {
+      const responders = new Set(flow.windows.filter(window => window.status === 'OPEN').flatMap(window => window.opportunities
+        .filter(opportunity => opportunity.status === 'PENDING').map(opportunity => personName(opportunity.actorId))));
+      const waitingFor = responders.size ? `，尚待${[...responders].join('、')}决定反应` : '';
+      blockers.push({issue: `${name}有待决行动${waitingFor}，须先结算才能${entering ? '入场' : '离场'}`, ...pending});
+    }
+    if (scene.mode === 'COMBAT') {
+      const nextTurn = flow ? pending : {target: 'domain-combat-next', label: '下一行动者', ref};
+      for (const grapple of liveGrapples(battle)) blockers.push({
+        issue: `${personName(grapple.grapplerId)}仍在擒抱${personName(grapple.targetId)}，须先释放才能确认停战`,
+        target: `grapple-status-${grapple.grappleKey}`, label: '释放擒抱（无需动作）', ref
+      });
+      for (const shield of battle?.shields || []) {
+        if (shield.status !== 'ACTIVE') continue;
+        blockers.push({issue: `${personName(shield.actorId)}的护盾术仍在生效，须等到其下一回合开始才能确认停战`, ...nextTurn});
+      }
+      for (const ready of battle?.readyPreparations || []) {
+        const owner = personName(ready.actorId);
+        if (ready.status === 'PREPARING') blockers.push({
+          issue: `${owner}的预备动作尚在结算，须先处理待决行动才能确认停战`, ...pending
+        });
+        if (ready.status === 'ARMED') blockers.push({
+          issue: `${owner}仍持有预备动作，须先结清，或等到其下一回合开始失效后再确认停战`, ...nextTurn
+        });
+      }
+      if (!blockers.length) blockers.push({issue: `${name}仍在战斗中，须恢复探索才能${entering ? '入场' : '离场'}`,
+        ...(scene.resolution === 'RULES' ? battleAction('战斗与探索行动 → 确认停战', 'CONFIRM_CEASEFIRE')
+          : {target: 'domain-scene-mode', label: 'DM 裁定场景模式 → 结束战斗'}), ref});
+      return blockers;
+    }
+    if (!battle || !selected.length) return blockers;
+    const changingRoster = entering ? selected.some(id => roster().some(actor => actor.id === id)
+      || domain().space.monsters.some(monster => monster.id === id))
+      : battle.combatants.some(actor => selected.includes(actor.characterId));
+    if (!changingRoster) return blockers;
+    const advance = battleAction('战斗与探索行动 → 推进时间', 'EXPLORATION_ADVANCE_TIME');
+    if (!entering) {
+      for (const effect of battle.ongoingEffects.filter(row => row.status === 'ACTIVE')) {
+        const affected = [effect.casterId, ...effect.targets].filter(id => selected.includes(id));
+        if (affected.length) blockers.push({
+          issue: `${[...new Set(affected)].map(personName).join('、')}的离场涉及${personName(effect.casterId)}维持的${ruleName(effect.spell)}`,
+          ...(battle.concentrationHolders.some(holder => holder.actorId === effect.casterId)
+            ? battleAction('战斗与探索行动 → 结束专注', 'END_CONCENTRATION', effect.casterId) : advance)
+        });
+      }
+      for (const monster of battle.monsters.filter(row => row.turned)) {
+        if (selected.includes(monster.monsterId) || selected.includes(monster.turned.casterId))
+          blockers.push({issue: `${personName(monster.monsterId)}仍受${personName(monster.turned.casterId)}的驱散影响，当前所选将拆开这项持续效果`, ...advance});
+      }
+      if (battle.combatants.every(actor => selected.includes(actor.characterId))) {
+        const canEndZone = battle.combatants.some(actor => roster().some(member => member.id === actor.characterId));
+        for (const zone of battle.environmentZones.filter(zone => !zone.endedOperationId)) {
+          blockers.push({issue: `当前勾选将移走最后一批规则主体，${ruleName(zone.rule)}仍在 ${cellLabel(zone.center)} 生效`,
+            ...(canEndZone ? environmentAction('环境效果与探索健康 → 结束环境区域', {kind: 'END_ENVIRONMENT_ZONE', zoneKey: zone.zoneKey})
+              : {target: 'domain-scene-enter', label: '从锚点让规则角色入场，再结束环境区域', ref: {kind: 'WORLD', id: scene.nodeId}})});
+        }
+      }
+    }
+    for (const shield of battle.shields.filter(row => row.status === 'ACTIVE')) blockers.push({
+      issue: `${personName(shield.actorId)}的护盾术仍在生效，须先到期再变更场景名册`, ...advance,
+      ref: {kind: 'SCENE', id: scene.id}
+    });
+    for (const ready of battle.readyPreparations.filter(row => ['ARMED', 'PREPARING'].includes(row.status))) blockers.push({
+      issue: `${personName(ready.actorId)}的预备动作仍未结束，须先结清再变更场景名册`,
+      target: 'domain-pending-section', label: '下一步与反应', ref: {kind: 'SCENE', id: scene.id}
+    });
+    return blockers;
+  }
+  function openTransferResolver({target, ref, fields}) {
+    if (ref && !sameSpace(ref, focusToken().space)) {
+      document.querySelector('[data-pane="world"]').click();
+      byId('domain-space-choice').value = spaceKey(ref);
+      renderSpaceBrowser();
+      byId('domain-focus-set').focus();
+      return;
+    }
+    const element = byId(target);
+    if (!element) return;
+    const panel = element.closest('[data-panel]');
+    if (panel) document.querySelector(`[data-pane="${panel.dataset.panel}"]`).click();
+    // Action changes can replace the actor choices. Select the actor after the action.
+    for (const name of ['kind', 'actorId', 'characterId', 'targetId', 'zoneKey']) {
+      const input = element.elements?.[name];
+      if (input && fields?.[name] && Array.from(input.options).some(option => option.value === fields[name])) {
+        input.value = fields[name];
+        input.dispatchEvent(new Event('change'));
+      }
+    }
+    if (fields?.targetId && target === 'domain-environment') {
+      element.elements.healthRule.selectedIndex = 0;
+      const healing = Array.from(element.elements.effect.options).find(option => option.value.endsWith('/vital_effect.dm_healing'));
+      if (healing) element.elements.effect.value = healing.value;
+    }
+    const field = fields?.zoneKey ? element.elements.zoneKey : fields?.targetId ? element.elements.targetId : null;
+    (field || element.querySelector('input:not(:disabled), select:not(:disabled), button:not(:disabled)') || element).focus({preventScroll: true});
+    element.scrollIntoView({block: 'nearest'});
+  }
+  function showTransferBlockers(id, blockers) {
+    const list = byId(id);
+    list.replaceChildren();
+    list.hidden = blockers.length === 0;
+    for (const blocker of blockers) {
+      const row = text(list, 'li', blocker.issue + '。');
+      if (!blocker.target) continue;
+      const background = blocker.ref && !sameSpace(blocker.ref, focusToken().space);
+      const link = text(row, 'a', background ? `切换焦点后处理 · ${blocker.label}` : blocker.label);
+      link.href = '#' + blocker.target;
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        openTransferResolver(blocker);
+      });
+    }
+  }
+  function updateTransferAdvice() {
+    const focus = focusToken().space;
+    if (!focus) return;
+    if (focus.kind === 'WORLD') {
+      const travel = byId('domain-travel'), selected = checkedTransfers('domain-travel-subjects').map(row => row.dataset.character);
+      const blockers = selected.flatMap(id => subjectTransferBlockers(id));
+      if (!travel.elements.targetNodeId.value) blockers.push({issue: '当前节点没有直达目的地',
+        ...(domain().nodes.length > 1 ? {target: 'domain-link', label: '连接焦点节点'} : {target: 'domain-node', label: '先建立另一个世界节点'})});
+      if (travel.elements.minutes.valueAsNumber > 0) {
+        for (const character of roster().filter(row => inFocus(row.id) && !selected.includes(row.id)
+          && row.state.rest?.active?.phase === 'SPENDING_HIT_DICE')) blockers.push({
+          issue: `${personName(character.id)}留在出发节点，仍在花费生命骰。正耗时旅行会推进出发节点的时间，因此本次不能出发`,
+          ...restAction(character.id)
+        });
+      }
+      showTransferBlockers('domain-travel-blockers', blockers);
+      travel.querySelector('button').disabled = !selected.length || blockers.length > 0;
+    } else {
+      const leave = byId('domain-scene-leave'), selected = checkedTransfers('domain-scene-leave-subjects').map(row => row.dataset.character);
+      const scene = domain().space.scenes.find(row => row.id === focus.id), battle = focusedBattle();
+      const blockers = [...sceneTransferBlockers(scene, selected, false), ...selected.flatMap(id => subjectTransferBlockers(id, battle))];
+      showTransferBlockers('domain-leave-blockers', blockers);
+      leave.querySelector('button').disabled = !selected.length || blockers.length > 0;
+    }
+  }
+  function checkedTransfers(id) {
+    return Array.from(byId(id).querySelectorAll('[data-character]')).filter(row => row.querySelector('[name="join"]').checked);
+  }
+  function renderParty(state, node, scene) {
+    const locations = byId('domain-party-locations');
+    locations.replaceChildren();
+    const route = byId('domain-party-route');
+    const worldName = id => spaceName({kind: 'WORLD', id});
+    const here = scene ? state.nodes.find(n => n.id === scene.nodeId) : node;
+    const adjacent = here?.adjacent.map(worldName).join('、') || '无';
+    const scenes = state.space.scenes.filter(s => s.nodeId === here?.id && s.mode !== 'CLOSED')
+      .map(s => spaceName({kind: 'SCENE', id: s.id}) + (pendingIn(s.id) ? '（待决行动）' : s.mode === 'COMBAT' ? '（战斗中）' : '')).join('、') || '无';
+    route.textContent = here ? `${scene ? '从' + spaceName({kind: 'SCENE', id: scene.id}) + '离场回到' : '当前节点为'}${worldName(here.id)}。相邻地点 · ${adjacent}。本节点场景 · ${scenes}。浏览和切换焦点都不会移动队伍。`
+      : '将已安置队员所在的地点设为执行焦点，才能带队行动。';
+    table(locations, ['队员', '实际位置', '转场前处理'], allPeople().filter(c => c.active && c.kind === 'PC').map(c => {
+      const p = placeFor(c.id);
+      return [personName(c.id), p ? spaceName(p.space) + (p.grid ? ' ' + cellLabel(p.grid) : '') : '未安置',
+        !p ? '首次安置' : inFocus(c.id) ? subjectTransferBlockers(c.id, focusedBattle()).map(row => row.label).join('、') || '—' : '切换到该位置'];
+    }));
+  }
+  function sceneAdmissionIssues(scene, ids) {
+    if (!ids.length) return [];
+    const {ruleSubjects, ruleCharacters, transferSubjects} = domain().sceneAdmissionLimits;
+    const issues = [];
+    if (ids.length > transferSubjects) issues.push(`每次最多可安排 ${transferSubjects} 个主体入场，请减少勾选人数`);
+    if (scene.resolution !== 'RULES') return issues;
+
+    const history = battleHistory(scene.id);
+    const current = history.current.combatants;
+    const characterIds = new Set(roster().map(character => character.id));
+    const arrivingCharacters = ids.filter(id => characterIds.has(id));
+    const arrivingMonsters = domain().space.monsters.filter(monster => ids.includes(monster.id));
+    if (current.length + arrivingCharacters.length + arrivingMonsters.length > ruleSubjects) {
+      issues.push(`本场最多容纳 ${ruleSubjects} 个规则主体，请减少勾选的规则角色或怪物，或改选其他场景`);
+    }
+    const knownCharacters = new Set(history.members.map(member => member.characterId));
+    for (const id of arrivingCharacters) knownCharacters.add(id);
+    if (knownCharacters.size > ruleCharacters) {
+      issues.push(`本场历史最多记录 ${ruleCharacters} 名规则角色，请取消勾选首次进入本场的规则角色，或改选其他场景`);
+    }
+    return issues;
+  }
+  function entryNumber(row, name) {
+    const input = row.querySelector(`[name="${name}"]`);
+    const value = input.valueAsNumber;
+    return input.validity.valid && Number.isSafeInteger(value) ? value : null;
+  }
+  function suggestEntryCells(parent, scene) {
+    const advice = byId('domain-entry-advice');
+    const button = parent.closest('form').querySelector('button');
+    if (!scene) {
+      advice.textContent = '当前节点没有可入场的场景。';
+      showTransferBlockers('domain-entry-blockers', [{issue: '请先在当前节点建立场景', target: 'domain-scene-create', label: '在焦点节点建立场景'}]);
+      button.disabled = true;
+      return;
+    }
+    const taken = new Map(domain().positions.filter(p => p.space.kind === 'SCENE' && p.space.id === scene.id)
+      .map(p => [p.grid.y * scene.width + p.grid.x, p.characterId]));
+    const free = scene.width * scene.height - taken.size;
+    const selected = checkedTransfers(parent.id);
+    const ids = selected.map(row => row.dataset.character);
+    const blockers = [...sceneTransferBlockers(scene, ids, true), ...ids.flatMap(id => subjectTransferBlockers(id))];
+    const issues = sceneAdmissionIssues(scene, ids);
+    for (const row of selected) {
+      if (entryNumber(row, 'side') === null) issues.push(`${personName(row.dataset.character)}的阵营编号须为 0 至 15 的整数`);
+    }
+    // Keep the DM's edits. Allocate the remaining selected rows around those cells and existing occupants.
+    for (const row of selected.filter(r => r.dataset.edited)) {
+      const x = entryNumber(row, 'x'), y = entryNumber(row, 'y');
+      if (x === null || y === null) {
+        issues.push(`${personName(row.dataset.character)}的坐标须为地图范围内的整数，请修改 X、Y`);
+        continue;
+      }
+      const key = y * scene.width + x;
+      if (taken.has(key)) issues.push(`${personName(row.dataset.character)}的落点已占用（${personName(taken.get(key))}），请换格`);
+      else taken.set(key, row.dataset.character);
+    }
+    let next = 0;
+    for (const row of selected.filter(r => !r.dataset.edited)) {
+      while (taken.has(next)) next++;
+      const found = next < scene.width * scene.height;
+      row.querySelector('[name="x"]').value = found ? next % scene.width : '';
+      row.querySelector('[name="y"]').value = found ? Math.floor(next / scene.width) : '';
+      if (!found) issues.push(`${personName(row.dataset.character)}没有空格，请减少入场人数`);
+      next++;
+    }
+    advice.textContent = `${spaceName({kind: 'SCENE', id: scene.id})}剩余 ${free} 格，已选 ${selected.length} 人。${issues.length ? issues.join('。') + '。' : ''}`;
+    showTransferBlockers('domain-entry-blockers', blockers);
+    button.disabled = !selected.length || blockers.length > 0 || issues.length > 0;
   }
   function renderTransferSubjects(id, placed, scene = null) {
     const parent = byId(id);
+    const scope = JSON.stringify([workspaceScope, focusToken(), scene?.id]);
+    if (parent.dataset.scope !== scope) parent.querySelectorAll('[data-character]').forEach(row => row.remove());
+    parent.dataset.scope = scope;
     const previous = new Map(Array.from(parent.querySelectorAll('[data-character]'), row => [row.dataset.character, {
       checked: row.querySelector('[name="join"]').checked,
+      edited: row.dataset.edited,
       x: row.querySelector('[name="x"]')?.value, y: row.querySelector('[name="y"]')?.value, side: row.querySelector('[name="side"]')?.value
     }]));
     parent.querySelectorAll('[data-character]').forEach(row => row.remove());
-    for (const [index, p] of placed.entries()) {
+    for (const p of placed) {
       const row = document.createElement('div');
       row.className = scene ? 'deployment' : 'space-subject'; row.dataset.character = p.characterId;
       const old = previous.get(p.characterId);
       const join = control(row, personName(p.characterId), 'join', 'checkbox'); join.checked = old?.checked ?? false;
+      join.id = `${id}-${p.characterId}`;
+      const monster = domain().space.monsters.find(monster => monster.id === p.characterId);
+      if (monster?.disposition === 'CAPTURED') text(join.parentElement, 'small', '· 看押中');
       if (scene) {
+        if (old?.edited) row.dataset.edited = 'true';
         const fields = [
           ['side', '阵营', old?.side ?? p.side, 15],
-          ['x', 'X', old?.x ?? index % scene.width, scene.width - 1],
-          ['y', 'Y', old?.y ?? Math.floor(index / scene.width) % scene.height, scene.height - 1]
+          ['x', 'X', old?.x ?? '', scene.width - 1],
+          ['y', 'Y', old?.y ?? '', scene.height - 1]
         ].map(([name, label, value, max]) => {
-          const input = control(row, label, name, 'number', Math.min(Number(value), max));
+          const input = control(row, label, name, 'number', value);
+          input.addEventListener('input', () => {
+            if (name !== 'side') row.dataset.edited = 'true';
+            suggestEntryCells(parent, scene);
+          });
           input.min = '0'; input.max = String(max); input.required = true; return input;
         });
         const toggle = () => fields.forEach(input => input.disabled = !join.checked);
-        join.addEventListener('change', toggle); toggle();
-      }
+        join.addEventListener('change', () => {
+          toggle();
+          if (!join.checked) delete row.dataset.edited;
+          suggestEntryCells(parent, scene);
+        });
+        toggle();
+      } else join.addEventListener('change', updateTransferAdvice);
       parent.append(row);
     }
   }
@@ -680,6 +969,45 @@
     const state = domain(), form = byId('domain-scene-enter');
     const scene = state.space.scenes.find(scene => scene.id === form.elements.sceneId.value);
     renderTransferSubjects('domain-scene-enter-subjects', scene ? state.positions.filter(p => sameSpace(p.space, state.space.focus.space)) : [], scene);
+    suggestEntryCells(byId('domain-scene-enter-subjects'), scene);
+  }
+  function renderDroppedItems(state, scene, placed, waiting) {
+    let panel = byId('domain-dropped-items');
+    const battle = scene?.mode === 'EXPLORATION' && scene.resolution === 'RULES' ? battleFor(scene.id) : null;
+    const drops = battle ? state.characters.flatMap(owner => owner.state.equipment
+      .filter(item => item.location === 'GROUND' && item.groundCombatId === scene.id).map(item => ({owner, item}))) : [];
+    if (!drops.length) { panel?.remove(); return; }
+    if (!panel) {
+      panel = document.createElement('section');
+      panel.id = 'domain-dropped-items';
+      byId('domain-scene-leave').before(panel);
+    }
+    panel.replaceChildren();
+    text(panel, 'h3', '待取回装备');
+    const list = document.createElement('ul');
+    panel.append(list);
+    const expected = focusToken();
+    for (const {owner, item} of drops) {
+      const actor = battle.combatants.find(candidate => candidate.characterId === owner.id);
+      const grid = placed.find(position => position.characterId === owner.id)?.grid;
+      const [x, y] = [String(item.groundX), String(item.groundY)];
+      const reason = waiting ? '请先结算待处理行动'
+        : !actor || !owner.active || Number(owner.state.hitPoints) === 0 || owner.state.health.dead ? '角色当前无法行动'
+        : owner.state.rest.active ? '请先结束当前休息'
+        : actor.prone ? '请先起身'
+        : !grid || String(grid.x) !== x || String(grid.y) !== y ? '请先移动到掉落格' : '';
+      const name = personName(owner.id);
+      const row = text(list, 'li', `${name} · ${ruleName(item.item)} · (${x}, ${y})${reason ? ` · ${reason}` : ''} `);
+      const button = text(row, 'button', '取回');
+      button.type = 'button';
+      button.dataset.itemId = item.itemId;
+      button.disabled = Boolean(reason);
+      button.setAttribute('aria-label', `为${name}取回${ruleName(item.item)}，掉落格 ${x}, ${y}`);
+      button.addEventListener('click', () => domainCommand('combat-command', {
+        combatId: battle.combatId, combatVersion: String(battle.version), characterVersion: String(owner.state.version),
+        command: {...baseCombat('RECOVER_DROPPED_ITEM', owner.id), itemId: item.itemId}
+      }, expected));
+    }
   }
   function renderSpaces(state) {
     const focus = state.space.focus.space, old = byId('domain-space-choice').value;
@@ -695,6 +1023,7 @@
     });
     if (!refs.some(ref => spaceKey(ref) === old) && focus) byId('domain-space-choice').value = spaceKey(focus);
     renderSpaceBrowser();
+    renderParty(state, node, scene);
     for (const id of ['domain-link', 'domain-scene-create', 'domain-position', 'domain-travel', 'domain-scene-enter', 'domain-monster-create', 'domain-space-unplace'])
       byId(id).hidden = !node;
     const link = byId('domain-link');
@@ -702,7 +1031,7 @@
     options(link.elements.to, node ? state.nodes.filter(other => other.id !== node.id && !node.adjacent.includes(other.id)).map(other => other.id) : [],
       id => spaceName({kind: 'WORLD', id}));
     link.querySelector('button').disabled = !link.elements.to.value;
-    byId('domain-scene-leave').hidden = scene?.mode !== 'EXPLORATION';
+    byId('domain-scene-leave').hidden = !scene || scene.mode === 'CLOSED';
     byId('domain-scene-close').hidden = !scene || placed.length > 0 || scene.mode !== 'EXPLORATION';
     byId('domain-scene-mode').hidden = scene?.resolution !== 'DM';
     byId('domain-space-time').hidden = !node && scene?.resolution !== 'DM';
@@ -728,26 +1057,28 @@
     const travel = byId('domain-travel');
     options(travel.elements.targetNodeId, node?.adjacent || [], id => spaceName({kind: 'WORLD', id}));
     renderTransferSubjects('domain-travel-subjects', node ? placed : []);
-    travel.querySelector('button').disabled = placed.length === 0 || !travel.elements.targetNodeId.value;
     const enter = byId('domain-scene-enter');
-    const destinations = state.space.scenes.filter(scene => scene.nodeId === node?.id && scene.mode === 'EXPLORATION' && !pendingIn(scene.id));
+    const destinations = state.space.scenes.filter(scene => scene.nodeId === node?.id && scene.mode !== 'CLOSED');
     options(enter.elements.sceneId, destinations.map(scene => scene.id), id => spaceName({kind: 'SCENE', id}));
     renderSpaceEntrySubjects();
-    enter.querySelector('button').disabled = placed.length === 0 || destinations.length === 0;
     renderTransferSubjects('domain-scene-leave-subjects', scene ? placed : []);
-    byId('domain-scene-leave').querySelector('button').disabled = waiting || placed.length === 0;
+    renderDroppedItems(state, scene, placed, waiting);
+    updateTransferAdvice();
     byId('domain-scene-close').querySelector('button').disabled = waiting;
     if (scene?.resolution === 'DM') byId('domain-scene-mode').elements.mode.value = scene.mode === 'COMBAT' ? 'EXPLORATION' : 'COMBAT';
     byId('domain-roster-note').textContent = '建档后在世界节点首次安置，之后从真实位置进入场景。';
   }
   function selectedTransfers(id, includeGrid = false) {
-    const rows = Array.from(byId(id).querySelectorAll('[data-character]'))
-      .filter(row => row.querySelector('[name="join"]').checked);
+    const rows = checkedTransfers(id);
     if (rows.length === 0) throw new Error('请先勾选要转移的主体。');
     return rows.map(row => {
       const place = placeFor(row.dataset.character);
       const entry = {id: place.characterId, version: String(place.version)};
-      if (includeGrid) for (const field of ['x', 'y', 'side']) entry[field] = row.querySelector(`[name="${field}"]`).value;
+      if (includeGrid) for (const field of ['x', 'y', 'side']) {
+        const value = entryNumber(row, field);
+        if (value === null) throw new Error('坐标须为地图范围内的整数，阵营编号须为 0 至 15 的整数。');
+        entry[field] = String(value);
+      }
       return entry;
     });
   }
@@ -804,7 +1135,9 @@
       : result.expertiseRule ? `专精 ${result.baseProficiencyBonus} × 2`
       : `熟练 ${result.proficiencyBonus}`;
     const passive = event.command.kind === 'PASSIVE_CHECK_RESOLVED';
-    const base = passive ? `被动基础分 ${result.passiveBaseScore}` : `d20 ${result.selectedD20}`;
+    const dice = [result.firstD20, result.secondD20].filter(value => value != null).join(' / ');
+    const mode = rollMode(result.effectiveAdvantage, result.effectiveDisadvantage);
+    const base = passive ? `被动基础分 ${result.passiveBaseScore}` : `d20 ${dice}，${mode}，选用 ${result.selectedD20}`;
     const adjustment = passive ? `，优劣势调整 ${result.passiveAdjustment}` : '';
     return `${checkName(input)}${subject} · ${base}，属性修正 ${result.abilityModifier}，${proficiency}${adjustment}，共 ${result.total}（DC ${input.difficultyClass}，${result.success ? '成功' : '失败'}）`;
   }
@@ -835,11 +1168,11 @@
       row.className = 'space-subject group-check-participant';
       row.dataset.character = character.id;
       const old = previous.get(character.id);
-      const join = control(row, character.name, 'join', 'checkbox');
+      const join = control(row, personName(character.id), 'join', 'checkbox');
       join.checked = old?.joined ?? false;
       const label = text(row, 'label', '裁定');
       const mode = document.createElement('select');
-      mode.setAttribute('aria-label', `${character.name}的掷骰裁定`);
+      mode.setAttribute('aria-label', `${personName(character.id)}的掷骰裁定`);
       options(mode, ['NORMAL', 'ADVANTAGE', 'DISADVANTAGE', 'BOTH'], value =>
         ({NORMAL: '正常', ADVANTAGE: '优势', DISADVANTAGE: '劣势', BOTH: '优势与劣势'})[value]);
       mode.value = old?.mode ?? 'NORMAL';
@@ -866,7 +1199,7 @@
     text(parent, 'p', `${audit.successCount} / ${participants.length} 人成功，至少需要 ${audit.requiredSuccessCount} 人（${audit.successNumerator}/${audit.successDenominator}）。`);
     if (audit.message) text(parent, 'p', audit.message);
     table(parent, ['角色', 'd20 原骰', '选用', '总值', '结果'], participants.map(({character, result}) => [
-      character.name, [result.firstD20, result.secondD20].filter(die => die != null).join(' / '), result.selectedD20,
+      personName(character.id), [result.firstD20, result.secondD20].filter(die => die != null).join(' / '), result.selectedD20,
       result.total, result.success ? '成功' : '失败'
     ]));
   }
@@ -909,7 +1242,7 @@
   }
   function renderRuleCharacter(character) {
     const card = document.createElement('article'); card.className = 'card character-card'; const current = character.state;
-    text(card, 'strong', `${character.name} · ${character.kind === 'NPC' ? 'NPC' : '角色'}${character.active ? '' : ' · 离队'}`);
+    text(card, 'strong', `${personName(character.id)} · ${character.kind === 'NPC' ? 'NPC' : '角色'}${character.active ? '' : ' · 离队'}`);
     const placement = placeFor(character.id);
     text(card, 'p', placement ? `${spaceName(placement.space)}${inFocus(character.id) ? ' · 执行焦点' : ' · 后台冻结'}` : '尚未安置');
     text(card, 'span', `${character.hitPoints} / ${character.maximumHitPoints}`, 'hp');
@@ -942,6 +1275,32 @@
     const recentHealth = character.history?.events?.findLast(event => event.healthResult);
     if (recentHealth) { const result = recentHealth.healthResult; text(card, 'p', `最近健康操作：${recentHealth.before?.hitPoints ?? '—'} → ${recentHealth.after.hitPoints}；掷骰 ${[...(result.dice || []), result.deathD20, result.recoveryD4].filter(value => value !== null && value !== undefined).join('、') || '无'}`); }
     return card;
+  }
+  function clockHistory(root) {
+    const audit = root.space;
+    if (!audit) return [];
+    return audit.after.clocks.flatMap(({space, second}) => {
+      const old = audit.before.clocks.find(row => sameSpace(row.space, space));
+      return !old || old.second === second ? [] : [`${spaceName(space)}时间 ${old.second} 秒 → ${second} 秒`];
+    });
+  }
+  function spaceAudit(root) {
+    const {before, after, beforePositions, afterPositions, request} = root.space;
+    const input = JSON.parse(request);
+    const from = before.focus.space, to = after.focus.space;
+    const route = sameSpace(from, to) ? spaceName(from) : `${spaceName(from)} → ${spaceName(to)}`;
+    const lines = [`${operationName(root.kind)} · ${route}`];
+    if (input.subjects) {
+      const places = root.kind === 'scene-leave' ? beforePositions : afterPositions;
+      lines.push(input.subjects.map(({id: characterId}) => {
+        const grid = places.find(row => row.characterId === characterId)?.grid;
+        return personName(characterId) + (grid ? ' ' + cellLabel(grid) : '');
+      }).join('、'));
+    }
+    if (input.minutes != null) lines.push(`${root.kind === 'travel' ? '出发地计时' : '推进'} ${input.minutes} 分钟`);
+    lines.push(...clockHistory(root));
+    if (input.adjudication) lines.push(`裁定理由 · ${input.adjudication}`);
+    return lines.join(' · ');
   }
   function placementHistory(root) {
     const prior = new Map(root.space.beforePositions.map(placement => [placement.characterId, placement]));
@@ -1026,28 +1385,39 @@
     ]));
     if (checks.length) text(box, 'p', observationResult(checks.at(-1)), 'observation-result');
   }
-  function characterShotResult(attack) {
-    const shot = attack.rangedAttack;
+  function rollMode(advantage, disadvantage) {
+    return advantage && disadvantage ? '优势与劣势抵消' : advantage ? '优势' : disadvantage ? '劣势' : '无优劣势';
+  }
+  function attackRoll(event, attack) {
     const dice = [attack.firstD20, attack.secondD20].filter(die => die != null).join(' / ');
+    const total = battleHistory(event.resolution.after.combatId).attackTotals[attack.frameKey];
+    const modifier = attack.monsterAttack ? `命中修正 ${attack.monsterAttack.hitBonus}`
+      : `属性修正 ${attack.abilityModifier}，熟练 ${attack.proficiencyBonus}`
+        + (attack.blessingD4 != null ? `，祝福术 d4=${attack.blessingD4}` : '');
+    const target = event.before?.combatants.find(actor => actor.characterId === attack.targetId);
+    const dodge = target?.dodging ? '，目标当时处于闪避状态' : '';
+    return `${rollMode(attack.advantage, attack.disadvantage)} · d20=${dice}，选用 ${attack.selectedD20}，${modifier}，总值 ${total}，护甲等级 ${attack.finalArmorClass}${dodge}`;
+  }
+  function characterShotResult(event, attack) {
+    const shot = attack.rangedAttack;
     const outcome = attack.sneakAttack?.status === 'PENDING' ? '等待偷袭决定' : attack.status !== 'RESOLVED' ? '等待反应结算' : !attack.hit ? '未命中'
       : `${attack.critical ? '重击' : '命中'} · 伤害 ${attack.damageAmount}`;
-    return `${personName(attack.actorId)} → ${personName(attack.targetId)} · 射击 · ${rangedDetails(shot)} · 已用 1 支箭 · d20=${dice}，选用 ${attack.selectedD20}，护甲等级 ${attack.finalArmorClass} · ${outcome}${attackSight(attack)}`;
+    return `${personName(attack.actorId)} → ${personName(attack.targetId)} · 射击 · ${rangedDetails(shot)} · 已用 1 支箭 · ${attackRoll(event, attack)} · ${outcome}${attackSight(attack)}`;
   }
-  function sneakAttackResult(attack) {
+  function sneakAttackResult(event, attack) {
     const sneak = attack.sneakAttack;
-    const total = attack.selectedD20 + attack.abilityModifier + attack.proficiencyBonus + (attack.blessingD4 ?? 0);
+    const total = battleHistory(event.resolution.after.combatId).attackTotals[attack.frameKey];
     const cause = sneak.nearbyEnemyId ? `目标身旁有 ${personName(sneak.nearbyEnemyId)}` : '本次攻击有优势';
     const hit = `${personName(attack.actorId)} → ${personName(attack.targetId)} · 第 ${sneak.turnNumber} 回合 · 攻击总值 ${total} · ${attack.critical ? '重击' : '命中'} · ${cause}`;
     if (sneak.status === 'PENDING') return `${hit} · 等待偷袭决定`;
     const outcome = sneak.status === 'USED' ? `已使用偷袭，额外 d6=${sneak.damageDice.join('、')}` : '已放弃偷袭';
     return `${hit} · ${outcome} · 伤害合计 ${attack.damageAmount}`;
   }
-  function cantripAttackResult(attack, cast) {
-    const d20 = [attack.firstD20, attack.secondD20].filter(die => die != null).join(' / ');
+  function cantripAttackResult(event, attack, cast) {
     const damage = attack.spellAttack.damage;
     const outcome = attack.status !== 'RESOLVED' ? '等待反应' : !attack.hit ? '未命中'
       : `${attack.critical ? '重击' : '命中'}，伤害骰 ${damage.dice.join(' + ')}，实际伤害 ${damage.effectiveDamage}`;
-    return `${personName(attack.actorId)} → ${personName(attack.targetId)} · ${ruleName(cast.spell)} · d20=${d20}，选用 ${attack.selectedD20}，护甲等级 ${attack.finalArmorClass} · ${outcome}`;
+    return `${personName(attack.actorId)} → ${personName(attack.targetId)} · ${ruleName(cast.spell)} · ${attackRoll(event, attack)} · ${outcome}`;
   }
   function cantripSaveResult(cast) {
     const {savingThrow: save, damage} = cast.sacredFlame;
@@ -1055,12 +1425,11 @@
     return `${personName(cast.actorId)} → ${personName(cast.targets[0])} · ${ruleName(cast.spell)} · 敏捷豁免 ${d20}，总值 ${save.total} 对 DC ${save.difficultyClass} · ${save.success ? '豁免成功' : '豁免失败'}`
       + (damage ? `，伤害骰 ${damage.dice.join(' + ')}，实际伤害 ${damage.effectiveDamage}` : '，实际伤害 0');
   }
-  function monsterAttackResult(attack) {
+  function monsterAttackResult(event, attack) {
     const evidence = attack.monsterAttack;
     const name = monsterAttackName(evidence.action), actor = personName(attack.actorId), target = personName(attack.targetId);
     const kind = attack.rangedAttack ? `远程攻击 · ${rangedDetails(attack.rangedAttack)}` : attack.opportunityAttack ? '借机攻击' : '近战攻击';
-    const dice = [attack.firstD20, attack.secondD20].filter(die => die != null).join(' / ');
-    const roll = `d20=${dice}，选用 ${attack.selectedD20}，命中修正 ${evidence.hitBonus}，总值 ${attack.selectedD20 + evidence.hitBonus}，护甲等级 ${attack.finalArmorClass}`;
+    const roll = attackRoll(event, attack);
     const pack = evidence.packTacticsAllies.length ? ` · 集群战术（${evidence.packTacticsAllies.map(personName).join('、')}）` : '';
     const title = `${actor} → ${target} · ${kind} · ${name} · ${roll}${pack}${attackSight(attack)}`;
     if (attack.status !== 'RESOLVED') return `${title} · 等待结算`;
@@ -1084,7 +1453,10 @@
     if (hp == null) return '—';
     const {dead, stable, temporaryHitPoints} = condition;
     const status = dead ? '已死亡' : hp > 0 ? '存活' : stable ? '昏迷且稳定' : '昏迷 · 未稳定';
-    return `${hp}${maximum == null ? '' : ' / ' + maximum} · ${status}${temporaryHitPoints ? ' · 临时生命值 ' + temporaryHitPoints : ''}`;
+    const deadline = condition.stableRecoveryMinute != null
+      ? ` · 恢复期限为个人经历第 ${condition.stableRecoveryMinute * 60 + condition.stableRecoverySecond} 秒`
+      : condition.stableRecoverySecond != null ? ` · 恢复期限为所在空间第 ${condition.stableRecoverySecond} 秒` : '';
+    return `${hp}${maximum == null ? '' : ' / ' + maximum} · ${status}${temporaryHitPoints ? ' · 临时生命值 ' + temporaryHitPoints : ''}${deadline}`;
   }
   function encounterWithdrawals(history, event = null) {
     const events = event ? history.events.slice(0, history.events.indexOf(event) + 1) : history.events;
@@ -1113,7 +1485,7 @@
         return `${ruleName(item.item)} · ${locationName(item.location)}${ground}`;
       }).join('、');
       return [personName(id), withdrawal ? `已撤出 · 最后场景格 ${cellLabel(withdrawal.position)}` : '留在场景',
-        location, monster ? handoffHealth(monster.hitPoints, null, {dead: monster.dead, stable: !monster.dead})
+        location, monster ? handoffHealth(monster.hitPoints, null, {...monster, stable: monster.stableRecoverySecond != null})
           : handoffHealth(health?.hitPoints, health?.maximumHitPoints, health?.health), equipment || '—'];
     });
   }
@@ -1143,6 +1515,31 @@
     const previous = before?.meleeControl, current = after.meleeControl;
     const details = [];
     const opening = ['START', 'REENTER_COMBAT'].includes(event.command.kind);
+    const {kind, actorId, targetId} = event.command;
+    const actor = after.combatants.find(row => row.characterId === actorId);
+    const name = actorId ? personName(actorId) : '';
+    if (kind === 'END_TURN') {
+      const next = currentTurnActor(after);
+      details.push(`${name}结束回合` + (next ? ` → 第 ${after.round} 轮 · ${personName(next)}` : ''));
+    } else if (kind === 'DODGE' && actor?.dodging) {
+      details.push(`${name} · 闪避已生效 · 普通动作剩余 ${actor.actionsRemaining}`);
+    } else if (['MOVE', 'EXPLORATION_MOVE', 'CONTINUE_MOVEMENT'].includes(kind)) {
+      const pending = after.flows.some(flow => flow.status === 'ACTIVE');
+      const label = kind === 'EXPLORATION_MOVE' ? '探索移动' : kind === 'CONTINUE_MOVEMENT' ? '继续移动' : '移动';
+      details.push(`${name} · ${label}${pending ? '（待继续结算）' : ''}`);
+    } else if (kind === 'CAST') {
+      const input = event.command.castInput;
+      details.push(`${name} · 施放${ruleName(input.spell)}` + (input.targets.length ? ' → ' + input.targets.map(personName).join('、') : ''));
+    }
+    if (event.command.kind === 'RECOVER_DROPPED_ITEM') {
+      const {actorId, itemId} = event.command;
+      const recovery = roster().find(character => character.id === actorId)?.history.events.find(child =>
+        child.command.kind === 'SCENE_DROPPED_ITEM_RECOVERED' && child.command.combatInput?.combatOperationId === event.operationId);
+      const item = recovery?.before.equipment.find(entry => entry.itemId === itemId);
+      if (item) details.push(`${personName(actorId)} 从 ${spaceName({kind: 'SCENE', id: item.groundCombatId})} ${cellLabel({x: item.groundX, y: item.groundY})} 取回${ruleName(item.item)}`);
+    }
+    if (event.command.kind === 'EXPLORATION_CAPTURE_MONSTER') details.push(`${personName(event.command.actorId)} · 设为看押`);
+    if (event.command.kind === 'EXPLORATION_RELEASE_MONSTER') details.push(`${personName(event.command.actorId)} · 解除看押`);
     if (event.command.kind === 'SET_SCENE_EXIT') details.push(`指定场景撤出格 ${cellLabel(after.handoff.exit)}`);
     if (event.command.kind === 'CONFIRM_CEASEFIRE') {
       details.push('确认停战，恢复探索');
@@ -1176,11 +1573,11 @@
         const prior = earlier?.attacks.find(previous => previous.frameKey === attack.frameKey);
         if (attack.knockout && attack.knockout.disposition !== prior?.knockout?.disposition) details.push(knockoutResult(attack));
         if (!changedAttack(attack, prior)) continue;
-        if (attack.sneakAttack) details.push(sneakAttackResult(attack));
-        if (attack.spellAttack) details.push(cantripAttackResult(attack, flow.casts.find(c => c.frameKey === attack.spellAttack.castFrameKey)));
-        else if (attack.monsterAttack) details.push(monsterAttackResult(attack));
-        else if (attack.rangedAttack) details.push(characterShotResult(attack));
-        else details.push(`${personName(attack.actorId)} → ${personName(attack.targetId)} · 近战攻击 · d20=${attack.selectedD20} · ${attackOutcome(attack)}`);
+        if (attack.sneakAttack) details.push(sneakAttackResult(event, attack));
+        if (attack.spellAttack) details.push(cantripAttackResult(event, attack, flow.casts.find(c => c.frameKey === attack.spellAttack.castFrameKey)));
+        else if (attack.monsterAttack) details.push(monsterAttackResult(event, attack));
+        else if (attack.rangedAttack) details.push(characterShotResult(event, attack));
+        else details.push(`${personName(attack.actorId)} → ${personName(attack.targetId)} · 近战攻击 · ${attackRoll(event, attack)} · ${attackOutcome(attack)}`);
       }
       for (const cast of flow.casts) {
         const prior = earlier?.casts.find(c => c.frameKey === cast.frameKey);
@@ -1192,11 +1589,39 @@
           details.push(dragResult(movement, liveGrapples(after).some(grapple => grapple.grappleKey === movement.drag.grappleKey)));
       }
     }
+    if (!details.length) {
+      const label = combatActions.get(kind) || ({
+        MONSTER_ATTACK: '怪物攻击', BEGIN_ATTACK: '开始攻击动作', READY_ATTACK: '预备攻击', READY_MOVE: '预备移动',
+        READY_SPELL: '预备施法', RELEASE_READY: '释放预备动作', PASS_REACTION: '放弃反应', CONTINUE_FLOW: '继续结算',
+        ADVANCE_WINDOW: '推进反应窗口', DECLARE_SHIELD: '宣告护盾术', DECLARE_COUNTERSPELL: '宣告法术反制',
+        SET_OBSERVATION_CELL: '设置观察格', CREATE_ENVIRONMENT_ZONE: '创建环境区域', END_ENVIRONMENT_ZONE: '结束环境区域',
+        EXPLORATION_HEALTH: '探索健康效果', OPEN_SCENE: '开启场景', CLOSE_SCENE: '关闭场景'
+      })[kind] || kind;
+      details.push([name, label, targetId && personName(targetId)].filter(Boolean).join(' · '));
+    }
     return details;
   }
   function scrollToLatestHistory() {
     const history = byId('storage-history');
-    history.scrollTop = history.scrollHeight;
+    if (!history.hidden) history.scrollTop = history.scrollHeight;
+  }
+  function renderCampaignNotes() {
+    const notes = byId('storage-notes');
+    notes.replaceChildren();
+    for (const root of domain()?.roots || []) {
+      if (root.kind === 'note') text(notes, 'li', `${root.sequence}. ${root.after}`);
+    }
+    if (!notes.childElementCount) text(notes, 'li', '尚未提交战役便笺。');
+  }
+  function showCampaignNotes(enabled) {
+    const toggle = byId('campaign-notes-toggle');
+    toggle.setAttribute('aria-pressed', String(enabled));
+    toggle.textContent = enabled ? '最近记录' : '只看便笺';
+    byId('storage-history').hidden = enabled;
+    const notes = byId('storage-notes');
+    notes.hidden = !enabled;
+    if (enabled) { renderCampaignNotes(); notes.scrollTop = 0; }
+    else { notes.replaceChildren(); scrollToLatestHistory(); }
   }
   function renderDomain(state) {
     refreshRuleChoices();
@@ -1210,12 +1635,14 @@
     const combatEvents = new Map((state.combats || []).flatMap(battle =>
       battle.events.slice(-historyLimit).map(event => [event.operationId, event])));
     for (const root of recent) {
-      if (root.kind === 'manual-check') {
+      if (['scene-enter', 'scene-leave', 'travel', 'space-time'].includes(root.kind)) {
+        text(history, 'li', `${root.sequence}. ${spaceAudit(root)}`);
+      } else if (root.kind === 'manual-check') {
         const audit = JSON.parse(root.after), result = audit.result, details = [`${root.sequence}. 自由卡检定 · ${personName(root.subjectId)} · ${result.success ? '成功' : '失败'}`];
         details.push(`d20 ${result.dice.join(' / ')}，选用 ${result.dice[Number(result.selectedIndex)]}；调整值 ${result.modifier}；总值 ${result.total}`);
         for (const change of audit.cards || []) {
           const before = change.before?.current, after = change.after?.current;
-          if (before && after && before.fields['hp.current'] !== after.fields['hp.current']) details.push(`${after.name} 生命值 ${before.fields['hp.current']} → ${after.fields['hp.current']}`);
+          if (before && after && before.fields['hp.current'] !== after.fields['hp.current']) details.push(`${personName(after.id)} 生命值 ${before.fields['hp.current']} → ${after.fields['hp.current']}`);
         }
         for (const change of audit.items || []) if (change.after) details.push(`${change.after.name} 数量 ${change.before?.quantity || 0} → ${change.after.quantity}`);
         const request = result.request, chosen = result.success ? request.success || request.successEffects : request.failure || request.failureEffects;
@@ -1235,11 +1662,11 @@
         const audit = JSON.parse(root.after);
         const executor = roster().find(character => character.id === root.subjectId);
         const check = executor.history.events.find(event => event.operationId === audit.checkOperationId);
-        const details = [`${root.sequence}. 检定及后果 · ${executor.name} · ${describeCheckResult(check)}`];
+        const details = [`${root.sequence}. 检定及后果 · ${personName(executor.id)} · ${describeCheckResult(check)}`];
         if (audit.healthOperationId) {
           for (const character of roster()) {
             const event = character.history.events.find(event => event.operationId === audit.healthOperationId);
-            if (event) details.push(`${character.name} 生命值 ${event.before.hitPoints} → ${event.after.hitPoints}`);
+            if (event) details.push(`${personName(character.id)} 生命值 ${event.before.hitPoints} → ${event.after.hitPoints}`);
           }
         }
         if (audit.itemAfter) details.push(`${audit.itemAfter.name} 数量 ${audit.itemBefore.quantity} → ${audit.itemAfter.quantity}`);
@@ -1252,7 +1679,7 @@
         const combatEvent = combatEvents.get(root.operationId);
         const audit = combatEvent ? combatAudit(combatEvent) : [];
         if (audit.length) {
-          text(history, 'li', [`${root.sequence}. ${audit[0]}`, ...audit.slice(1), ...placementHistory(root)].join('；'));
+          text(history, 'li', [`${root.sequence}. ${audit[0]}`, ...audit.slice(1), ...placementHistory(root), ...clockHistory(root)].join('；'));
           continue;
         }
         const event = roster().find(character => character.id === root.subjectId)?.history?.events?.find(event => event.operationId === root.operationId);
@@ -1261,11 +1688,12 @@
         text(history, 'li', `${root.sequence}. ${operationName(root.kind)}${allPeople().some(character => character.id === root.subjectId) ? ` · ${personName(root.subjectId)}` : ''}${root.kind === 'note' ? ` · ${root.after}` : ''}${check ? ` · ${check}` : ''}${recovery ? ` · ${recovery}` : ''}`);
       }
     }
+    if (!byId('storage-notes').hidden) renderCampaignNotes();
     if (!byId('campaign-log-overlay').hidden) scrollToLatestHistory();
     const world = byId('domain-world-summary'); world.replaceChildren();
     text(world, 'h3', '场景概览');
-    table(world, ['地点', '相邻地点', '当前角色'], (state.nodes || []).map(node => [node.name,
-      (node.adjacent || []).map(id => state.nodes.find(other => other.id === id)?.name || '未知地点').join('、'),
+    table(world, ['地点', '相邻地点', '当前角色'], (state.nodes || []).map(node => [spaceName({kind: 'WORLD', id: node.id}),
+      (node.adjacent || []).map(id => spaceName({kind: 'WORLD', id})).join('、'),
       (state.positions || []).filter(position => position.space.kind === 'WORLD' && position.space.id === node.id).map(position => personName(position.characterId)).join('、')]));
     table(world, ['物品记录', '持有人', '数量'], (state.items || []).map(item => [item.name, personName(item.characterId), item.quantity]));
     const rules = byId('domain-rule-catalog'); rules.replaceChildren();
@@ -1296,9 +1724,12 @@
   }
   const battleHistory = id => domain()?.combats?.find(history => history.current.combatId === id);
   const battleFor = id => battleHistory(id)?.current;
+  const captured = (battle, id) => battle?.monsters.some(monster => monster.monsterId === id && monster.disposition === 'CAPTURED');
+  const fightParticipants = battle => battle?.combatants.filter(actor => !captured(battle, actor.characterId)) || [];
   function weaponTargets(combatId, actorId) {
     const history = battleHistory(combatId), battle = history?.current;
-    return battle?.initiative[battle.activeOrdinal]?.characterId === actorId ? history?.weaponTargets || [] : [];
+    return battle?.initiative[battle.activeOrdinal]?.characterId === actorId
+      ? (history?.weaponTargets || []).filter(id => !captured(battle, id)) : [];
   }
   const meleeLabels = {GRAPPLE: '擒抱', SHOVE_PRONE: '推倒', SHOVE_PUSH: '推开 5 尺', ESCAPE_GRAPPLE: '挣脱擒抱'};
   const meleeSkills = {ATHLETICS: '力量（运动）', ACROBATICS: '敏捷（体操）'};
@@ -1321,46 +1752,82 @@
     message(feedback);
     appendCommandOutput(feedback, true);
   }
-  async function sendCombat(battle, command, expected = focusToken()) {
+  function showReceipt(form, root, summary) {
+    const row = form.querySelector('.action-receipt') || text(form, 'p', '', 'action-receipt');
+    row.setAttribute('role', 'status');
+    row.textContent = `上次执行 · 第 ${root.sequence} 条 · ${summary}`;
+    form.querySelector('button:not([type="button"])')?.before(row);
+  }
+  function showDomainReceipt(id, receipt) {
+    const root = domain()?.roots.findLast(entry => entry.operationId === receipt.requestId);
+    if (!root) return;
+    if (id === 'domain-check') {
+      const actor = roster().find(entry => entry.id === root.subjectId);
+      const key = root.kind === 'check-effects' ? JSON.parse(root.after).checkOperationId : root.operationId;
+      const event = actor?.history.events.find(entry => entry.operationId === key);
+      if (event?.checkResult) showReceipt(byId(id), root, `${personName(actor.id)} · ${describeCheckResult(event)}`);
+    } else if (['travel', 'space-time', 'scene-enter', 'scene-leave'].includes(root.kind)) {
+      const result = spaceAudit(root);
+      showReceipt(byId(id), root, result);
+      appendCommandOutput(result, false, false);
+      message(`第 ${root.sequence} 条 · ${result}`);
+    }
+  }
+  async function sendCombat(battle, command, expected = focusToken(), fromCommandLine = false) {
     const attack = ['ATTACK', 'MONSTER_ATTACK'].includes(command.kind);
     if (!battle || battle.combatId !== focusedBattle()?.combatId || expected.generation !== focusToken().generation) {
       (attack ? attackFailure : message)('执行焦点已变化，请重新读取当前行动。'); return;
     }
     const scope = workspaceScope;
     const result = await domainCommand('combat-command', {combatId: battle.combatId, combatVersion: String(battle.version), command}, expected);
-    if (!result || workspaceScope !== scope || (!attack && !command.flowKey)) return result;
+    if (!result || workspaceScope !== scope) return result;
     if (!result.receipt) {
       if (attack && result.rejected) attackFailure(result.feedback);
       else if (attack) appendCommandOutput(result.feedback, true);
       return result;
     }
     const event = battleHistory(battle.combatId)?.events.findLast(entry => entry.operationId === result.receipt.requestId);
+    const root = domain().roots.findLast(entry => entry.operationId === result.receipt.requestId);
+    if (!event || !root) return result;
+    const budget = battleHistory(battle.combatId)?.turnBudgets?.[command.actorId];
+    const details = [...combatAudit(event), ...placementHistory(root), ...clockHistory(root)];
+    if (budget && ['MOVE', 'DODGE', 'ATTACK', 'MONSTER_ATTACK'].includes(command.kind)) {
+      details.push(`剩余移动 ${budget.movementRemainingHalfFeet / 2} 尺`);
+    }
+    const feedback = details.join(' · ');
+    if (!fromCommandLine) {
+      const form = byId(command.kind === 'MONSTER_ATTACK' ? 'domain-monster' : command.kind === 'CAST' ? 'domain-cast' : 'domain-combat');
+      showReceipt(form, root, ['REENTER_COMBAT', 'CONFIRM_CEASEFIRE'].includes(command.kind)
+        ? [combatActions.get(command.kind), ...clockHistory(root)].join(' · ') : feedback);
+    }
     // A new attack appends one flow. A reaction or decision updates the named flow in place.
     const flows = event?.resolution.after.flows;
     const flow = attack ? flows?.at(-1) : flows?.find(entry => entry.flowKey === command.flowKey);
     const previous = attack ? null : event?.before.flows.find(entry => entry.flowKey === command.flowKey);
-    const lines = [];
+    const lines = [], rolls = [];
     for (const attempt of flow?.attacks || []) {
-      if (!attempt.sequenceKey && !attempt.monsterAttack) continue;
       const prior = previous?.attacks.find(old => old.frameKey === attempt.frameKey);
-      if (changedAttack(attempt, prior)) lines.push(attackOutput(event, attempt));
+      if (changedAttack(attempt, prior)) {
+        lines.push(attackOutput(event, attempt));
+        rolls.push(attackRoll(event, attempt));
+      }
     }
-    if (lines.length) appendCommandOutput(lines.join('\n'));
-    else if (attack) appendCommandOutput(result.feedback);
+    if (lines.length) appendCommandOutput(lines.join('\n'), false, true, rolls.join('\n'));
+    else if (!fromCommandLine) appendCommandOutput(feedback, false, false);
     return result;
   }
   function openingActor(battle) {
-    return battle.combatants.find(actor => roster().some(character => character.id === actor.characterId))?.characterId;
+    return fightParticipants(battle).find(actor => roster().some(character => character.id === actor.characterId))?.characterId;
   }
   function combatPreparation() {
     const {nodes, space: {scenes, focus: {space: focus}}} = domain();
     const dmScene = placementScene();
-    if (dmScene) return {label: '打开裁定模式', summary: `${dmScene.name} · DM 裁定${sceneMode(dmScene.mode)}`,
+    if (dmScene) return {label: '打开裁定模式', summary: `${spaceName({kind: 'SCENE', id: dmScene.id})} · DM 裁定${sceneMode(dmScene.mode)}`,
       field: '#domain-scene-mode [name="mode"]'};
     const readyScene = scenes.find(scene => {
       if (scene.mode === 'CLOSED' || scene.resolution !== 'RULES') return false;
       const battle = battleFor(scene.id);
-      return battle?.status === 'ACTIVE' || (battle?.status === 'EXPLORATION' && battle.combatants.length >= 2 && openingActor(battle));
+      return battle?.status === 'ACTIVE' || (battle?.status === 'EXPLORATION' && fightParticipants(battle).length >= 2 && openingActor(battle));
     });
     if (readyScene) return {label: '选择规则场景', summary: '将已准备的规则场景设为执行焦点。',
       ref: {kind: 'SCENE', id: readyScene.id}, field: '#domain-focus-set'};
@@ -1392,7 +1859,7 @@
     byId('domain-combat-controls').hidden = false;
     const opening = battle?.status === 'EXPLORATION';
     const pending = pendingIn(battle?.combatId), actorId = currentTurnActor(battle);
-    const ready = opening && battle.combatants.length >= 2 && Boolean(openingActor(battle));
+    const ready = opening && fightParticipants(battle).length >= 2 && Boolean(openingActor(battle));
     const prepare = byId('domain-combat-prepare'), start = byId('domain-combat-start'), next = byId('domain-combat-next');
     prepare.hidden = Boolean(battle);
     start.hidden = !opening;
@@ -1412,7 +1879,7 @@
     if (actorId) summary.push(`第 ${battle.round} 轮`, `当前行动者 ${personName(actorId)}`);
     else summary.push(opening ? '探索' : '当前无行动者');
     if (pending) summary.push('等待反应或结算');
-    else if (opening && !ready) summary.push('请安置至少两名参与者，其中至少一名为规则角色');
+    else if (opening && !ready) summary.push('请安置至少两名参战者，其中至少一名为规则角色。看押中的怪物不计入参战人数');
     turn.textContent = turn.title = summary.join(' · ');
   }
   function pendingButton(parent, label, battle, command) {
@@ -1423,6 +1890,7 @@
     const flow = battle.flows.find(candidate => candidate.status === 'ACTIVE');
     for (const grapple of liveGrapples(battle)) {
       const row = document.createElement('div'); row.className = 'actions grapple-status';
+      row.id = `grapple-status-${grapple.grappleKey}`;
       text(row, 'span', `${personName(grapple.grapplerId)} → ${personName(grapple.targetId)} · 擒抱中 · ${locationName(grapple.hand)}`);
       if (executing && battle.status === 'ACTIVE') pendingButton(row, '释放擒抱（无需动作）', battle,
         {...baseCombat('RELEASE_GRAPPLE', grapple.grapplerId), flowKey: flow?.flowKey || null, leafKey: flow?.leafFrameKey || null,
@@ -1444,6 +1912,7 @@
   }
   function renderCombat(state) {
     const combats = state.combats || [], summary = byId('domain-combat-summary'), pending = byId('domain-pending');
+    const background = new Set([...summary.querySelectorAll('.background-scene[open]')].map(box => box.dataset.combatId));
     const expandedOrders = new Set([...summary.querySelectorAll('.opening-initiative[open]')].map(order => order.dataset.combatId));
     summary.replaceChildren(); pending.replaceChildren();
     const activeBattle = focusedBattle();
@@ -1451,11 +1920,17 @@
     for (const select of document.querySelectorAll('.combat-choice'))
       options(select, activeBattle ? [activeBattle.combatId] : [], id => spaceName({kind: 'SCENE', id}));
     refreshCombatActors();
-    for (const history of combats) {
-      const battle = history.current, box = document.createElement('article'); box.className = 'card';
+    const priority = history => Number(history.current.combatId === activeBattle?.combatId);
+    for (const history of [...combats].sort((a, b) => priority(b) - priority(a))) {
+      const battle = history.current;
       const active = battle.initiative?.[battle.activeOrdinal]?.characterId;
       const executing = battle.combatId === activeBattle?.combatId;
-      text(box, 'h3', `${spaceName({kind: 'SCENE', id: battle.combatId})} · ${battleStatus(battle.status)} · ${executing ? '焦点' : '后台'}`);
+      const box = document.createElement(executing ? 'article' : 'details');
+      box.className = executing ? 'card' : 'card background-scene';
+      box.dataset.combatId = battle.combatId;
+      if (!executing) box.open = background.has(battle.combatId);
+      const title = `${spaceName({kind: 'SCENE', id: battle.combatId})} · ${battleStatus(battle.status)} · ${executing ? '焦点' : '后台'}`;
+      text(box, executing ? 'h3' : 'summary', title);
       if (active && executing && battle.status === 'ACTIVE') text(box, 'p', `第 ${battle.round} 轮 · 当前 ${personName(active)}`);
       if (battle.status !== 'ENDED' && battle.handoff?.exit) text(box, 'p', `场景撤出格 ${cellLabel(battle.handoff.exit)}`, 'combat-exit');
       if (battle.status === 'ACTIVE') for (const withdrawal of encounterWithdrawals(history))
@@ -1465,6 +1940,19 @@
         const handoff = text(box, 'section', '', 'combat-handoff');
         text(handoff, 'h4', '停战记录 · 恢复探索');
         table(handoff, ['参与者', '去向', '停战时的位置', '停战时的生命状态', '停战时的装备'], ceasefireRows(ceasefire, state));
+        if (executing) {
+          const clock = state.space.clocks.find(row => row.space.kind === 'SCENE' && row.space.id === battle.combatId);
+          const deadlines = new Map(state.deadlines.filter(d => sameSpace(d.space, clock.space)).map(d => [d.subjectId, d.spaceDeadline]));
+          for (const monster of state.space.monsters)
+            if (monster.stableRecoverySecond != null && sameSpace(placeFor(monster.id)?.space, clock.space))
+              deadlines.set(monster.id, monster.stableRecoverySecond);
+          for (const actor of battle.combatants) {
+            const id = actor.characterId, due = deadlines.get(id);
+            const steps = subjectTransferBlockers(id, battle).map(row => row.label);
+            if (due != null) steps.unshift(`稳定恢复还需 ${due - clock.second} 秒，可推进本场时间或先治疗`);
+            if (steps.length) text(box, 'p', `${personName(id)} · 当前待处理 · ${steps.join('、')}`, 'handoff-next');
+          }
+        }
       }
       if (battle.status === 'ACTIVE') {
         const order = text(box, 'details', '', 'opening-initiative');
@@ -1475,40 +1963,44 @@
       }
       const grabbed = new Set(liveGrapples(battle).map(grapple => grapple.targetId));
       const monsters = new Map(battle.monsters.map(monster => [monster.monsterId, monster]));
+      text(box, 'h4', `${title} · 当前参与者与格位`);
       table(box, ['参与者', '格位', '阵营', '姿态', '剩余移动', '普通动作', '附赠动作', '反应', '攻击动作'], battle.combatants.map(actor => {
         const budget = history.turnBudgets?.[actor.characterId];
         const turned = monsters.get(actor.characterId)?.turned;
         return [personName(actor.characterId), `${actor.position.x}, ${actor.position.y}`, actor.side,
-          (actor.prone ? '倒地' : '站立') + (grabbed.has(actor.characterId) ? ' · 受擒（速度 0）' : '')
-            + (budget?.surprised ? ' · 受惊（至首回合结束）' : ''),
+          (actor.prone ? '倒地' : '站立') + (captured(battle, actor.characterId) ? ' · 看押中' : '') + (grabbed.has(actor.characterId) ? ' · 受擒（速度 0）' : '')
+            + (actor.dodging ? ' · 闪避中' : '') + (budget?.surprised ? ' · 受惊（至首回合结束）' : ''),
           budget ? `${budget.movementRemainingHalfFeet / 2} 尺` : '—', budget?.actionsRemaining ?? '—', budget?.bonusActionsRemaining ?? '—',
           budget ? (turned ? '受驱散时不可用' : budget.surprised ? '受惊时不可用' : budget.reactionAvailable ? '可用' : '已用') : '—',
           actor.sequence ? `已攻击 ${actor.sequence.performed}/${actor.sequence.limit} · 剩余 ${actor.sequence.limit - actor.sequence.performed - actor.sequence.forfeited}${actor.sequence.forfeited ? ` · 已放弃 ${actor.sequence.forfeited}` : ''}` : '未开始'];
       }));
       renderGrapples(box, battle, executing);
+      if (!executing) text(box, 'h4', `${title} · 地形与观察`);
       renderObservation(box, battle);
       for (const effect of battle.ongoingEffects || []) text(box, 'p', `效果：${ruleName(effect.spell || effect.rule)} · ${effect.status === 'ACTIVE' ? '生效' : '已结束'}`);
       for (const zone of battle.environmentZones || []) if (!zone.endedOperationId) text(box, 'p', `环境区域：${ruleName(zone.rule)} · 中心 ${zone.center.x}, ${zone.center.y}`);
       for (const monster of battle.monsters) {
         const name = personName(monster.monsterId), type = ruleName(monster.monster);
         const health = monster.dead ? '已死亡' : monster.hitPoints === 0 ? '昏迷且稳定' : monster.turned ? '被驱散' : '';
-        text(box, 'p', `${name === type ? name : `${name} · ${type}`} · 生命值 ${monster.hitPoints}${health ? ' · ' + health : ''}`);
+        text(box, 'p', `${name === type ? name : `${name} · ${type}`} · 生命值 ${monster.hitPoints}${health ? ' · ' + health : ''}${monster.disposition === 'CAPTURED' ? ' · 看押中' : ''}`);
       }
       const knockout = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.knockout && attack.knockout.disposition !== 'PENDING');
       if (knockout) text(box, 'p', knockoutResult(knockout), 'knockout-result');
       const monsterAttack = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.monsterAttack);
-      if (monsterAttack) text(box, 'p', monsterAttackResult(monsterAttack), 'monster-attack-result');
+      const rollEvent = attack => history.events.find(event => event.resolution.after.flows.some(flow =>
+        flow.attacks.some(entry => entry.frameKey === attack.frameKey)));
+      if (monsterAttack) text(box, 'p', monsterAttackResult(rollEvent(monsterAttack), monsterAttack), 'monster-attack-result');
       const shot = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.rangedAttack && !attack.monsterAttack);
-      if (shot) text(box, 'p', characterShotResult(shot), 'character-shot-result');
+      if (shot) text(box, 'p', characterShotResult(rollEvent(shot), shot), 'character-shot-result');
       const sneakAttack = battle.flows.flatMap(flow => flow.attacks).findLast(attack => attack.sneakAttack && attack.status === 'RESOLVED');
-      if (sneakAttack) text(box, 'p', sneakAttackResult(sneakAttack), 'sneak-attack-result');
+      if (sneakAttack) text(box, 'p', sneakAttackResult(rollEvent(sneakAttack), sneakAttack), 'sneak-attack-result');
       const recentCast = battle.flows.flatMap(flow => flow.casts).findLast(cast => cast.status === 'RESOLVED');
       if (recentCast) {
         const caster = roster().find(character => character.id === recentCast.actorId);
         const slot = caster?.state.resources.find(resource => ruleValue(resource.identity) === ruleValue(recentCast.slotResource));
         const targets = recentCast.targets.map(id => roster().find(character => character.id === id)).filter(Boolean);
         const healing = recentCast.healingDice.length ? `原骰 d8=${recentCast.healingDice.join('、')}，加值 ${recentCast.healingModifier}，实际恢复 ${recentCast.appliedHealing}；` : '';
-        text(box, 'p', `${personName(recentCast.actorId)} · ${ruleName(recentCast.spell)}：${healing}${targets.map(character => `${character.name} 当前 ${character.hitPoints}/${character.maximumHitPoints}`).join('；')}；${recentCast.slotLevel} 环法术位当前 ${slot ? `${slot.current}/${slot.maximum}` : '已记录'}`, 'cast-result');
+        text(box, 'p', `${personName(recentCast.actorId)} · ${ruleName(recentCast.spell)}：${healing}${targets.map(character => `${personName(character.id)} 当前 ${character.hitPoints}/${character.maximumHitPoints}`).join('；')}；${recentCast.slotLevel} 环法术位当前 ${slot ? `${slot.current}/${slot.maximum}` : '已记录'}`, 'cast-result');
       }
       const areaSpell = battle.saveDamageBatches?.findLast(batch => batch.spellSource && batch.status !== 'ROLLED');
       if (areaSpell) {
@@ -1549,6 +2041,7 @@
       summary.append(box);
       for (const flow of (battle.flows || []).filter(flow => flow.status === 'ACTIVE')) {
         const panel = document.createElement('article'); panel.className = 'card';
+        text(panel, 'h3', title);
         const leaf = flow.frames.find(frame => frame.frameKey === flow.leafFrameKey);
         if (leaf?.stage === 'KNOCKOUT_CHOICE') {
           const attack = flow.attacks.find(attempt => attempt.frameKey === leaf.frameKey);
@@ -1566,7 +2059,7 @@
         if (leaf?.stage === 'SNEAK_ATTACK_CHOICE') {
           const attack = flow.attacks.find(attempt => attempt.frameKey === leaf.frameKey);
           text(panel, 'h4', `${personName(attack.actorId)} 的偷袭决定`);
-          text(panel, 'p', sneakAttackResult(attack));
+          text(panel, 'p', sneakAttackResult(rollEvent(attack), attack));
           if (executing) {
             const row = document.createElement('div'); row.className = 'actions';
             const choice = {...baseCombat('USE_SNEAK_ATTACK', attack.actorId), flowKey: flow.flowKey, leafKey: leaf.frameKey};
@@ -1645,15 +2138,16 @@
     for (const form of document.querySelectorAll('#storage-domain form')) {
       if (!form.elements.combatId) continue;
       const battle = battleFor(form.elements.combatId.value);
-      form.querySelector('button').disabled = !battle || Boolean(battle.flows.some(flow => flow.status === 'ACTIVE'));
-      const ids = battle?.combatants.map(actor => actor.characterId) || [];
+      form.querySelector('button:not([type="button"])').disabled = !battle || Boolean(battle.flows.some(flow => flow.status === 'ACTIVE'));
+      const ids = fightParticipants(battle).map(actor => actor.characterId);
       const active = currentTurnActor(battle);
       for (const select of form.querySelectorAll('.combat-actor-choice')) {
-        options(select, ids, personName);
+        options(select, form.id === 'domain-environment' ? ids.filter(id => roster().some(row => row.id === id)) : ids, personName);
         if (select.name === 'actorId' && active) select.value = active;
       }
       for (const select of form.querySelectorAll('.monster-choice')) {
-        const monsters = (battle?.monsters || []).map(monster => monster.monsterId);
+        const monsters = (battle?.monsters || []).filter(monster => battle.status === 'EXPLORATION' || monster.disposition !== 'CAPTURED')
+          .map(monster => monster.monsterId);
         options(select, monsters, personName);
         if (monsters.includes(active)) select.value = active;
       }
@@ -1662,8 +2156,28 @@
       });
     }
     refreshCombatForm();
+    refreshCaptiveForm();
     refreshCantripCast();
-    refreshSculptSpells();
+    refreshCastChoices();
+    refreshReadySpell();
+  }
+  function refreshCaptiveForm() {
+    const battle = focusedBattle(), form = byId('domain-captive');
+    const monsters = (battle?.monsters || []).filter(monster => !monster.dead);
+    form.hidden = battle?.status !== 'EXPLORATION' || monsters.length === 0;
+    const releasing = form.elements.kind.value === 'EXPLORATION_RELEASE_MONSTER';
+    const eligible = monsters.filter(monster => (monster.disposition === 'CAPTURED') === releasing);
+    options(form.elements.actorId, eligible.map(monster => monster.monsterId), id => {
+      const actor = battle.combatants.find(row => row.characterId === id);
+      return `${personName(id)} · ${cellLabel(actor.position)}`;
+    });
+    const waiting = pendingIn(battle?.combatId);
+    const button = form.querySelector('button');
+    button.disabled = form.hidden || waiting || eligible.length === 0;
+    button.textContent = releasing ? '解除看押' : '确认看押';
+    byId('domain-captive-note').textContent = waiting ? '请先处理本场景的待决行动。'
+      : !eligible.length ? (releasing ? '当前没有看押中的怪物。' : '当前没有可看押的怪物。')
+      : releasing ? '解除后可安排怪物参加下一场战斗。' : '看押期间仍占用格位，可在离场和旅行表单中选为同行者。';
   }
   function refreshCantripCast() {
     const battle = focusedBattle(), form = byId('domain-cantrip');
@@ -1676,11 +2190,70 @@
     const targets = choices.filter(choice => ruleValue(choice.spell) === form.elements.spell.value);
     options(form.elements.targetId, targets.map(choice => choice.target), personName);
   }
+  const directions = new Map(Array.from(byId('domain-cast').elements.coneDirection.options, option => [option.value, option.textContent]));
+  function castsFor(fields) {
+    return (battleHistory(fields.combatId.value)?.castChoices || []).filter(row => row.actorId === fields.actorId.value);
+  }
+  function selectCastRules(fields, choices) {
+    const ruleOptions = (field, key) => options(field, [...new Set(choices.map(row => ruleValue(row.input[key])))], value => ruleFromValue(value).name);
+    ruleOptions(fields.castingRule, 'castingRule');
+    choices = choices.filter(row => ruleValue(row.input.castingRule) === fields.castingRule.value);
+    ruleOptions(fields.spell, 'spell');
+    return choices.filter(row => ruleValue(row.input.spell) === fields.spell.value);
+  }
+  function refreshReadySpell() {
+    const form = byId('domain-ready'), f = form.elements;
+    const casting = f.responseKind.value === 'SPELL';
+    const choices = selectCastRules(f, castsFor(f).filter(row => row.maxTargets && currentTurnActor(focusedBattle()) === row.actorId));
+    for (const field of [f.castingRule, f.spell, f.slotLevel]) {
+      field.closest('label').hidden = !casting;
+      field.disabled = !casting || !choices.length;
+    }
+    f.responseKind.querySelector('[value="SPELL"]').disabled = !choices.length;
+    if (casting) {
+      f.slotLevel.value = choices[0]?.input.slotLevel ?? '';
+      f.slotLevel.readOnly = true;
+      f.itemId.value = choices[0]?.input.materialItemId || '';
+    }
+    form.querySelector('button').disabled = !focusedBattle() || pendingIn(f.combatId.value) || (casting && !choices.length);
+  }
+  function refreshCastChoices() {
+    const form = byId('domain-cast'), f = form.elements;
+    let choices = selectCastRules(f, castsFor(f));
+    const unique = values => [...new Set(values)];
+    options(f.slotLevel, unique(choices.map(row => String(row.input.slotLevel))), level => level + ' 环');
+    choices = choices.filter(row => String(row.input.slotLevel) === f.slotLevel.value);
+    const available = choices.length > 0;
+    const materials = unique(choices.map(row => row.input.materialItemId).filter(Boolean));
+    const equipment = roster().find(actor => actor.id === f.actorId.value)?.state.equipment || [];
+    options(f.materialItemId, materials, id => {
+      const item = equipment.find(item => item.itemId === id);
+      return `${ruleName(item.item)} · ${locationName(item.location)}`;
+    });
+    if (materials.length && !f.materialItemId.value) f.materialItemId.value = materials[0];
+    const cones = unique(choices.map(row => row.input.coneDirection).filter(value => value != null).map(String));
+    options(f.coneDirection, cones.length ? cones : [''], value => directions.get(value));
+    const targets = unique(choices.flatMap(row => row.input.targets));
+    options(f.targets, targets, personName);
+    const limit = choices[0]?.maxTargets || 0;
+    const range = limit === 1 ? '1 个' : `1 至 ${limit} 个`;
+    byId('domain-cast-target-label').textContent = limit ? `目标（${range}）` : '目标';
+    for (const field of [f.castingRule, f.spell, f.slotLevel]) field.disabled = !available;
+    for (const [field, shown] of [[f.targets, limit], [f.materialItemId, materials.length], [f.coneDirection, cones.length]]) {
+      field.disabled = !shown;
+      field.closest('label').hidden = !shown;
+    }
+    const count = f.targets.selectedOptions.length;
+    form.querySelector('button').disabled = !available || (limit > 0 && (!count || count > limit));
+    byId('domain-cast-status').textContent = !available
+      ? pendingIn(f.combatId.value) ? '请先完成待决行动。' : '当前无可宣告的有环法术。请核对回合、施法能力、准备、法术位和手部条件。'
+      : limit ? `已选 ${count} 个目标，请选 ${range}。` : '选择锥形方向，范围内的目标由服务器确定。';
+    refreshSculptSpells();
+  }
   function refreshSculptSpells() {
     const form = byId('domain-cast'), fields = form.elements, battle = battleFor(fields.combatId.value);
     const history = battleHistory(battle?.combatId);
     const active = battle?.initiative[battle.activeOrdinal]?.characterId;
-    fields.targets.disabled = fields.coneDirection.value !== '';
     const choice = active === fields.actorId.value && fields.slotLevel.value === '1' && !fields.materialItemId.value
       && history?.sculptSpellChoices?.find(entry => ruleValue(entry.castingRule) === fields.castingRule.value
         && ruleValue(entry.spell) === fields.spell.value && String(entry.direction) === fields.coneDirection.value);
@@ -1709,23 +2282,63 @@
     return {type: 'scene.Position', x: String(end.x + Math.sign(end.x - start.x)), y: String(end.y + Math.sign(end.y - start.y))};
   }
   function openingChoice(parent, id, label, className, values, labelFor) {
-    const field = text(parent, 'div', '', 'opening-choice');
+    const field = text(parent, 'td', '', 'opening-choice');
     const caption = text(field, 'label', label);
     const select = text(field, 'select', '', className);
     caption.htmlFor = select.id = `${className}-${id}`;
     options(select, values, labelFor);
     return select;
   }
+  const openingList = byId('domain-opening-roster');
+  const openingDialog = byId('domain-opening');
+  const cohort = byId('opening-cohort');
+  const batchStealth = byId('opening-batch-stealth'), batchInitiative = byId('opening-batch-initiative');
+  function summarizeOpening() {
+    const values = selector => [...openingList.querySelectorAll(selector)].map(field => field.value);
+    const stealth = values('.opening-stealth'), initiative = values('.opening-initiative-group');
+    const swapped = values('.opening-rank').some((rank, index) => Number(rank) !== index + 1);
+    const summary = [`${openingList.rows.length} 人`, `独立隐匿 ${stealth.filter(v => v === 'solo').length} 人`,
+      `共同隐匿 ${stealth.filter(v => v && v !== 'solo').length} 人`, `共同先攻 ${initiative.filter(Boolean).length} 人`,
+      swapped ? '已调整同分顺位' : '默认同分顺位'].join(' · ');
+    byId('domain-opening-summary').textContent = byId('opening-status').textContent = summary;
+    byId('opening-error').textContent = '';
+  }
+  function cohortRows() {
+    return [...openingList.rows].filter(row => row.dataset.cohort === cohort.value);
+  }
+  function refreshBatchChoices() {
+    const rows = cohortRows();
+    // Only offer choices already available to this cohort. Other rows keep their own draft.
+    for (const [field, selector] of [[batchStealth, '.opening-stealth'], [batchInitiative, '.opening-initiative-group']]) {
+      const eligible = rows.map(row => row.querySelector(selector)).filter(Boolean);
+      field.replaceChildren(new Option('保持原设置', 'keep'));
+      for (const option of eligible[0]?.options || []) {
+        if (eligible.length >= 2 || !Number(option.value)) field.add(new Option(option.text, option.value));
+      }
+      field.value = eligible.length >= 2 ? '1' : 'keep';
+      field.disabled = !eligible.length;
+    }
+  }
+  cohort.addEventListener('change', refreshBatchChoices);
+  openingList.addEventListener('change', summarizeOpening);
+  byId('opening-apply').addEventListener('click', () => {
+    for (const row of cohortRows()) {
+      const stealth = row.querySelector('.opening-stealth');
+      if (stealth && batchStealth.value !== 'keep') stealth.value = batchStealth.value;
+      if (batchInitiative.value !== 'keep') row.querySelector('.opening-initiative-group').value = batchInitiative.value;
+    }
+    summarizeOpening();
+  });
   function refreshOpeningForm(battle, kind) {
-    const section = byId('domain-opening'), list = byId('domain-opening-roster');
-    section.hidden = kind !== 'REENTER_COMBAT';
+    const list = openingList;
+    byId('domain-opening-tools').hidden = kind !== 'REENTER_COMBAT';
     if (battle?.status !== 'EXPLORATION') {
-      section.open = false;
+      openingDialog.close();
       list.replaceChildren();
       delete list.dataset.scope;
       return;
     }
-    const participants = battle.combatants.map(actor => {
+    const participants = fightParticipants(battle).map(actor => {
       const id = actor.characterId, monster = battle.monsters.find(entry => entry.monsterId === id);
       const character = roster().find(entry => entry.id === id);
       return {id, name: personName(id), side: actor.side, position: actor.position,
@@ -1734,31 +2347,35 @@
     });
     const scope = JSON.stringify([workspaceScope, battle.combatId, participants]);
     if (list.dataset.scope === scope) return;
+    openingDialog.close();
     list.dataset.scope = scope;
     list.replaceChildren();
+    const cohorts = new Map();
     const ranks = participants.map((_, index) => String(index + 1));
     for (const [index, participant] of participants.entries()) {
       const {id, name, side, position, living, monster, monsterName} = participant;
-      const row = text(list, 'div', '', 'opening-participant');
+      const row = text(list, 'tr', '', 'opening-participant');
       row.dataset.participantId = id;
-      text(row, 'strong', name);
-      text(row, 'small', [monsterName, `阵营 ${side}`, `格位 ${position.x}, ${position.y}`].filter(Boolean).join(' · '));
-      const choices = text(row, 'div', '', 'opening-choices');
+      const subject = text(row, 'th', '');
+      subject.scope = 'row';
+      text(subject, 'strong', name);
+      text(subject, 'small', [monsterName, `阵营 ${side}`, `格位 ${position.x}, ${position.y}`].filter(Boolean).join(' · '));
       const allies = participants.filter(other => other.side === side);
       if (living) {
         const stealthGroups = ranks.slice(0, Math.floor(allies.filter(other => other.living).length / 2));
-        const stealth = openingChoice(choices, id, '开场隐匿', 'opening-stealth', ['', 'solo', ...stealthGroups],
+        const stealth = openingChoice(row, id, '开场隐匿', 'opening-stealth', ['', 'solo', ...stealthGroups],
           value => !value ? '不尝试隐匿' : value === 'solo' ? '独立隐匿' : `共同隐匿 · 组 ${value}`);
         stealth.dataset.partition = String(side);
-      }
+      } else text(row, 'td', '无法隐匿');
       const sameMonsters = monster ? allies.filter(other => other.monster === monster) : [];
       if (sameMonsters.length > 1) {
         const initiativeGroups = ranks.slice(0, Math.floor(sameMonsters.length / 2));
-        const initiative = openingChoice(choices, id, '先攻掷骰', 'opening-initiative-group', ['', ...initiativeGroups],
+        const initiative = openingChoice(row, id, '先攻掷骰', 'opening-initiative-group', ['', ...initiativeGroups],
           value => value ? `共同先攻 · 组 ${value}` : '独立先攻');
-        initiative.dataset.partition = `${side}/${monster}`;
-      }
-      const rank = openingChoice(choices, id, '同分顺位', 'opening-rank', ranks, value => value);
+        row.dataset.cohort = initiative.dataset.partition = `${side}/${monster}`;
+        cohorts.set(row.dataset.cohort, `阵营 ${side} · ${monsterName} × ${sameMonsters.length}`);
+      } else text(row, 'td', '独立先攻');
+      const rank = openingChoice(row, id, '同分顺位', 'opening-rank', ranks, value => value);
       rank.dataset.rank = rank.value = ranks[index];
       rank.addEventListener('change', () => {
         const other = [...list.querySelectorAll('.opening-rank')].find(choice => choice.dataset.rank === rank.value);
@@ -1766,6 +2383,10 @@
         rank.dataset.rank = rank.value;
       });
     }
+    byId('opening-batch').hidden = !cohorts.size;
+    options(cohort, [...cohorts.keys()], key => cohorts.get(key));
+    refreshBatchChoices();
+    summarizeOpening();
   }
   function readOpening(command) {
     const rows = [...byId('domain-opening-roster').children];
@@ -1842,6 +2463,15 @@
     for (const name of mapMoveFields) fields[name].value = original[name];
     combatMapDraft = null;
   }
+  function acceptMapMove() {
+    const fields = byId('domain-combat').elements;
+    combatMapDraft = null;
+    fields.path.value = fields.x.value = fields.y.value = '';
+  }
+  byId('cancel-map-move').addEventListener('click', () => {
+    clearCombatMapDraft();
+    refreshCombatForm();
+  });
   function fillMapMovement({sceneId, x, y}) {
     if (busy) return;
     const battle = focusedBattle();
@@ -1907,8 +2537,10 @@
     const replacement = replacementKinds.includes(kind), shove = kind === 'SHOVE_PUSH', drag = kind === 'DRAG_GRAPPLE';
     const escape = kind === 'ESCAPE_GRAPPLE', sequence = actor?.sequence;
     const preparing = replacement && (!sequence || sequence.closed);
+    const participants = fightParticipants(battle);
+    const ready = participants.length >= 2 && Boolean(battle && openingActor(battle));
     options(form.elements.targetId, kind === 'ATTACK' && !monsterAttack ? weaponTargets(form.elements.combatId.value, actor?.characterId)
-      : battle?.combatants.map(actor => actor.characterId) || [], personName);
+      : participants.map(actor => actor.characterId), personName);
     const target = battle?.combatants.find(actor => actor.characterId === form.elements.targetId.value);
     const destination = shove ? shoveDestination(actor, target) : null;
     const grapples = liveGrapples(battle).filter(grapple => (drag ? grapple.grapplerId : grapple.targetId) === actor?.characterId);
@@ -1916,15 +2548,15 @@
       const grapple = grapples.find(entry => entry.grappleKey === id);
       return `${personName(drag ? grapple.targetId : grapple.grapplerId)} · ${locationName(grapple.hand)}`;
     });
-    const button = form.querySelector('button');
+    const button = form.querySelector('button:not([type="button"])');
     button.textContent = monsterAttack ? '选择怪物攻击与目标' : preparing ? `准备${meleeLabels[kind]}` : '执行战斗行动';
-    button.disabled = actions.length === 0 || pending || (kind === 'REENTER_COMBAT' && battle.combatants.length < 2)
+    button.disabled = actions.length === 0 || pending || (kind === 'REENTER_COMBAT' && !ready)
       || ((drag || escape) && !grapples.length)
       || (kind === 'PRESERVE_LIFE' && !healingAllocations(history.preserveLifeLimit));
     byId('domain-combat-note').textContent = pending ? '请先在上方处理反应或继续结算，再进行下一次行动。'
       : !battle ? '请先安排参与者并开始战斗。' : battle.status === 'ENDED' ? '此场景已关闭，可以开始新的战斗。'
       : surprised && kind === 'END_TURN' ? '当前行动者受惊。结束其首个回合后，即可在本轮余下的时间使用反应。'
-      : kind === 'REENTER_COMBAT' ? (battle.combatants.length < 2 ? '请先安排至少两名参与者进入场景。' : '按场景名册开始战斗，由规则判定受惊并掷先攻。')
+      : kind === 'REENTER_COMBAT' ? (!ready ? '请先安排至少两名参战者，其中至少一名为规则角色。看押中的怪物不计入参战人数。' : '为可参战主体判定受惊并掷先攻。')
       : kind === 'SET_SCENE_EXIT' ? '指定一格作为场景出口。生物须先用移动到达该格，再从出口撤出。'
       : kind === 'WITHDRAW' ? '当前行动者将从撤出格离开战斗，回到此场景所在的世界地点。'
       : kind === 'CONFIRM_CEASEFIRE' ? '确认交战已经停止，按各参与者此时的位置和生命状态恢复探索。'
@@ -1951,10 +2583,15 @@
       : battle.status === 'EXPLORATION' ? '当前为探索状态，可按角色状态卧倒、移动、起身、推进时间，或重新进入战斗。'
       : '按当前回合选择行动；移动时填写目的格，出现反应时先处理上方提示。';
     const movement = ['MOVE', 'EXPLORATION_MOVE'].includes(kind) || drag;
+    byId('cancel-map-move').hidden = !combatMapDraft || kind !== 'MOVE';
+    const next = form.querySelector('.next-action') || text(form, 'small', '', 'next-action');
+    next.textContent = kind ? `下一次执行 · ${dmCombatActions.includes(kind) ? '' : personName(form.elements.actorId.value) + ' · '}${combatActions.get(kind)}` : '';
+    button.before(next);
     const scene = domain()?.space.scenes.find(entry => entry.id === battle?.combatId);
     form.elements.x.max = String((scene?.width ?? 201) - 1);
     form.elements.y.max = String((scene?.height ?? 201) - 1);
     const characterAttack = kind === 'ATTACK' && !monsterAttack;
+    for (const axis of ['x', 'y']) form.elements[axis].required = kind === 'SET_SCENE_EXIT' || (movement && !form.elements.path.value.trim());
     const visibleFields = {actorId: !dmCombatActions.includes(kind), targetId: characterAttack || (replacement && !preparing), itemId: characterAttack, hand: kind === 'GRAPPLE' && !preparing,
       grappleKey: drag || escape, escapeSkill: escape, x: movement || kind === 'SET_SCENE_EXIT', y: movement || kind === 'SET_SCENE_EXIT', path: movement, dragPath: drag,
       seconds: kind === 'EXPLORATION_ADVANCE_TIME'};
@@ -2052,7 +2689,7 @@
   function renderManualCharacter(card) {
     const box = document.createElement('article'); box.className = 'card character-card';
     const totalLevel = Object.values(card.classes).reduce((sum, value) => sum + Number(value), 0), proficiency = Math.max(2, 2 + Math.floor((totalLevel - 1) / 4));
-    text(box, 'strong', `${card.name} · ${card.kind === 'PC' ? '自由角色' : '自由 NPC'}${card.active ? '' : ' · 离队'}`);
+    text(box, 'strong', `${personName(card.id)} · ${card.kind === 'PC' ? '自由角色' : '自由 NPC'}${card.active ? '' : ' · 离队'}`);
     text(box, 'span', `${card.fields['hp.current']} / ${card.fields['hp.maximum']}`, 'hp');
     table(box, abilityNames, [abilities.map(key => card.fields['ability.' + key])]);
     text(box, 'p', `防护等级 ${card.fields.armor_class} · 速度 ${card.fields['speed.ground']} 英尺 · 等级 ${totalLevel} · 熟练 +${proficiency}`);
@@ -2065,10 +2702,10 @@
     const card = manualCards().find(card => card.id === manualSelected), meta = manualCatalog();
     if (!card || !meta) return;
     if (placeFor(card.id) && !inFocus(card.id)) {
-      text(parent, 'p', `${card.name} 当前位于后台空间。切换执行焦点后可编辑。`);
+      text(parent, 'p', `${personName(card.id)} 当前位于后台空间。切换执行焦点后可编辑。`);
       return;
     }
-    text(parent, 'h3', `编辑 ${card.name}`);
+    text(parent, 'h3', `编辑 ${personName(card.id)}`);
     const profile = document.createElement('form'); profile.className = 'manual-profile';
     control(profile, '名称', 'name', 'text', card.name).required = true;
     const kind = control(profile, '类型', 'kind', 'select'); options(kind, ['PC', 'NPC'], key => key === 'PC' ? '玩家角色' : 'NPC'); kind.value = card.kind;
@@ -2272,7 +2909,8 @@
       const body = await response.json().catch(() => ({}));
       if (!response.ok || body?.status !== 'OK' || !body.storage) throw responseFailure(body || {});
       accepted = true;
-      if (body.savedFile) lastSaved = body.savedFile;
+      if (combatMapDraft && body.commandResult && fields.action?.[0] === 'combat-command'
+          && JSON.parse(fields.payload[0]).command.kind === 'MOVE') acceptMapMove();
       preferredFile = body.savedFile || body.importedFile || null;
       if (action === 'domain' && fields.action?.[0] === 'character-create') {
         const creation = byId('domain-create').elements;
@@ -2583,6 +3221,7 @@
       const map = byId('domain-combat-map');
       if (!map) throw new Error('地图暂不可用。');
       document.querySelector('[data-pane="combat"]').click();
+      window.DndHostCombatMap.open();
       map.focus();
       return '已打开战斗地图。';
     }
@@ -2593,25 +3232,26 @@
       const blocked = checkBlock(battle);
       if (blocked) return blocked;
       const eligible = focusedCheckActors();
-      return eligible.map(actor => `${actor.name} · ${actor.id}`).join('\n') || '当前焦点没有已安置的规则角色。';
+      return eligible.map(actor => `${personName(actor.id)} · ${actor.id}`).join('\n') || '当前焦点没有已安置的规则角色。';
     }
     if (name === 'move' || name === 'end-turn') {
       if (!active) throw new Error('当前焦点没有正在进行的战斗回合。');
       if (pendingIn(battle.combatId)) throw new Error('请先完成等待中的反应或行动结算。');
-      const actor = commandActor(battle.combatants.map(({characterId: id}) => ({id, name: personName(id)})), args[0]);
+      const available = new Set(fightParticipants(battle).map(actor => actor.characterId));
+      const actor = commandActor([...allPeople(), ...domain().space.monsters].filter(actor => available.has(actor.id)), args[0]);
       if (actor.id !== active) throw new Error(`当前行动者为 ${personName(active)}，请重新核对。`);
       const moving = name === 'move';
       const value = baseCombat(moving ? 'MOVE' : 'END_TURN', active);
       if (moving) value.path = readGridPath(args[1]).map(cell => ({type: 'scene.Position', ...cell}));
-      const result = await sendCombat(battle, value);
+      const result = await sendCombat(battle, value, focusToken(), true);
       if (!result?.receipt) throw new Error(result?.feedback || '命令未提交，请核对当前战役。');
-      if (!moving) return `${actor.name}的回合已结束。${result.feedback}`;
+      if (!moving) return `${personName(actor.id)}的回合已结束。${result.feedback}`;
       if (pendingIn(battle.combatId)) return result.feedback;
       const actual = placeFor(active)?.grid;
       const [destination] = value.path;
       return actual && String(actual.x) === destination.x && String(actual.y) === destination.y
-        ? `${actor.name}已移到 ${cellLabel(actual)}。`
-        : `${actor.name}未到达 ${cellLabel(destination)}。${actual ? `当前位于 ${cellLabel(actual)}。` : ''}`;
+        ? `${personName(actor.id)}已移到 ${cellLabel(actual)}。`
+        : `${personName(actor.id)}未到达 ${cellLabel(destination)}。${actual ? `当前位于 ${cellLabel(actual)}。` : ''}`;
     }
     if (name === 'check') {
       const blocked = checkBlock(battle);
@@ -2627,7 +3267,7 @@
       if (!result?.receipt) throw new Error(result?.feedback || '检定未提交，请核对当前战役。');
       const event = roster().find(actor => actor.id === character.id)?.history?.events
         ?.find(event => event.operationId === result?.receipt?.requestId);
-      return event?.checkResult ? `${character.name} · ${describeCheckResult(event)}` : result?.feedback;
+      return event?.checkResult ? `${personName(character.id)} · ${describeCheckResult(event)}` : result?.feedback;
     }
     throw new Error('请输入 help 查看可用命令。');
   }
@@ -2636,7 +3276,9 @@
       event.preventDefault();
       try {
         const values = Object.fromEntries(new FormData(event.currentTarget));
-        domainCommand(typeof action === 'function' ? action(event.currentTarget, values) : action, build(event.currentTarget, values));
+        const scope = workspaceScope;
+        domainCommand(typeof action === 'function' ? action(event.currentTarget, values) : action, build(event.currentTarget, values))
+          .then(result => { if (scope === workspaceScope && result?.receipt) showDomainReceipt(id, result.receipt); });
       }
       catch (failure) { message(failure.message || '请检查操作输入。'); }
     });
@@ -2747,6 +3389,8 @@
   domainForm('domain-scene-create', 'scene-create', (_, values) => ({...values, nodeId: focusToken().space.id}));
   domainForm('domain-travel', 'travel', (_, {targetNodeId, minutes, adjudication}) =>
     ({targetNodeId, minutes, adjudication, subjects: selectedTransfers('domain-travel-subjects')}));
+  byId('domain-travel').elements.targetNodeId.addEventListener('change', updateTransferAdvice);
+  byId('domain-travel').elements.minutes.addEventListener('input', updateTransferAdvice);
   domainForm('domain-scene-enter', 'scene-enter', (_, values) => ({sceneId: values.sceneId, subjects: selectedTransfers('domain-scene-enter-subjects', true)}));
   byId('domain-scene-enter').elements.sceneId.addEventListener('change', renderSpaceEntrySubjects);
   domainForm('domain-scene-leave', 'scene-leave', () => ({subjects: selectedTransfers('domain-scene-leave-subjects')}));
@@ -2761,7 +3405,34 @@
   domainForm('domain-scene-place', 'scene-place', (_, {characterId, x, y}) =>
     ({characterId, ...scenePlacement(characterId, x, y)}));
   domainForm('domain-item', 'item', (_, values) => ({itemId: values.itemId || null, characterId: values.characterId, name: values.name, quantity: values.quantity}));
-  domainForm('domain-note', 'note', (_, values) => ({text: values.text}));
+  const noteForm = byId('domain-note'), noteField = noteForm.elements.text;
+  const noteStatus = byId('domain-note-feedback');
+  function noteError(value) {
+    const characters = [...value];
+    const index = characters.findIndex(ch => /[\p{Cc}\p{Cs}]/u.test(ch));
+    if (index >= 0) return `第 ${index + 1} 个字符${characters[index] === '\n' ? '是换行符，请改为空格' : '无法保存，请移除控制字符或无效字符'}。`;
+    if (!value.trim()) return '请填写便笺内容。';
+    return characters.length > 4096 ? '便笺最多 4096 个 Unicode 码点。' : '';
+  }
+  noteField.addEventListener('input', () => { noteStatus.textContent = noteField.value ? noteError(noteField.value) : ''; });
+  noteForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    const value = noteField.value, scope = workspaceScope;
+    const error = noteError(value);
+    if (error) { noteStatus.textContent = error; noteField.focus(); return; }
+    noteStatus.textContent = '正在记入战役历史…';
+    const result = await domainCommand('note', {text: value});
+    if (scope !== workspaceScope) return;
+    const root = domain().roots.findLast(entry => entry.operationId === result?.receipt?.requestId);
+    if (root?.kind !== 'note') {
+      noteStatus.textContent = result?.feedback || '请先核对战役记录再提交。';
+      return;
+    }
+    if (noteField.value === value) noteField.value = '';
+    noteStatus.textContent = `便笺已记入第 ${root.sequence} 条战役记录。`;
+    message(noteStatus.textContent);
+  });
   domainForm('manual-create', 'manual-create', (_, values) => ({name: values.name, kind: values.kind, template: values.template}));
   byId('manual-card-load').addEventListener('submit', event => {
     event.preventDefault(); manualSelected = event.currentTarget.elements.characterId.value; renderManualEditor();
@@ -2801,9 +3472,7 @@
     openCombatPanel();
     byId('domain-combat').elements.kind.value = 'REENTER_COMBAT';
     refreshCombatForm();
-    const opening = byId('domain-opening');
-    opening.open = true;
-    opening.querySelector('summary').focus();
+    openingDialog.showModal();
   }
   function showPendingCombat() {
     openCombatPanel();
@@ -2811,11 +3480,19 @@
   }
   function submitCombatOpening(battle, command) {
     try { readOpening(command); }
-    catch (failure) { showCombatOpening(); message(failure.message); return; }
+    catch (failure) {
+      showCombatOpening();
+      byId('opening-error').textContent = failure.message;
+      openingDialog.querySelector('.opening-body').scrollTop = 0;
+      message(failure.message);
+      return;
+    }
     return sendCombat(battle, command);
   }
   byId('domain-combat-prepare').addEventListener('click', showCombatPreparation);
   byId('domain-combat-opening-settings').addEventListener('click', showCombatOpening);
+  byId('domain-opening-edit').addEventListener('click', showCombatOpening);
+  byId('domain-opening-done').addEventListener('click', () => openingDialog.close());
   byId('domain-combat-show-pending').addEventListener('click', showPendingCombat);
   document.addEventListener('dnd:combat-map-cell', event => fillMapMovement(event.detail));
   byId('domain-combat-start').addEventListener('click', async () => {
@@ -2907,14 +3584,14 @@
       targets: [choice.target], materialItemId: null, slotLevel: '0', targetCastFrameKey: null, coneDirection: null, sculptedTargets: []};
     sendCombat(battle, {...baseCombat('CAST', battle.initiative[battle.activeOrdinal].characterId), castInput});
   });
-  byId('domain-cast').addEventListener('change', refreshSculptSpells);
-  byId('domain-cast').elements.slotLevel.addEventListener('input', refreshSculptSpells);
+  byId('domain-cast').addEventListener('change', refreshCastChoices);
+  byId('domain-ready').addEventListener('change', refreshReadySpell);
   byId('domain-cast').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget, data = new FormData(form), values = Object.fromEntries(data), battle = battleFor(values.combatId);
     if (!battle) { message('请先开始战斗。'); return; }
     const castInput = {type: 'scene.CastInput', castingRule: typedRule(values.castingRule), spell: typedRule(values.spell),
-      targets: values.coneDirection === '' ? Array.from(form.elements.targets.selectedOptions, option => option.value) : [],
+      targets: !values.coneDirection ? Array.from(form.elements.targets.selectedOptions, option => option.value) : [],
       materialItemId: values.materialItemId || null, slotLevel: values.slotLevel, targetCastFrameKey: null, coneDirection: values.coneDirection || null,
       sculptedTargets: data.getAll('sculptedTargets')};
     sendCombat(battle, {...baseCombat('CAST', values.actorId), castInput});
@@ -2936,6 +3613,14 @@
       value.monsterRestInput = {type: 'scene.MonsterRestInput', restKey: rest?.restKey || null, kind: rest?.kind || values.restKind};
     }
     sendCombat(battle, value);
+  });
+  const captiveForm = byId('domain-captive');
+  captiveForm.elements.kind.addEventListener('change', refreshCaptiveForm);
+  captiveForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const {kind, actorId} = captiveForm.elements;
+    const battle = focusedBattle();
+    if (battle && actorId.value) sendCombat(battle, baseCombat(kind.value, actorId.value));
   });
   const observationForm = byId('domain-observation-cell');
   function readObservationCell() {
@@ -2985,6 +3670,7 @@
     if (byId('campaign-log-overlay').hidden) openCampaignLog();
     else closeCampaignLog();
   });
+  byId('campaign-notes-toggle').addEventListener('click', () => showCampaignNotes(byId('storage-notes').hidden));
   byId('campaign-log-close').addEventListener('click', () => closeCampaignLog());
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !byId('campaign-log-overlay').hidden) {
@@ -2997,11 +3683,14 @@
     closeCommandOutput();
   });
   for (const button of document.querySelectorAll('[data-pane]')) button.addEventListener('click', () => {
+    closeCampaignLog(false);
+    closeCommandOutput();
     if (button.getAttribute('aria-pressed') !== 'true') byId('workspace-center-scroll').scrollTop = 0;
     for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== button.dataset.pane;
     for (const tab of document.querySelectorAll('[data-pane]')) tab.setAttribute('aria-pressed', String(tab === button));
   });
   const combatActor = byId('domain-combat').elements.actorId;
+  byId('check-submit').before(text(byId('domain-check'), 'small', '以上选择用于下一次检定。', 'next-action'));
   for (const select of document.querySelectorAll('.domain-character,.combat-actor-choice,.monster-choice'))
     select.addEventListener('change', select === combatActor ? refreshCombatForm : refreshCharacterChoices);
   byId('check-with-effects').addEventListener('change', refreshCheckBranches);
@@ -3026,7 +3715,14 @@
     if (item) { form.elements.name.value = item.name; form.elements.quantity.value = item.quantity; }
   });
   for (const select of document.querySelectorAll('.combat-choice')) select.addEventListener('change', refreshCombatActors);
-  byId('domain-combat').elements.kind.addEventListener('change', refreshCombatForm);
+  byId('domain-combat').elements.kind.addEventListener('change', () => {
+    if (combatMapDraft) clearCombatMapDraft();
+    refreshCombatForm();
+  });
+  byId('domain-combat').elements.path.addEventListener('input', event => {
+    const fields = event.target.form.elements;
+    fields.x.required = fields.y.required = !event.target.value.trim();
+  });
   byId('domain-healing-targets').addEventListener('input', refreshCombatForm);
   const monsterForm = byId('domain-monster');
   monsterForm.elements.kind.addEventListener('change', event => {
@@ -3048,7 +3744,7 @@
     }
     command('create', fields);
   });
-  form('storage-open', 'open'); form('storage-recover', 'recover');
+  form('storage-recover', 'recover');
   byId('rule-library').addEventListener('toggle', event => {
     if (event.currentTarget.open) libraryTask(refreshRuleLibrary);
   });
@@ -3088,11 +3784,6 @@
   }, message));
   byId('storage-save').addEventListener('click', () => command('save', {}));
   byId('storage-end').addEventListener('click', () => command('end', {}));
-  byId('storage-files').addEventListener('change', refreshSavedFileActions);
-  byId('storage-delete').addEventListener('click', () => {
-    const selected = byId('storage-files').selectedOptions[0];
-    if (selected && window.confirm(`永久删除“${selected.textContent}”的这个本地保存文件？请先下载需要保留的副本。`)) command('delete', {fileKey: [selected.value]});
-  });
   byId('storage-discard').addEventListener('click', () => {
     const selected = byId('storage-residuals').selectedOptions[0];
     if (selected && window.confirm(`永久放弃所选运行 ${selected.value} 的未保存进度？已存战役文件会保留。`)) command('discard', {runId: [selected.value]});
