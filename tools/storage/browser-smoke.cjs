@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const HTTP_TIMEOUT = 120000;
-const { observeStorageAction, waitForStorageReady, waitForExactText, waitForHistoryCount, readHistory, showCharacter } = require('./browser-action.cjs');
+const { observeStorageAction, waitForStorageReady, waitForExactText, waitForHistoryCount, waitForLogPage, readHistory, showCharacter } = require('./browser-action.cjs');
 const { selectStandardRules } = require('./browser-rule-library.cjs');
 
 const {createNode, focusSpace, placeAtFocus, createScene, enterScene, beginBattle} = require('./browser-spaces.cjs');
@@ -145,16 +145,9 @@ async function main() {
   // The retained file is a typed campaign document; Host views use ordinary JSON records.
   // Convert only integer fields and maps declared by these exact fixture record types.
   const integerFields = {
-    'character.State': ['level', 'proficiencyBonus', 'hitPoints', 'maximumHitPoints', 'version'],
-    'character.ClassLevel': ['level'], 'character.FeatureState': ['acquiredAtClassLevel'],
-    'character.ProficiencyState': ['acquiredAtTotalLevel'], 'character.ResourceState': ['current', 'maximum'],
-    'character.HitDicePool': ['sides', 'current', 'maximum'],
-    'character.HealthState': ['temporaryHitPoints', 'deathSuccesses', 'deathFailures', 'stableRecoveryMinute', 'stableRecoverySecond'],
-    'character.RestState': ['minute', 'second', 'lastLongRestEndMinute', 'lastLongRestEndSecond'],
-    'character.RestAttempt': ['startMinute', 'hitPointsAtStart', 'sleepMinutes', 'lightMinutes', 'strenuousMinutes', 'consecutiveStrenuousMinutes'],
-    'character.SpellbookState': ['learnedThroughLevel', 'preparedAtRestMinute', 'preparedAtRestSecond', 'lastArcaneRecoveryDay'],
-    'character.LearnedSpell': ['acquiredAtClassLevel'], 'campaign.Root': ['sequence'],
-    'rule.RuleIdentity': [], 'rule.EntryIdentity': [], 'preparation-identity': []
+    'campaign.Root': ['sequence', 'revision'], 'campaign.Position': ['side', 'version'],
+    'space.Audit': [], 'space.Changes': [], 'space.Focus': ['generation'], 'space.Ref': [],
+    'space.Clock': ['second', 'version'], 'space.Die': ['sides', 'value'], 'participation.Actor': []
   };
   const integer = value => {
     if (value === null) return null;
@@ -165,34 +158,13 @@ async function main() {
     if (value === null || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(typed);
     assert.ok(Object.hasOwn(integerFields, value.type), `Unexpected retained record ${value.type}`);
-    if (value.type === 'rule.RuleIdentity') assert.deepEqual(Object.keys(value).sort(), ['moduleKey', 'ruleKey', 'ruleType', 'type']);
     const result = {};
     for (const [key, field] of Object.entries(value)) {
       if (key === 'type') continue;
       if (integerFields[value.type].includes(key)) result[key] = integer(field);
-      else if (value.type === 'character.State' && key === 'abilities') {
-        assert.ok(Array.isArray(field)); assert.equal(field.length, 6);
-        const keys = field.map(pair => { assert.equal(pair.length, 2); return pair[0]; });
-        assert.deepEqual([...keys].sort(), ['charisma', 'constitution', 'dexterity', 'intelligence', 'strength', 'wisdom'].map(key => 'ability.' + key));
-        result[key] = Object.fromEntries(field.map(([ability, score]) => [ability, integer(score)]));
-      } else result[key] = typed(field);
+      else result[key] = typed(field);
     }
     return result;
-  }
-  function eventEvidence(event, retained) {
-    if (retained) {
-      assert.equal(event.type, 'character.Event'); assert.equal(event.command.type, 'character.Command');
-      assert.equal(event.after.type, 'character.State'); if (event.before !== null) assert.equal(event.before.type, 'character.State');
-      if (event.command.restInput) assert.equal(event.command.restInput.type, 'character.RestInput');
-    }
-    const choices = event.command.restInput?.recoveredSpellSlots || (retained ? [] : {});
-    const slots = retained ? Object.fromEntries(choices.map(pair => {
-      assert.equal(pair.length, 2); const rank = integer(pair[0]), count = integer(pair[1]);
-      assert.ok(rank >= 1 && rank <= 5 && count >= 1 && count <= 4); return [String(rank), count];
-    })) : choices;
-    return {operationId: event.operationId, requestDigest: event.requestDigest, kind: event.command.kind,
-      hitDieRoll: event.hitDieRoll, checkResult: event.checkResult, healthResult: event.healthResult,
-      before: retained ? typed(event.before) : event.before, after: retained ? typed(event.after) : event.after, recoveredSpellSlots: slots};
   }
   const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
   const completePayload = ({fileKey, integrity, ...payload}) => payload;
@@ -219,28 +191,23 @@ async function main() {
     saveDirectory = path.join(path.dirname(path.dirname(runDirectory)), 'saves');
     const bytes = await fs.readFile(resumeInput), baseline = JSON.parse(bytes);
     const allocation = JSON.parse(await fs.readFile(path.join(runDirectory, 'allocation.json'), 'utf8'));
-    assert.equal(allocation.runId, resumeRun); assert.equal(baseline.fileKey, resumeRun);
+    assert.equal(allocation.runId, resumeRun);
+    assert.equal(allocation.applicationModel, baseline.applicationModel);
+    assert.equal(allocation.storageModel, 'sqlite-campaign-8');
+    assert.equal(baseline.fileKey, allocation.sourceFileKey ?? resumeRun);
     assert.equal(sha256(bytes), allocation.inputDigest); assert.equal(baseline.campaign.name, ARCANE_CAMPAIGN);
-    assert.equal(baseline.applicationModel, 'campaign-spaces-3'); assert.equal(baseline.fileKind, 'RULE_BOUND_CAMPAIGN');
-    assert.equal(baseline.formatVersion, 3); assert.equal(baseline.campaign.eventTail, '14');
-    assert.equal(baseline.domains.type, 'campaign.State'); assert.equal(baseline.domains.characters.length, 1);
-    const character = baseline.domains.characters[0];
-    assert.equal(character.type, 'campaign.Character'); assert.equal(character.history.type, 'character.History');
-    assert.equal(character.history.current.type, 'character.State');
-    const expectedState = typed(character.history.current), expectedRoots = baseline.domains.roots.map(root => {
+    assert.equal(baseline.applicationModel, 'campaign-spaces-6'); assert.equal(baseline.fileKind, 'RULE_BOUND_CAMPAIGN');
+    assert.equal(baseline.formatVersion, 5); assert.equal(baseline.campaign.eventTail, '14');
+    assert.equal(baseline.domains.type, 'campaign.Archive');
+    assert.deepEqual(Object.keys(baseline.domains).sort(), ['material', 'resultDigest', 'roots', 'type', 'volumes']);
+    assert.deepEqual(baseline.domains.volumes, [], 'The 14-root arcane fixture fits one live tail');
+    assert.match(baseline.domains.resultDigest, /^[a-f0-9]{64}$/);
+    const expectedRoots = baseline.domains.roots.map(root => {
       assert.equal(root.type, 'campaign.Root'); return typed(root);
     });
-    const expectedEvents = character.history.events.map(event => eventEvidence(event, true));
-    assert.equal(expectedRoots.length, 14); assert.equal(expectedEvents.length, 11);
-    assert.deepEqual(expectedRoots.flatMap(root => root.characterOperations), expectedEvents.map(event => event.operationId));
-    assert.deepEqual(expectedEvents.map(event => event.kind), ['INITIALIZED', 'SPELLBOOK_INITIALIZED', 'RESOURCE_SPENT',
-      'REST_STARTED', 'TIME_ADVANCED', 'TIME_ADVANCED', 'REST_COMPLETED', 'REST_ENDED', 'REST_STARTED', 'TIME_ADVANCED', 'REST_COMPLETED']);
-    assert.deepEqual(expectedState.characterClass, {moduleKey: 'srd51_characters', ruleType: 'character.class', ruleKey: 'class.wizard'});
-    assert.equal(expectedState.campaignId, baseline.campaign.campaignKey);
-    const slot = expectedState.resources.find(resource => resource.identity.ruleKey === 'resource.wizard.slot1');
-    assert.deepEqual(slot.identity, {moduleKey: 'srd51_characters', ruleType: 'character.resource', ruleKey: 'resource.wizard.slot1'});
-    assert.equal(slot.current, 1); assert.equal(slot.maximum, 2); assert.equal(expectedState.spellbook.lastArcaneRecoveryDay, 0);
-    assert.deepEqual(expectedEvents[6].recoveredSpellSlots, {'1': 1}); assert.deepEqual(expectedEvents[10].recoveredSpellSlots, {});
+    const character = JSON.parse(expectedRoots.find(root => root.kind === 'character-create').after);
+    assert.equal(character.type, 'campaign.Profile');
+    assert.equal(character.name, '研读法师');
     originalSaves = await saveManifest(saveDirectory); report.originalSavesBefore = originalSaves;
     const matchingSavedFiles = [];
     for (const file of originalSaves) {
@@ -249,6 +216,7 @@ async function main() {
       if (isDeepStrictEqual(completePayload(saved), completePayload(baseline))) matchingSavedFiles.push(file.fileKey);
     }
     assert.ok(matchingSavedFiles.length > 0, 'Retained input must match an original complete save payload');
+    if (allocation.sourceFileKey) assert.ok(matchingSavedFiles.includes(allocation.sourceFileKey));
     report.baseline = {runId: resumeRun, campaignId: baseline.campaign.campaignKey, inputBytes: bytes.length,
       inputSha256: sha256(bytes), matchingSavedFiles};
     await fs.writeFile(path.join(output, 'baseline-input.json'), bytes);
@@ -268,12 +236,42 @@ async function main() {
     assert.deepEqual([...recoveredView.storage.saveFiles].sort(), originalSaves.map(file => file.fileKey).sort());
     const recovered = recoveredView.campaign, current = recovered.domain.characters[0];
     assert.equal(recovered.campaignId, baseline.campaign.campaignKey); assert.equal(recovered.name, ARCANE_CAMPAIGN);
-    assert.equal(recovered.history.length, baseline.domains.roots.length);
+    assert.equal(recovered.domain.eventTail, Number(baseline.campaign.eventTail));
+    const recoveredPage = await require('./browser-action.cjs').historyPage(page, recoveredView);
     assert.equal(current.name, character.name); assert.equal(current.kind, character.kind); assert.equal(current.active, character.active);
-    assert.deepEqual(current.state, expectedState); assert.deepEqual(current.history.current, expectedState);
-    assert.deepEqual(recovered.domain.roots, expectedRoots);
-    assert.deepEqual(recovered.domain.space, typed(baseline.domains.space));
-    assert.deepEqual(current.history.events.map(event => eventEvidence(event, false)), expectedEvents);
+    assert.equal(recovered.domain.characters.length, 1);
+    assert.equal(current.id, character.characterId);
+    assert.deepEqual(current.history.current, current.state);
+    assert.deepEqual(recoveredPage.roots, expectedRoots);
+    const clocks = new Map(), placements = new Map();
+    for (const {space} of expectedRoots) {
+      for (const row of space.before.clocks) clocks.delete(row.space.id);
+      for (const row of space.after.clocks) clocks.set(row.space.id, row);
+      for (const row of space.beforePositions) placements.delete(row.characterId);
+      for (const row of space.afterPositions) placements.set(row.characterId, row);
+    }
+    assert.deepEqual(recovered.domain.space, {focus: expectedRoots.at(-1).space.after.focus,
+      clocks: [...clocks.values()], monsters: [], scenes: []});
+    assert.deepEqual(recovered.domain.positions, [...placements.values()]);
+    let restoredState = null;
+    const events = recoveredPage.characters[0].history.events.map((event, i, all) => {
+      assert.equal(event.before, i ? all[i - 1].after.version : null);
+      restoredState = {...restoredState, ...event.after};
+      assert.match(event.requestDigest, /^[a-f0-9]{64}$/);
+      return {operationId: event.operationId, kind: event.command.kind,
+        recoveredSpellSlots: event.command.restInput?.recoveredSpellSlots ?? {}};
+    });
+    assert.deepEqual(restoredState, current.state);
+    assert.equal(expectedRoots.length, 14); assert.equal(events.length, 11);
+    assert.deepEqual(expectedRoots.flatMap(root => root.characterOperations), events.map(event => event.operationId));
+    assert.deepEqual(events.map(event => event.kind), ['INITIALIZED', 'SPELLBOOK_INITIALIZED', 'RESOURCE_SPENT',
+      'REST_STARTED', 'TIME_ADVANCED', 'TIME_ADVANCED', 'REST_COMPLETED', 'REST_ENDED', 'REST_STARTED', 'TIME_ADVANCED', 'REST_COMPLETED']);
+    assert.deepEqual(current.state.characterClass, {moduleKey: 'srd51_characters', ruleType: 'character.class', ruleKey: 'class.wizard'});
+    assert.equal(current.state.campaignId, baseline.campaign.campaignKey);
+    const slot = current.state.resources.find(resource => resource.identity.ruleKey === 'resource.wizard.slot1');
+    assert.deepEqual(slot.identity, {moduleKey: 'srd51_characters', ruleType: 'character.resource', ruleKey: 'resource.wizard.slot1'});
+    assert.equal(slot.current, 1); assert.equal(slot.maximum, 2); assert.equal(current.state.spellbook.lastArcaneRecoveryDay, 0);
+    assert.deepEqual(events[6].recoveredSpellSlots, {'1': 1}); assert.deepEqual(events[10].recoveredSpellSlots, {});
     report.checks.push('Explicit recovery matched the retained input, saved payloads, space facts, Wizard slots and use day, all roots and character events');
     await page.locator('[data-pane="growth"]').click();
     await screenshot('01-recovered-arcane-wide.png', 1440, 1050);
@@ -533,7 +531,20 @@ async function main() {
     assert.match(await form('domain-combat-summary').innerText(), /当前/);
     await form('domain-combat').locator('[name="kind"]').selectOption('END_TURN');
     await action('domain', () => form('domain-combat').getByRole('button', { name: '执行战斗行动', exact: true }).click());
-    const fullHistoryCount = await page.locator('#storage-history > li').count();
+    const fullHistoryCount = Number(await page.locator('#storage-history').getAttribute('data-event-tail'));
+    const logWasOpen = await form('campaign-log-overlay').isVisible();
+    if (!logWasOpen) await form('campaign-log-toggle').click();
+    await waitForLogPage(page);
+    const capacity = form('campaign-capacity');
+    assert.match(await capacity.locator('summary').innerText(), /存档 .* MiB.*已归档.*待归档/);
+    const expanded = await capacity.evaluate(element => element.open);
+    if (!expanded) await capacity.locator('summary').click();
+    assert.match(await capacity.innerText(), /大记录额外原文[\s\S]*大记录额外事件[\s\S]*本卷派生量/);
+    assert.match(await capacity.locator('p').innerText(), /重演原文.*累计派生量.*4 KiB.*16 KiB/);
+    const rootsUsed = await capacity.locator('dl > div').filter({hasText: '战役记录'}).locator('dd').innerText();
+    assert.equal(rootsUsed.split(' / ')[0], fullHistoryCount.toLocaleString('zh-CN'));
+    if (!expanded) await capacity.locator('summary').click();
+    if (!logWasOpen) await form('campaign-log-close').click();
     await screenshot('05-full-campaign-wide.png', 1440, 1050);
     await screenshot('06-full-campaign-mobile.png', 390, 844);
     const fullSave = await endFixture();

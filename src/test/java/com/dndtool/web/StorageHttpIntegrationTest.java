@@ -279,6 +279,35 @@ class StorageHttpIntegrationTest {
             for (String key : List.of("storage", "savedCampaigns", "campaign", "csrf"))
                 assertEquals(state.get(key), replayedState.get(key), key);
             assertEquals(2, campaign().getAsJsonArray("history").size());
+            String historyUrl = "/api/host/storage/history?runId=" + state.getAsJsonObject("storage").get("runId").getAsString()
+                    + "&epoch=" + newEpoch + "&revision=2&before=0&filter=notes";
+            var logPage = get(historyUrl);
+            assertEquals(200, logPage.statusCode(), logPage.body());
+            assertEquals(2, json(logPage).getAsJsonArray("roots").size());
+            assertEquals(0, json(logPage).getAsJsonArray("characters").size());
+            var capacity = json(logPage).getAsJsonObject("capacity");
+            assertEquals(2, capacity.getAsJsonObject("roots").get("used").getAsInt());
+            assertEquals(2, capacity.get("openRoots").getAsInt());
+            assertEquals(0, capacity.get("volumes").getAsInt());
+            assertEquals(16 << 20, capacity.getAsJsonObject("fileBytes").get("limit").getAsInt());
+            var input = capacity.getAsJsonObject("replayBytes");
+            var results = capacity.getAsJsonObject("expandedBytes");
+            assertEquals(4096, input.get("perRoot").getAsLong());
+            assertEquals(16384, results.get("perRoot").getAsLong());
+            assertEquals(0, input.getAsJsonObject("extra").get("used").getAsLong());
+            assertEquals(64 << 20, input.getAsJsonObject("extra").get("limit").getAsLong());
+            assertEquals(256 << 20, results.getAsJsonObject("extra").get("limit").getAsLong());
+            assertEquals(64 << 20, capacity.getAsJsonObject("activeBytes").get("limit").getAsLong());
+            assertEquals(1, json(get(historyUrl.replace("before=0", "before=2"))).getAsJsonArray("roots").size());
+            assertEquals(400, get(historyUrl + "&before=1").statusCode());
+            assertEquals(400, get(historyUrl.replace("before=0", "before=3")).statusCode());
+            assertEquals(400, get(historyUrl.replace("filter=notes", "filter=bad")).statusCode());
+            assertEquals(409, get(historyUrl.replace("revision=2", "revision=1")).statusCode());
+            assertEquals(409, get(historyUrl.replace("epoch=" + newEpoch, "epoch=0")).statusCode());
+            assertEquals(409, get(historyUrl.replace(state.getAsJsonObject("storage").get("runId").getAsString(),
+                    UUID.randomUUID().toString())).statusCode());
+            refresh();
+            assertEquals(replayedState.get("campaign"), campaign());
             var tampered = domainFields("note", object("text", "替换内容"));
             assertEquals(400, postRaw("/api/host/storage/domain", encode(tampered), headers).statusCode());
             var stale = postRaw("/api/host/storage/domain", encode(note), commandHeaders(newEpoch, "0", UUID.randomUUID().toString(), digest));
@@ -453,7 +482,7 @@ class StorageHttpIntegrationTest {
                     400, "INVALID_REQUEST");
             assertOpaqueError(upload("import", file, ruleHeaders("import", fields("fileSha256", "0".repeat(64)),
                     UUID.randomUUID().toString())), 400, "INVALID_REQUEST_DIGEST");
-            for (int version : List.of(1, 2)) {
+            for (int version : List.of(1, 2, 3)) {
                 byte[] unsupported = withFileFormat(file, version);
                 var headers = ruleHeaders("import", fields("fileSha256", CampaignJson.sha256(unsupported)),
                         UUID.randomUUID().toString());
@@ -461,6 +490,27 @@ class StorageHttpIntegrationTest {
                 assertOpaqueError(rejected, 409, "INVALID_FILE");
                 assertTrue(rejected.headers().firstValue("Location").isEmpty());
             }
+            // A manifest alone can prove a minimum overrun. Return only the typed measurement,
+            // before any attempt to inflate these deliberately unreadable payloads.
+            var tooLarge = CampaignJson.read(file);
+            var domains = tooLarge.getAsJsonObject("domains");
+            var volumes = domains.getAsJsonArray("volumes");
+            assertTrue(volumes.isEmpty());
+            for (int i = 1; i <= 4; i++)
+                volumes.add(object("type", "campaign.Volume", "first", i, "last", i, "rawBytes", 17 << 20,
+                        "digest", "a".repeat(64), "checkpoint", "b".repeat(64), "payload", "broken"));
+            tooLarge.getAsJsonObject("campaign").addProperty("eventTail",
+                    Integer.toString(4 + domains.getAsJsonArray("roots").size()));
+            var oversized = sealDocument(tooLarge);
+            var overrun = upload("import", oversized, ruleHeaders("import",
+                    fields("fileSha256", CampaignJson.sha256(oversized)), UUID.randomUUID().toString()));
+            var expected = object("status", "ERROR", "code", "REPLAY_CAPACITY");
+            var excess = object("metric", "EXTRA_INPUT_BYTES");
+            excess.addProperty("required", 4 * ((17 << 20) - 4096));
+            excess.addProperty("limit", 64 << 20);
+            expected.add("capacityExceeded", excess);
+            assertEquals(409, overrun.statusCode(), overrun.body());
+            assertEquals(expected, json(overrun));
             refresh();
             assertEquals(beforeImport, state);
             var importedFile = upload("import", file, correctHeaders);
@@ -504,8 +554,12 @@ class StorageHttpIntegrationTest {
 
     private static byte[] withFileFormat(byte[] file, int version) {
         var document = CampaignJson.read(file);
-        var integrity = document.remove("integrity").getAsJsonObject();
         document.addProperty("formatVersion", version);
+        return sealDocument(document);
+    }
+
+    private static byte[] sealDocument(JsonObject document) {
+        var integrity = document.remove("integrity").getAsJsonObject();
         integrity.addProperty("digest",
                 CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(document)));
         document.add("integrity", integrity);

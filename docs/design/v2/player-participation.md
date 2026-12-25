@@ -19,7 +19,7 @@
 | 接入和恢复 | `PlayerGatewayService` 与 `PlayerServlet`：十分钟邀请、逐人批准、凭据轮换、单写连接、暂停、精确收据、待查证操作关闭及设备恢复。绑定关联当前成员版本；撤销后再启用不复活旧凭据 |
 | 玩家视图与动作 | `PlayerCampaignProjection/PlayerCandidateFactory`：自己的规则/自由卡、明确共享的角色概况、场景和日志，以及共享场景内向本人揭示的规则怪物。服务器生成候选并裁剪战果 |
 | HTTP 边界 | `PlayerBoundaryFilter` 是全局首个 Filter，TLS 入口仅允许玩家固定路径；`HostBoundaryFilter` 不变。当前配置接受明确私有/链路本地/loopback IPv4，HTTPS 固定 8443；IPv6/DNS 地址尚未采用 |
-| 完整文件 | `domains.participation` 与 `roots.actor`、裁定事实随当前完整模型保存并严格校验。旧文件缺少必需字段时拒绝，不补造身份或历史。`core_player_control` 只保存本次运行的安全状态，不进入文件 |
+| 完整文件 | 从 `domains.volumes` 中的历史根和 `domains.roots` 中的未封存根重建参与关系，核对每个根的 `actor` 和裁定，再核对结果摘要。旧文件缺少必需字段时拒绝，不补造身份或历史。`core_player_control` 只保存本次运行的安全状态，不进入文件 |
 
 当前直接候选包含本人回合的攻击动作、近战和短弓射击、单格八方向移动、疾走/撤离/闪避/起身、结束
 回合和专注；本人已知的 Fire Bolt、Sacred Flame，已登记的 Cure Wounds、Bless、Burning Hands，以及当前准确叶子的 PASS、

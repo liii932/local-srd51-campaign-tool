@@ -26,7 +26,7 @@ public record Schema2CharacterRequest(UUID operationId, Schema2PreparationIdenti
         if (command.kind().equals("INITIALIZED")) {
             if (expectedVersion != -1 || !initialAbilities.keySet().equals(Set.copyOf(Schema2CharacterRuntime.ABILITIES)))
                 throw rejected("S2_CHARACTER_REQUEST");
-        } else if (expectedVersion < 0 || !initialAbilities.isEmpty()) throw rejected("S2_CHARACTER_REQUEST");
+        } else if (!Schema2CharacterRuntime.versionFits(expectedVersion, 0) || !initialAbilities.isEmpty()) throw rejected("S2_CHARACTER_REQUEST");
         if (initialAbilities.entrySet().stream().anyMatch(entry -> entry.getKey() == null || entry.getValue() == null
                 || entry.getValue() < 1 || entry.getValue() > 30))
             throw rejected("S2_CHARACTER_REQUEST");

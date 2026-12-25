@@ -23,8 +23,8 @@
   const members = () => (participation().members || []).filter(member => member.active);
   const memberLabel = member => {
     const duplicates = (participation().members || []).filter(value => value.name === member.name);
-    const creation = domain()?.roots.find(root => root.kind === 'member-add' && root.subjectId === member.id);
-    return duplicates.length > 1 && creation ? `${member.name} #${creation.sequence}` : member.name;
+    const creation = domain()?.creationNumbers[member.id];
+    return duplicates.length > 1 && creation ? `${member.name} #${creation}` : member.name;
   };
   const cards = () => [
     ...(hostView?.campaign?.domain?.characters || []).map(card => ({id:card.id,name:card.name,kind:card.kind})),

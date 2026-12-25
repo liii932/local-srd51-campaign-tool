@@ -97,7 +97,7 @@
 | 本地结构模型与计划摘要 | 本地初始化和同版残留核验 |
 | 本地 run、epoch、revision、收据 | 当前实例执行、并发、查证及保存控制 |
 
-原型只支持当前应用声明的模型。旧格式和未知协议在写入前明确拒绝。真实数据保管、应用
+原型读写当前应用模型的格式 5 文件，也可读取该模型的格式 4 文件。其他格式和未知协议在写入前拒绝。真实数据保管、应用
 发布与运行采用按[采用边界](adoption-boundaries.md)及[数据库合同](../../database.md)
 分别处理。具体物理结构、文件协议编号及受支持容量随实际采用和验证确定。
 
@@ -112,8 +112,8 @@
 `Material.restore` 从冻结行重建投影、核对绑定及支持合同，并以完整不可变材料为键共享至多两份
 已核验上下文。[作者指南](../../../rule-packages/srd51-runtime/package-guide.md)、[运行合同](../../storage-vitality-loop.md)
 
-当前应用模型为 `campaign-spaces-3`，本地存储模型为 `sqlite-campaign-3`。完整文件使用
-`RULE_BOUND_CAMPAIGN` format 3，规则绑定、角色和全部空间事实位于完整 `domains` 中，`campaign.eventTail`
+当前应用模型为 `campaign-spaces-6`，本地存储模型为 `sqlite-campaign-8`。完整文件使用
+`RULE_BOUND_CAMPAIGN` format 5，`domains` 保留规则材料、封存卷、未封存根和派生结果摘要，`campaign.eventTail`
 核对该聚合内的根历史。`Schema2PreparationIdentity` 的 `runId/snapshotId` 字段属于稳定业务引用。
 物理 `core_control.run_id`、Host epoch 和本地收据属于本次运行。应用 JSON 声明结构与投影，
 用 `BEGIN IMMEDIATE` 共同提交，并按 P0—P3 发布完整文件。

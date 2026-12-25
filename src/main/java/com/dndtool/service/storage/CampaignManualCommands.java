@@ -43,6 +43,7 @@ public final class CampaignManualCommands {
     public record Result(State state,UUID subjectId,Audit audit) { }
 
     public static Result resolve(State before,String action,JsonObject payload,UUID operation,IntUnaryOperator dice) {
+        CampaignVolumes.requireNextRoot(before);
         return execute(before,parse(action,payload),operation,dice);
     }
     public static String action(Request request) {
@@ -52,11 +53,10 @@ public final class CampaignManualCommands {
             case Check ignored -> "manual-check";
         };
     }
-    private static Result execute(State before,Request request,UUID operation,IntUnaryOperator dice) {
+    static Result execute(State before,Request request,UUID operation,IntUnaryOperator dice) {
         uuid(operation);
-        if(before.roots().size()>=100000)throw new StorageException("CAPACITY","Complete root history is full");
         CampaignSpaceCommands.requireNoPending(before);
-        Work work=new Work(before,operation);Roll roll=null;UUID subject=operation;
+        Work work=new Work(before,operation);UUID subject=operation;
         switch(request) {
             case Create r -> {
                 if(work.cards.size()>=10000)throw new StorageException("CAPACITY","Manual roster is full");
@@ -97,14 +97,21 @@ public final class CampaignManualCommands {
                 checkShape(r);Set<UUID> targets=new HashSet<>();for(Effect e:r.success())if(target(e)!=null)targets.add(target(e));for(Effect e:r.failure())if(target(e)!=null)targets.add(target(e));
                 if(!r.targets().keySet().equals(targets))throw CampaignJson.bad("Complete conditional target versions are required");
                 for(UUID id:targets){work.checkOwner(id);if(work.version(id)!=r.targets().get(id))throw new StorageException("STALE_CHARACTER","Refresh every possible effect target");}
-                Work success=new Work(before,operation);effects(success,r.success(),"success");success.finish(request,null);
-                Work failure=new Work(before,operation);effects(failure,r.failure(),"failure");failure.finish(request,null);
+                // Both branches start from the same facts. Freeze each version increment before drawing.
+                effects(work,r.success(),"success");
+                Result success=work.finish(request,executor.id());
+                Work other=new Work(before,operation);
+                effects(other,r.failure(),"failure");
+                Result failure=other.finish(request,executor.id());
                 int count=r.rollMode().equals("NORMAL")?1:2;List<Integer> draws=new ArrayList<>();for(int i=0;i<count;i++){int d=dice.applyAsInt(20);if(d<1||d>20)throw new IllegalStateException("Invalid server d20");draws.add(d);}
                 int selected=0;if(count==2&&(r.rollMode().equals("ADVANTAGE")?draws.get(1)>draws.get(0):draws.get(1)<draws.get(0)))selected=1;
-                int total=draws.get(selected)+modifier;roll=new Roll(r,draws,selected,modifier,total,total>=r.dc());effects(work,roll.success()?r.success():r.failure(),roll.success()?"success":"failure");subject=executor.id();
+                int total=draws.get(selected)+modifier;
+                Roll roll=new Roll(r,draws,selected,modifier,total,total>=r.dc());
+                Result chosen=roll.success()?success:failure;
+                return new Result(chosen.state(),executor.id(),new Audit(r,chosen.audit().cards(),chosen.audit().items(),roll));
             }
         }
-        Result finished=work.finish(request,roll);return new Result(finished.state(),subject,finished.audit());
+        return work.finish(request,subject);
     }
     private static void checkShape(Check r) {
         if(!catalog().checkKinds().contains(r.checkKind())||!catalog().rollModes().contains(r.rollMode())||r.dc()<0||r.dc()>60||r.success().size()>64||r.failure().size()>64)throw CampaignJson.bad("Unsupported bounded manual check");
@@ -176,18 +183,18 @@ public final class CampaignManualCommands {
             Position destination = CampaignSpaceCommands.adjudicatedPlacement(projected, effect.targetId(), effect.placement());
             positions = CampaignSpaceCommands.replace(positions, destination);
         }
-        Result finish(Request request,Roll roll){
+        Result finish(Request request,UUID subject){
             for(UUID id:touch){ManualCharacter c=cards.get(id);Card v=c.current();cards.put(id,new ManualCharacter(c.initial(),new Card(v.id(),v.name(),v.kind(),v.active(),v.fields(),v.classes(),v.skills(),v.saves(),v.version()+1)));}
             Map<UUID,ManualCharacter> old=new HashMap<>();before.manual().characters().forEach(c->old.put(c.id(),c));List<CardChange> changes=new ArrayList<>();for(var c:cards.values())if(!c.equals(old.get(c.id())))changes.add(new CardChange(old.get(c.id()),c));
             var manual=new CampaignManualData.State(List.copyOf(cards.values()));
             State state=new State(before.material(),before.characters(),before.combats(),before.nodes(),positions,List.copyOf(items.values()),before.roots(),manual,before.participation(),before.space());
-            return new Result(state,operation,new Audit(request,changes,itemChanges,roll));
+            return new Result(state,subject,new Audit(request,changes,itemChanges,null));
         }
     }
 
     private static UUID child(UUID root,String purpose,int ordinal){UUID d=UUID.nameUUIDFromBytes(("campaign-manual/1/"+root+"/"+purpose+"/"+ordinal).getBytes(StandardCharsets.US_ASCII));return new UUID((d.getMostSignificantBits()&~0xf000L)|0x4000L,(d.getLeastSignificantBits()&0x3fffffffffffffffL)|0x8000000000000000L);}
 
-    private static Request parse(String action,JsonObject p){
+    static Request parse(String action,JsonObject p){
         return switch(action){
             case "manual-create"->{fields(p,"name","kind","template");yield new Create(s(p,"name"),s(p,"kind"),s(p,"template"));}
             case "manual-profile"->{fields(p,"characterId","characterVersion","name","kind","active");yield new ProfileEdit(id(p,"characterId"),n(p,"characterVersion"),s(p,"name"),s(p,"kind"),b(p,"active"));}

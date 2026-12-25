@@ -17,7 +17,7 @@
 | 业务执行 | `CampaignDomainCommands` 与无连接 `CampaignDomainEngine`，复用现有纯领域规则；自由卡用独立 DM-managed typed 领域 |
 | 共同事务 | `CampaignStorageService` 持根/目录锁、串行接纳，`BEGIN IMMEDIATE` 一次提交全部聚合/关系投影、根子历史、revision 和接受 |
 | 文档/关系存储 | `CampaignDomainRepository` 写 closed typed TEXT 和关系投影，调用方拥有事务；读取逐行核验，不修复坏索引 |
-| 文件 | `CampaignCodec`、`CampaignDomainCodec/Validation` 保存 `RULE_BOUND_CAMPAIGN` format 3，包含全部空间、唯一安置、焦点和各 pending。打开按文件绑定重建准确组合，活动和同版残留使用冻结规则 |
+| 文件 | `CampaignCodec`、`CampaignDomainCodec/Validation` 保存 `RULE_BOUND_CAMPAIGN` format 5，包含全部空间、唯一安置、焦点和各 pending。打开按文件绑定重建准确组合，活动和同版残留使用冻结规则 |
 | 原 MySQL/来源服务 | 独立维护原 SQL、批准清单、账号、来源安装与接受和内部快照。旧档随匹配的发行物保管。当前代码和交付边界见[依赖清单](#mysql-dependency-inventory) |
 
 ## 当前物理分片与唯一状态 owner
@@ -30,10 +30,10 @@ Java 责任类型，也不要求为每个叶字段保留旧 MySQL 子表。
 |---|---|
 | `core`：core_control/core_storage_module/core_command/core_save/core_player_control | 本地 run、模型、计划、模块、epoch、revision、业务接受、保存和玩家安全控制。Service 与 Repository 协调，技术控制留在工作库 |
 | `rules-runtime`：rules_runtime_material | 完整 production Material；文件 domains.material 同时保留准确成员、最终规则、entries 和完整链 |
-| `characters-runtime`：characters_runtime_character | Character 的名称/类型/active、InitialPlan、完整 History/current；角色 typed 聚合拥有全部成长/HP/生命骰/资源/装备/书籍/休息事实 |
+| `characters-runtime` 的 `characters_runtime_character` 与 `characters_runtime_event` | 角色行保存名称、类型、活动状态、初始计划和当前状态。事件行保存当前卷中的角色增量，历史卷可还原全部更早版本。跨卷核对操作键唯一 |
 | `scenes`：scenes_world/scenes_space/scenes_clock/scenes_placement | 严格世界聚合及场景、时钟和唯一安置的核验投影。文件保存节点、位置、简单物品、焦点及各空间事实 |
-| `combat`：combat_scene | 完整场景/战斗 History/current；含原骰/先攻/轮回合、部署、唯一动作树/窗口、施法/效果/区域、怪物及全部历史依赖 |
-| `history-runtime`：history_runtime_root | 连续战役根、原操作与意图、subject、typed 前后事实、角色子操作和场景因果。文件 `domains.roots` 保存全部根，`campaign.eventTail` 核对数量 |
+| `combat`：combat_scene/combat_event/combat_archive | 当前状态与成员存于场景行。当前卷的活动段逐条存储，卷内封存段按场景和首版号存储，跨段跨卷连续编号。通过根核对操作键全局唯一。历史含原骰/先攻/轮回合、部署、唯一动作树/窗口、施法/效果/区域、怪物及全部历史依赖 |
+| `history-runtime` 的 `history_runtime_head`、`history_runtime_volume`、`history_runtime_root` | 历史头保存尾号与末卷检查点。文件 `domains.volumes` 保留已封存的连续根，`domains.roots` 保存活动尾部，`campaign.eventTail` 核对总量。原修订、意图、前后事实、角色子操作和场景因果随根保存 |
 | `resources`：resources_character | 角色 current 资源准确身份/余额/上限/无限标记的关系投影；生命骰/休息及完整资源历史仍在所属角色聚合 |
 | `equipment`：equipment_instance | 角色装备实例/持有/穿戴/地面 typed 投影，与角色 current/历史逐行核对 |
 | `spellcasting`：spellcasting_book | 角色真实已学/准备/恢复事实投影，不从法术目录补人物状态 |
@@ -87,7 +87,7 @@ Java 责任类型，也不要求为每个叶字段保留旧 MySQL 子表。
 |---|---|
 | `BundledCampaignRules`、`LocalRuleLibrary`、`CampaignRuleSupport` 和 `CampaignDomainData.Material` 使用 `ProductionRuleArtifact`、`Schema2CompositionKernel`、`ProductionSchema2Projection`、`Schema2RulesBinding` 及其规则/条目/来源链类型。`Schema2CompositionKernel` 还使用 `AdvancementValueProfile` 和 `ResourceRecoveryProfile` | 保留与 JDBC 无关的原包读取、规范编码、按顺序组合、冻结材料重建和成员/最终规则/完整链摘要。SQLite 本机接受由 `LocalRuleLibrary` 的独立账本承担 |
 | `CampaignDomainCommands` 和 `CampaignSpaceCommands` 调用 `CampaignDomainEngine`。`CampaignDomainValidation` 将保留事实投影为 `CharacterRecord`，通过领域命令核验历史。引擎使用独立的纯 `Schema2CharacterMaterial`、`Schema2CharacterRequest` 和 `Schema2CombatRequest`，执行 `Schema2*Rules` 并生成和重验请求摘要 | 保留已分离的纯引擎、材料、请求和规则。保持事件命令、历史邻接、前后状态、原骰、类型化事实和请求摘要。MySQL 专属连接、SQL、事务守卫及操作收据随对应适配器退出产品交付 |
-| `CampaignRuleContext.initialPlan` 调用纯 `Schema2InitialCharacterPlanService.prepareMaterial`。独立作者场景入口 `tools/rule-packages/ModuleScenario.java` 也引用 `InitialPlan`。`CampaignDomainCodec` 登记 `initial.Plan`、`initial.InitialPlan`、`preparation-identity`、熟练授予、角色事实和战斗状态/历史记录 | 核对静态调用、独立场景及 codec 的反射登记。类型如需移动，同步当前 format 3 的标签、记录字段、事件与摘要。准备身份继续保留为领域事实，SQLite 的运行身份、epoch 与接受收据由自身控制表管理 |
+| `CampaignRuleContext.initialPlan` 调用纯 `Schema2InitialCharacterPlanService.prepareMaterial`。独立作者场景入口 `tools/rule-packages/ModuleScenario.java` 也引用 `InitialPlan`。`CampaignDomainCodec` 登记 `initial.Plan`、`initial.InitialPlan`、`preparation-identity`、熟练授予、角色事实和战斗状态/历史记录 | 核对静态调用、独立场景及 codec 的反射登记。类型如需移动，同步当前 format 5 的标签、记录字段、事件与摘要。准备身份继续保留为领域事实，SQLite 的运行身份、epoch 与接受收据由自身控制表管理 |
 | `CampaignDomainEngine`、`CampaignManualCommands` 与 `PlayerGatewayService` 等共用 `CharacterNamePolicy` | 保留名称校验的 Unicode、NFC 与控制字符边界 |
 
 制品审计须从源码与构建输出复核领域类型、内部类、codec 登记和独立作者场景的需求。运行验证覆盖标准/自定义组合、历史、同版恢复及完整文件。
@@ -104,7 +104,7 @@ Java 责任类型，也不要求为每个叶字段保留旧 MySQL 子表。
 | schema-2 战斗/动作/效果/怪物叶表 | 完整场景 History 聚合及关系投影，同一角色健康/资源 owner；保留全部已完成/未决事实 |
 | v1 检定/成功失败效果/物品/位置/消息 | `check-effects` 和 `manual-check` 对已支持的生命、物品、位置及消息后果完整预检，按序与根历史同事务提交，并随完整文件保存。旧 MySQL 直接定位和 `effect.set_entity_position` 的业务写入路径已移除。SQLite 的遭遇内直放与检定分支原子定位见[领域接合表](domain-integration.md#支持边界和设计修订) |
 | 永久业务守卫/内部操作 | 当前独占根锁+BEGIN IMMEDIATE，状态/根/接受一次提交；未知显式恢复核库/全部收据，独立 C0/NOT_COMMITTED 方案已替换 |
-| 旧 format 1/内部 format 2 片段 | 按原发行物和离线合同保管。当前 SQLite 工作台仅打开本版 format 3 完整文件 |
+| 旧 format 1/内部 format 2 片段 | 按原发行物和离线合同保管。当前 SQLite 工作台打开格式 5 和同模型格式 4 完整文件 |
 
 ## 按当前合同交付与验收
 

@@ -168,7 +168,7 @@ v2 已安装模组的组合选择、依赖、覆盖与支持资格统一见[模�
 适配器或升级路径。设计记录或发布标记不自动产生永久支持义务。
 
 当前 SQLite 工作台以 WAR 随附的四个准确原包组成默认标准规则，自定义战役使用本机接受的有序成员。
-两条路径保存 `RULE_BOUND_CAMPAIGN` format 3，并在打开时复核准确原包和全部冻结材料。成员和生命周期见
+两条路径保存 `RULE_BOUND_CAMPAIGN` format 5，并在打开时复核准确原包和全部冻结材料。成员和生命周期见
 [运行合同](../storage-vitality-loop.md#有限-schema-2-规则材料)。旧 MySQL `dnd5e2014_srd51_se_v1`
 release 1 的 23 个 canonical format 1 分区及批准摘要仍由[冻结 v1 合同](srd-5.1.md)规定。
 

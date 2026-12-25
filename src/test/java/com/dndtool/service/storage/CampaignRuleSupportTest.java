@@ -303,8 +303,7 @@ class CampaignRuleSupportTest {
         input.addProperty("classKey", "fighter");
         input.addProperty("backgroundKey", "acolyte");
         UUID operation = UUID.randomUUID();
-        var state = new CampaignDomainCommands().apply(empty, "character-create", input, operation, "0".repeat(64),
-                sides -> { throw new AssertionError("Character initialization requested a die"); });
+        var state = new CampaignDomainCommands().apply(empty, "character-create", input, operation, sides -> { throw new AssertionError("Character initialization requested a die"); });
         assertDoesNotThrow(() -> CampaignData.validate(new CampaignData.Snapshot(empty.campaignId(), empty.name(), state)));
 
         var character = state.characters().getFirst();

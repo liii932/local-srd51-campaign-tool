@@ -28,7 +28,7 @@
 
 保留 JSON 声明的严格关系表、键、索引、静态种子及计划核验。角色与场景是事务聚合，复杂状态及历史正文使用明确的封闭类型文档；其全部字段由代码注册的 record 类型与枚举定义，读取拒绝未知类型、未知/缺失字段、重复映射键和非规范数值。输入不能指定 Java 类、表、SQL 或文件路径。关系列承担稳定身份、归属、顺序、版本和索引；正文在独立领域验证后才能成为权威。不能以二进制字段隐藏任意 JSON。
 
-文档不直接赋予旧运行身份执行权。原 prepared 标识只作保留规则/初始事实及因果关联的稳定业务标识；本地运行UUID、安全代次、CAS和HTTP幂等收据由当前私有库重新建立。完整文件保留所有领域当前状态和全部已记录历史，恢复不重掷、重付或重放业务命令。
+文档不直接赋予旧运行身份执行权。原 prepared 标识只作保留规则/初始事实及因果关联的稳定业务标识；本地运行UUID、安全代次、CAS和HTTP幂等收据由当前私有库重新建立。打开文件时，应用按原请求、原修订和原骰核验历史，重建当前状态与未决动作，不重复取骰、扣费或提交旧命令。
 
 <a id="sqlite-retained-capabilities"></a>
 
@@ -49,9 +49,9 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 |---|---|---|---|---|
 | 规则与模块 | 标准四包直接开团。`/api/host/storage/rule-*` 提供原包导入、审阅、下载、准确接受、有序组合预览及操作查证/恢复。`LocalRuleLibrary`、`CampaignRuleSupport`、`CampaignRuleContext` | 本机原包和 SQLite 接受账本。`rules_runtime_material` 保存解释合同、准确有序绑定、规则、条目与字段链 | 新建和完整文件打开按原包重新组合。标准组合核对随附原包，自定义组合核对本机接受。冻结材料供业务、保存与同版残留恢复使用 | 准确内置/外部组合及实际家规差异，缺包、未接受、错误顺序、错绑、坏规则及来源链拒绝。完整规则 DRAFT 发布资格另管 |
 | 战役与生命周期 | `/api/host/storage` 下的 `create`、`open`、`recover`、`save`、`end`、`import`、`download`、`delete`、`discard` | `core_*`、分配/输入/清理材料、受管保存文件，由 `CampaignStorageService` 和 `ManagedCampaignFiles` 协调 | INITIAL/MANUAL/FINAL 共用 Snapshot、严格 codec 和 P0—P3。导入登记完整文件的原 fileKey，打开才建立新运行并核对本机规则。同版残留显式恢复原库 | 初始化与发布中断、提交响应丢失、锁与旧 epoch、旧格式与坏文件、精确放弃和删除，周期 AUTO 待采用 |
-| 规则角色与初始授予 | `character-create`、`character-profile`；`CampaignDomainEngine`、初始授予规则 | `characters_runtime_character` 的 InitialPlan、initial event/current/history；名字、PC/NPC 与活动状态进入根历史 | 标准数组、语言/工具及有限职业授予。创建默认人类来源，标准组合可选择矮人及其山丘亚种，文件保存准确种族、亚种和初始授予，强韧由初始计划与冻结规则派生 | 准确引用、初始来源、活动状态、Unicode、文件初始前缀。种族属性提升、完整背景技能、起始装备整包和任意加入等级待采用 |
+| 规则角色与初始授予 | `character-create`、`character-profile`；`CampaignDomainEngine`、初始授予规则 | `characters_runtime_character` 保存初始计划和当前状态，`characters_runtime_event` 按角色版本保存未封卷事件。名字、PC/NPC 与活动状态进入根历史 | 标准数组、语言/工具及有限职业授予。创建默认人类来源，标准组合可选择矮人及其山丘亚种，文件保存准确种族、亚种和初始授予，强韧由初始计划与冻结规则派生 | 准确引用、初始来源、活动状态、Unicode、文件初始前缀。种族属性提升、完整背景技能、起始装备整包和任意加入等级待采用 |
 | 自由角色卡 | `manual-create`、`manual-profile`、`manual-field`、`manual-class`、`manual-proficiency`；`CampaignManualData/Commands` | `scenes_world` 的自由卡聚合及 `manual_character` 核验投影 | 六属性、HP/AC/速度、十二职业等级、技能/豁免熟练；空白卡及平民、守卫、狼 NPC 模板，保存初始卡、当前卡和每次根历史 | 自由卡承担简易建卡，独立生命值/定额治疗建档入口已退出。自由卡 HP 为 DM 记录值，检定和字段校验由自由卡领域负责 |
-| 成长与职业 | `character-command` 的成长分支、角色成长与法术书规则 | 所属规则角色的职业、子职业、ASI、授予及成长事件 | 所选机制的未来写入结构预建，按真实消费者写初始及前后事实 | 战士 1–6、[游荡者 1–2](../../rules/schema-2-rogue.md)、[生命牧师 1–2](../../rules/schema-2-channel-divinity.md)、法师 1–5 的有限模板，含有限兼职前提及熟练选择。[Extra Attack](../../rules/schema-2-extra-attack.md)由单职业战士 5 级正常成长授予，6 级保持；勇士 3–6 级取得[精通重击](../../rules/schema-2-improved-critical.md)，普通/OA/Ready 近战共用 19/20 重击判定。无消费者专长拒绝取得，多施法职业的共享法术位仍待采用 |
+| 成长与职业 | `character-command` 的成长分支、角色成长与法术书规则 | 所属规则角色的职业、子职业、ASI、授予及成长事件 | 所选机制的未来写入结构预建，按真实消费者写初始及前后事实 | 战士 1–6、[游荡者 1–2](../../rules/schema-2-rogue.md)、[生命牧师 1–2](../../rules/schema-2-channel-divinity.md)、法师 1–5 的有限模板，含有限兼职前提及熟练选择。[Extra Attack](../../rules/schema-2-extra-attack.md)由单职业战士 5 级正常成长授予，6 级保持；勇士 3–6 级取得[精通重击](../../rules/schema-2-improved-critical.md)，普通近战、近战借机攻击、Ready 近战和[短弓射击](../../rules/schema-2-ranged-attacks.md)共用 19/20 重击判定。无消费者专长拒绝取得，多施法职业的共享法术位仍待采用 |
 | 生命领域引导神力 | 二级牧师的两个战斗命令与玩家候选 | 角色持有共享次数及角色 HP，场景持有怪物 HP、每个亡灵的豁免和受驱散状态 | 扣次、动作、逐目标治疗或豁免结果均在同一事务，可从完整文件复核 | [维持生命与驱散亡灵](../../rules/schema-2-channel-divinity.md)及[验证](../../testing.md#channel-divinity-verification) |
 | 防御风格与动作如潮 | 一级建卡选择和二级战斗命令 `ACTION_SURGE` | 角色历史保存实际选择与独立次数，当前回合保存动作余额和使用标记 | 卡面与命中共用穿甲 AC，扣次与增加动作在同一根提交；完整文件保留尚可花用的动作 | 旧候选、迟到重试、两种休息和二级、五级独立攻击序列见[战士特性合同](../../rules/schema-2-fighter-actions.md) |
 | 回气附赠动作 | SQLite `combat-command/SECOND_WIND`；战斗及健康/资源 owner | 一级实际授予；角色资源/HP、战斗命令原骰及两条角色子历史，同根一次提交 | 保存和直接恢复已付成本、实际治疗与原攻击序列；不用新余额或表 | 本人 ACTIVE 回合、单职业 1–6 级、满 HP/耗尽/过期/回滚/准确授予 |
@@ -60,19 +60,19 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 检定与健康 | `character-command`、`check-effects`、`manual-check`。角色基础规则、`CampaignCheckEffects`、`CampaignManualCommands` | 原骰与选骰或被动分数依据、DC、修正、成功状态、效果计划、HP/临时 HP/死亡及版本进入角色与根历史 | 自由卡支持属性、技能、豁免及 MANUAL，分支可按序调整自由卡 HP、授予模板或临时物品、定位并记录消息。DM 按冻结规则执行规则卡的主动或被动属性、技能及工具检定，每个分支可对一个合格规则角色使用冻结健康效果、变更一个已有简单物品的数量、定位并记录消息 | 两分支、目标和版本核对先于检定与任何取骰，选中分支后果和根/子历史共同提交。精确能力差异见下方[支持边界](#支持边界和设计修订) |
 | 地图、场景与焦点 | `node-create`、`node-link`、`position`、`focus-set`、`scene-*`、`space-move`、`travel`；`CampaignSpaceCommands` | `scenes_world` 的世界节点、唯一安置、场景、焦点和各空间钟 | 自建节点与路线取代固定酒馆地图。首次安置、沿路线旅行、逐格移动及进出场使用各自命令。DM 裁定场景允许直接定位已入场的规则角色或自由卡 | 错锚点、占位、版本与焦点代次、后台冻结、源空间计时和跨文件恢复。三维区域及跨空间被动因果待采用 |
 | 击昏与停战交接 | `combat-command`、玩家候选与主持工作台 | 攻击保存原伤害及攻击者选择，生命与装备由原实例持有，场景持有出口、抵达及撤出事实 | 待选择可恢复，退场交接到世界地点；停战冻结当时每个实例的格位、状态及物品 | [规则与验收](../../rules/schema-2-combat.md#combat-handoff) |
-| 战斗与动作 | `combat-command`、`CampaignDomainEngine`、`Schema2CombatRules` | `combat_scene` 保存场景当前事实和历史，`actions_frame` 为核验投影，角色 HP 和资源归角色 | 完整保存开场分组和原骰、逐人受惊、先攻、回合、攻击、移动、OA、Ready、窗口、父子帧与继续点 | 受惊者在首个本人回合结束后恢复反应，保存重开保留这一边界。窗口可在支付前后恢复，原骰和支付各一次，跨角色后果共同提交。[遭遇开场](../../rules/schema-2-combat.md#encounter-opening) |
+| 战斗与动作 | `combat-command`、`CampaignDomainEngine`、`Schema2CombatRules`、`Schema2CombatCapacity` | `combat_scene` 保存场景当前事实和成员，`combat_event` 保存活动段，`combat_archive` 保存当前卷内已封存的局部段，`actions_frame` 为核验投影，角色 HP 和资源归角色 | 完整保存开场分组和原骰、逐人受惊、先攻、回合、攻击、移动、OA、Ready、窗口、父子帧与继续点 | 受惊者在首个本人回合结束后恢复反应，保存重开保留这一边界。窗口可在支付前后恢复，原骰和支付各一次，跨角色后果共同提交。[遭遇开场](../../rules/schema-2-combat.md#encounter-opening) |
 | 倒地姿态与爬行 | `combat-command/DROP_PRONE/MOVE/EXPLORATION_MOVE/STAND_UP/READY_MOVE`；战斗、探索与动作继续 owner | 场景以 `Combatant.prone` 计算起身和爬行，按半尺记录战斗花费，并保留逐格路径和探索速度预检。怪物姿态与战役空间聚合在同一事务内同步 | 完整文件保留姿态、已走前缀、反应支付及未决继续点。主动卧倒、起身与爬行为 B 类应用能力 | [有限倒地合同](../../rules/schema-2-prone.md)；ACTIVE/Ready 爬行及失能停止保持；探索卧倒零耗时，爬行按当前速度限额，移动/起身各六秒并保留旧战斗预算，逐格区域与末尾到期同事务；战斗交接/END 重开不清姿态，活着的倒地规则角色起身前不能离场。怪物姿态随实例转移，可在规则场景起身。战斗推倒由[近战控制](../../rules/schema-2-melee-control.md)产生 |
 | 施法与法术书 | 角色 `character-command` 法术书/准备/恢复；场景 `combat-command` 施法/反应 | 法术书归角色、`spellcasting_book` 投影；施法尝试、成本、目标和原骰归场景动作历史 | 两项零环与五项有环法术共用动作流，并按各自规则支付成本 | [已知戏法](../../rules/schema-2-cantrips.md)支持法师 Fire Bolt 与牧师 Sacred Flame。有环法术支持生命领域 Bless/Cure Wounds、单职业法师 Shield/Counterspell/Burning Hands。二级塑能学派在一环燃烧之手上可以保护至多两名其他可见生物。其余法师有环目录法术限学习/准备元数据，施放请求拒绝 |
 | 持续效果与环境 | 场景专注、环境、探索/战斗交接 | 场景效果、专注持有、压制、期限及历史；`effects_instance` 核验投影 | 保存 SHADOWED、已结束但仍被引用的实例及继续义务 | 专注、到期、独立压制原因、恢复后无重复贡献或结束回调。抗魔区域是 DM 家规，Antimagic Field 法术待采用 |
 | 怪物与共享伤害 | `monster-create`、空间转移、场景吐息/充能/休息 | 战役怪物身份、HP、姿态与动作额度由空间聚合保管，场景保存结算前后事实与共享伤害批次 | 共享原骰、目标证明、逐目标豁免和伤害包、已消费动作及休息保留 | 已掷未 APPLY 保存恢复；多目标 HP/专注同根提交。地狱犬的[啮咬](../../rules/schema-2-monster-attacks.md)共用普通/反应攻击流程，分别保留穿刺和火焰原骰，吐息保留共享火焰骰。狼啮咬保留真实力量豁免、命中后裁定及怪物转场姿态 |
-| 历史、消息与重试 | 所有命令及 `note`；`CampaignDomainValidation` 和各领域历史验证 | `history_runtime_root` 连续根、角色和场景完整子事件；`core_command` 保存运行本地接受收据 | 按原请求与保留骰序列纯核对各历史前缀；文件保存全部根和子事实，直接装载现状 | `note` 承接 v1 记录说明用途，同键同意图返回原事实。错版本、异意图、坏邻接、孤儿和重排拒绝 |
+| 历史、消息与重试 | 所有命令及 `note`；`CampaignDomainValidation` 和各领域历史验证 | `history_runtime_head` 核对尾号和最近检查点，`history_runtime_volume` 与 `history_runtime_root` 合成连续根，`core_command` 保存运行本地接受收据 | 按原请求与保留骰序列纯核对各历史前缀；文件保留原根、原骰和结果摘要，重演还原子事实。工作台按原序号分页 | `note` 承接 v1 记录说明用途，同键同意图返回原事实。错版本、异意图、坏邻接、孤儿和重排拒绝 |
 | 玩家参与 | `/api/host/storage/players/*`、可选 HTTPS `/player` 和 `/api/player/*`。`PlayerServlet`、`HostPlayerServlet`、`PlayerBoundaryFilter` | `participation_state` 和参与关系投影，`Root.actor` 归因，`CampaignAdjudicationCommands` 保存规则卡属性检定的有界裁定，`core_player_control` 保存私有授权 | 完整文件保留成员、控制、共享、许可和业务归因。原库显式恢复并重新开放后可凭有效设备绑定换新会话，显式领用写连接。文件重开须再批准设备 | 逐人裁剪/候选、实际操作者、暂停/撤权、单写、原收据查证和 TLS 隔离。自由卡可分配和查看，直接操作待采用。HTTPS 默认关闭，真实 LAN 设备信任单独验收 |
 
 所有实际表、约束、索引和静态 seed 位于
 [`campaign-schema.json`](../../../src/main/resources/storage/campaign-schema.json)。模块闭包不按
 当前角色职业、当前非空表或当前效果状态裁剪。当前唯一 `runtime` 结构计划预建上述能力的全部
-未来写入足迹。建局使用完整战役模型 `campaign-spaces-3` 与 `sqlite-campaign-3`，便携文件使用
-`RULE_BOUND_CAMPAIGN` format 3。
+未来写入足迹。建局使用完整战役模型 `campaign-spaces-6` 与 `sqlite-campaign-8`，便携文件使用
+`RULE_BOUND_CAMPAIGN` format 5。
 
 应用交付五个规则 ZIP 作为导入候选，标准与家规组合各含四个准确成员。两者按序共用
 `srd51_runtime@18`、`srd51_characters@20`、`srd51_magic@24`，第四个成员分别为
@@ -121,7 +121,7 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 简化角色、NPC、熟练、普通检定与事件记录 | 自由卡承接可编辑 PC/NPC、平民/守卫/狼、十二职业等级和技能/豁免熟练，保留普通、优势、劣势的服务端 d20 语义。`manual-check` 承接属性、技能、豁免和 MANUAL，`note` 承接不掷骰的消息记录。应用封闭命令负责授权和校验，旧模组事件模板关系随其执行器退出。 |
 | 检定分支的健康调整、物品授予、消息 | 自由卡分支承接这三类功能。HP 整数调整限自由卡，物品可授予符合焦点、场景归属和版本条件的自由卡或规则卡。规则卡使用 `check-effects` 的冻结健康效果、已有物品数量和消息。规则卡的豁免由实际机制执行，固定修正的 MANUAL 及分支新建物品目前只在自由卡检定提供。两种检定各自验证两分支并提交完整因果记录。 |
 | 固定酒馆节点、简易遭遇、直接定位与 `effect.set_entity_position` | DM 裁定场景承接简易遭遇，用户创建的节点与连边取代固定酒馆预设。现有 `position` 只安置尚未安置的角色到焦点世界节点，旅行、进出场和步进各有独立命令。遭遇内直接定位和两类检定分支定位由同一个 SQLite 安置领域负责。 |
-| 按旧 MySQL 存档创建和恢复战役 | 当前由 format 3 完整文件与同版工作库残留承担。旧 MySQL 存档入口和旧文件格式退出本版产品，真实历史资料按[数据库说明](../../database.md)保管。 |
+| 按旧 MySQL 存档创建和恢复战役 | 当前由 format 5 完整文件与同版工作库残留承担。同模型格式 4 文件可重开，旧 MySQL 存档入口退出本版产品，真实历史资料按[数据库说明](../../database.md)保管。 |
 
 规则战斗沿各自动作流和未决反应约束更新位置。DM 的直接定位和检定分支定位均要求焦点裁定场景，
 保留位置前后值及版本，不推进空间时钟或消耗普通移动。玩家按服务端候选授权。

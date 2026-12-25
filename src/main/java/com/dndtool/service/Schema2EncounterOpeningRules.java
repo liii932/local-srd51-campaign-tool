@@ -92,7 +92,7 @@ final class Schema2EncounterOpeningRules {
         Set<UUID> checkIds = new HashSet<>();
         for (ObservationCheck check : battle.observation().checks()) checkIds.add(check.operationId());
         int hiders = input.stealthGroups().stream().mapToInt(group -> group.members().size()).sum();
-        if (checkIds.size() + hiders > Schema2CombatHistory.MAX_EVENTS) throw invalid("S2_OBSERVATION_LIMIT");
+        if (checkIds.size() + hiders > Schema2ObservationRules.MAX_CHECKS) throw invalid("S2_OBSERVATION_LIMIT");
         for (OpeningGroup group : input.stealthGroups()) {
             int side = requireMember(actors, group.rollSource()).side();
             List<StealthMember> members = new ArrayList<>();

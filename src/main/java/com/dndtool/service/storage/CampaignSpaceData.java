@@ -63,9 +63,34 @@ public final class CampaignSpaceData {
         public Scene scene(UUID id) { return scenes.stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow(() -> CampaignJson.bad("Unknown scene")); }
         public Clock clock(Ref ref) { return clocks.stream().filter(c -> c.space().equals(ref)).findFirst().orElseThrow(() -> CampaignJson.bad("Unknown space clock")); }
     }
-    /** Complete spatial prefix proof is retained with the root; it never contains executable callbacks. */
-    public record Audit(State before, State after, List<CampaignDomainData.Position> beforePositions,
+    /** Focus is always explicit. Each collection contains only the changed side of a transition. */
+    public record Changes(Focus focus, List<Scene> scenes, List<Clock> clocks, List<Monster> monsters) {
+        public Changes {
+            Objects.requireNonNull(focus);
+            scenes = List.copyOf(scenes);
+            clocks = List.copyOf(clocks);
+            monsters = List.copyOf(monsters);
+        }
+        private static Changes between(State side, State other) {
+            return new Changes(side.focus(), difference(side.scenes(), other.scenes()),
+                    difference(side.clocks(), other.clocks()), difference(side.monsters(), other.monsters()));
+        }
+    }
+
+    private static <T> List<T> difference(List<T> side, List<T> other) {
+        if (side.equals(other)) return List.of();
+        var unchanged = new HashSet<>(other);
+        return side.stream().filter(row -> !unchanged.contains(row)).toList();
+    }
+
+    public record Audit(Changes before, Changes after, List<CampaignDomainData.Position> beforePositions,
                         List<CampaignDomainData.Position> afterPositions, String request) {
+        public static Audit between(State before, State after, List<CampaignDomainData.Position> from,
+                List<CampaignDomainData.Position> to, String request) {
+            return new Audit(Changes.between(before, after), Changes.between(after, before),
+                    difference(from, to), difference(to, from), request);
+        }
+
         public Audit {
             Objects.requireNonNull(before); Objects.requireNonNull(after);
             beforePositions = List.copyOf(beforePositions); afterPositions = List.copyOf(afterPositions);
@@ -77,5 +102,5 @@ public final class CampaignSpaceData {
     public record Die(int sides, int value) {
         public Die { if (sides < 2 || sides > 1000 || value < 1 || value > sides) throw CampaignJson.bad("Invalid retained root die"); }
     }
-    private static void uuid(UUID id) { if (id == null) throw CampaignJson.bad("Missing spatial identity"); CampaignJson.uuid(id.toString()); }
+    private static void uuid(UUID id) { CampaignJson.requireUuid(id); }
 }

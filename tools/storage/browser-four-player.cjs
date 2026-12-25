@@ -115,7 +115,7 @@ function tableFor(host, players, store) {
       assert.equal(body.receipt.state, 'ACCEPTED');
       assert.equal(body.receipt.requestId, requestId);
       await page.waitForFunction(() => sessionStorage.getItem('dnd.player.pending') === null);
-      await waitForHistoryCount(host, (await hostState()).campaign.domain.roots.length);
+      await waitForHistoryCount(host, (await hostState()).campaign.domain.eventTail);
       return body.receipt;
     } finally { page.off('request', onRequest); }
   }
@@ -155,11 +155,11 @@ function tableFor(host, players, store) {
       await page.locator('#player-receipt').filter({hasText: '行动已完成'}).waitFor();
       const after = (await hostState()).campaign;
       assert.equal(after.revision, before.revision + 1);
-      assert.equal(after.domain.roots.length, before.domain.roots.length + 1);
+      assert.equal(after.domain.eventTail, before.domain.eventTail + 1);
       assert.equal(commands.length, 1);
-      await waitForHistoryCount(host, after.domain.roots.length);
+      await waitForHistoryCount(host, after.domain.eventTail);
       Object.assign(receiptRecovery, {player: role, commandPosts: commands.length, recoveredOriginal: true,
-        newRoots: after.domain.roots.length - before.domain.roots.length, revisionDelta: after.revision - before.revision});
+        newRoots: after.domain.eventTail - before.domain.eventTail, revisionDelta: after.revision - before.revision});
       return receipt;
     } finally {
       page.off('request', onRequest);
@@ -213,7 +213,7 @@ async function restoreAndReact(table, fixture, window) {
   const receipt = await playerCommand('fighter', /^借机攻击/);
   const decided = (await hostState()).campaign.domain;
   const decision = decided.roots.at(-1);
-  assert.equal(decided.roots.length, beforeAttack.roots.length + 1);
+  assert.equal(decided.eventTail, beforeAttack.eventTail + 1);
   assert.equal(decision.actor.memberId, fixture.members.fighter);
   assert.equal(decision.actor.characterId, fixture.characters.fighter);
   let hit = receipt.attackResult;
@@ -235,7 +235,7 @@ async function restoreAndReact(table, fixture, window) {
   await host.locator('[data-pane="combat"]').click();
   const continued = await hostAction('domain', () => host.getByRole('button', {name: '继续结算行动', exact: true}).click());
   const end = continued.campaign.domain, complete = movement(end);
-  assert.equal(end.roots.length, afterAttack.roots.length + 1);
+  assert.equal(end.eventTail, afterAttack.eventTail + 1);
   assert.equal(end.roots.at(-1).actor.kind, 'DM');
   assert.deepEqual(complete.attacks, flow.attacks);
   assert.equal(complete.status, 'COMPLETED');

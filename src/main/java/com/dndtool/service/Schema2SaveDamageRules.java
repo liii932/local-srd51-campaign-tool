@@ -37,7 +37,7 @@ final class Schema2SaveDamageRules {
             if(!c.breathInput().action().rule().equals(monster.monster()))throw invalid("S2_MONSTER_ACTION_UNSUPPORTED");
             Schema2MonsterRules.action(roster,c.breathInput().action());
             if(monster.actionUses().stream().noneMatch(u->u.action().equals(c.breathInput().action())&&u.available()))throw invalid("S2_MONSTER_RECHARGE_UNAVAILABLE");
-            if(b.flows().size()>=Schema2CombatRules.MAX_FLOWS||b.version()>=Schema2CombatRules.MAX_FACTS-2)throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
+            if(b.flows().size()>=Schema2CombatRules.MAX_FLOWS||!Schema2CombatHistory.versionFits(b.version(), 2))throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
             batch=new SaveDamageBatch(key(b.combatId(),"preflight-batch"),key(b.combatId(),"preflight-frame"),c.actorId(),c.breathInput().action(),b.combatId(),b.turnNumber(),targets(roster,b,c.actorId(),c.breathInput().direction(),b.version()),BatchStatus.ROLLED,null,List.of(),List.of(),List.of());
         } else {
             if(c.breathInput()!=null||b.activeFlow()==null||!b.activeFlow().flowKey().equals(c.flowKey())||!Objects.equals(b.activeFlow().leafFrameKey(),c.leafKey()))throw invalid("ACTION_FLOW_TARGET_MISMATCH");
@@ -63,7 +63,7 @@ final class Schema2SaveDamageRules {
     static TargetSetProof prepareSpellArea(Map<UUID,Context> roster,Battle b,UUID caster,int direction,Set<UUID> knownPositions) {
         if(b.status()!=Status.ACTIVE)throw invalid("S2_SPELL_AREA_SCENE");
         if(b.environmentZones().stream().anyMatch(z->z.endedOperationId()==null))throw invalid("S2_SPELL_AREA_ANTIMAGIC_UNSUPPORTED");
-        if(b.saveDamageBatches().size()>=128||b.activeFlow()==null&&b.version()>=Schema2CombatRules.MAX_FACTS-4
+        if(b.saveDamageBatches().size()>=128||b.activeFlow()==null&&!Schema2CombatHistory.versionFits(b.version(), 4)
                 ||b.activeFlow()!=null&&b.activeFlow().frames().size()>=1024)throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
         TargetSetProof proof=targets(roster,b,caster,direction,b.version());
         prepareNestedObjectBoundary(roster,b,caster);

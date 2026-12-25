@@ -204,7 +204,7 @@ phase, ordinal)`，一次边只消费一次；保存、重新求值、请求重�
 
 ## 当前采用范围
 
-SQLite `campaign-spaces-3` 以 `CampaignSpaceData` 维护锚点、焦点、空间时钟和稳定怪物事实（身份、HP、死亡、姿态及动作额度），
+SQLite `campaign-spaces-6` 以 `CampaignSpaceData` 维护锚点、焦点、空间时钟和稳定怪物事实（身份、HP、死亡、姿态及动作额度），
 以 `CampaignDomainData.Position` 保存唯一安置。`CampaignSpaceCommands` 核验焦点代次、落位、
 有向路线、目标占位及适用的交接义务，并在同一根提交安置、时钟和场景变更。
 [空间命令](../../../src/main/java/com/dndtool/service/storage/CampaignSpaceCommands.java)
@@ -237,9 +237,10 @@ DM 可在执行焦点内的裁定场景直接定位已入场且活动的 PC/NPC�
 动作按 `SCENE_FOCUS_REQUIRED`、`RULE_SCENE_OWNER_REQUIRED` 或 `ACTION_FLOW_BUSY` 处理。
 [工作台与请求字段](../../storage-vitality-loop.md)
 
-`RULE_BOUND_CAMPAIGN` format 3 保存所有空间当前事实和完整历史。校验用保留的原请求、
-骰子边数与结果纯核对每个已提交前缀及空间审计。直接装载已核验事实，不消耗实时随机性，
-不执行任何待继续后缀。
+`RULE_BOUND_CAMPAIGN` format 5 保存每条根的完整请求和前后焦点，场景、时钟、怪物与安置只写变动行。
+校验按冻结材料、原请求、骰子边数与结果重新生成根，核对变化前后的每一行。主持人停战回顾按前缀
+还原当时的位置和怪物状态。离场线索从当前安置倒推至离场前，包括当次没有移动的怪物。
+恢复不消耗实时随机性，也不执行任何待继续后缀。
 
 验收入口为 `CampaignSpacesIntegrationTest`、`CampaignSpaceTimeBoundaryTest`、
 `CampaignMonsterSpaceIntegrationTest`、`CampaignDomainsCombatIntegrationTest` 与

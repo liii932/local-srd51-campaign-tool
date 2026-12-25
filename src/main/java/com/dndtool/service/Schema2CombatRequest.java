@@ -33,8 +33,8 @@ public record Schema2CombatRequest(UUID operationId, UUID combatId, UUID campaig
             uuid(member.identity().runId()); uuid(member.identity().snapshotId());
             if (!ids.add(member.characterId())) throw rejected("S2_COMBAT_REQUEST");
         }
-        if (!ids.equals(expectedCharacterVersions.keySet()) || expectedCharacterVersions.values().stream().anyMatch(v->v==null||v<0||v>=Schema2CharacterRuntime.MAX_EVENTS)
-                || (command.kind()==Kind.START || command.kind()==Kind.OPEN_SCENE ? expectedVersion!=-1 : expectedVersion<0)) throw rejected("S2_COMBAT_REQUEST");
+        if (!ids.equals(expectedCharacterVersions.keySet()) || expectedCharacterVersions.values().stream().anyMatch(v->v == null || !Schema2CharacterRuntime.versionFits(v, 0))
+                || (command.kind()==Kind.START || command.kind()==Kind.OPEN_SCENE ? expectedVersion != -1 : !Schema2CombatHistory.versionFits(expectedVersion, 0))) throw rejected("S2_COMBAT_REQUEST");
         expectedCharacterVersions = Map.copyOf(expectedCharacterVersions);
     }
     public String digest() { return fingerprint(this); }

@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
 /** Strict portable JSON, shared by the finite codec and allocation markers. */
 public final class CampaignJson {
     public static final int MAX_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_DEPTH = 32;
+    static final int MAX_NODES = 1_000_000;
     private static final Pattern NONNEGATIVE_INTEGER = Pattern.compile("0|[1-9][0-9]*");
     private static final Pattern UUID_V4 = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     private CampaignJson() { }
@@ -34,8 +36,22 @@ public final class CampaignJson {
         }
     }
 
+    /** Read one top-level object from a bounded prefix for scheduling only. This is never validation. */
+    static JsonObject peekObject(byte[] prefix, String field) throws IOException {
+        try (var reader = new JsonReader(new StringReader(new String(prefix, StandardCharsets.UTF_8)))) {
+            reader.setStrictness(Strictness.STRICT);
+            reader.beginObject();
+            while (reader.hasNext()) {
+                if (reader.nextName().equals(field))
+                    return readValue(reader, 1, new int[1]).getAsJsonObject();
+                reader.skipValue();
+            }
+            throw bad("Missing header");
+        }
+    }
+
     private static JsonElement readValue(JsonReader r, int depth, int[] nodes) throws IOException {
-        if (depth > 32 || ++nodes[0] > 1_000_000) throw bad("JSON nesting or node budget exceeded");
+        count(depth, nodes);
         return switch (r.peek()) {
             case BEGIN_OBJECT -> {
                 r.beginObject(); JsonObject o = new JsonObject();
@@ -65,7 +81,43 @@ public final class CampaignJson {
     }
 
     public static byte[] canonical(JsonElement value) {
-        StringBuilder b = new StringBuilder(); append(b, value);
+        return canonical(value, null);
+    }
+
+    /** Local to one encoder of immutable facts. Only this writer can populate a fragment.
+     * Reuse still charges the original subtree's byte length, node count and nesting depth. */
+    static final class Fragments {
+        private static final int MAX_CHARACTERS = 1 << 20;
+        private record Fragment(String text, int nodes, int depth) { }
+        private final Map<JsonElement, Fragment> entries = new IdentityHashMap<>();
+        private StringBuilder buffer = new StringBuilder();
+        private int characters;
+
+        void retain(JsonElement element) { entries.put(element, null); }
+        boolean full() { return characters >= MAX_CHARACTERS || entries.size() >= 1024; }
+        byte[] encode(JsonElement element) { return canonical(element, this); }
+        void clear() {
+            entries.clear();
+            characters = 0;
+            if (buffer.capacity() > MAX_CHARACTERS) buffer = new StringBuilder();
+        }
+
+        private void capture(JsonElement value, int start, int nodes, int depth) {
+            int length = buffer.length() - start;
+            if (length > MAX_CHARACTERS - characters) {
+                // Discard the backing tree along with the fragments before the next event.
+                characters = MAX_CHARACTERS;
+                return;
+            }
+            characters += length;
+            entries.put(value, new Fragment(buffer.substring(start), nodes, depth));
+        }
+    }
+
+    private static byte[] canonical(JsonElement value, Fragments fragments) {
+        StringBuilder b = fragments == null ? new StringBuilder() : fragments.buffer;
+        b.setLength(0);
+        append(b, value, 0, new int[1], fragments);
         byte[] bytes = b.toString().getBytes(StandardCharsets.UTF_8);
         requireByteBudget(bytes.length);
         return bytes;
@@ -98,30 +150,74 @@ public final class CampaignJson {
         return primitive.toString().getBytes(StandardCharsets.UTF_8).length;
     }
 
-    private static void append(StringBuilder b, JsonElement value) {
-        if (value.isJsonNull()) { b.append("null"); return; }
+    private static void count(int depth, int[] nodes) {
+        if (depth > MAX_DEPTH || ++nodes[0] > MAX_NODES) throw bad("JSON nesting or node budget exceeded");
+    }
+
+    static int countNodes(JsonElement value, int depth) {
+        int[] nodes = new int[1];
+        countNodes(value, depth, nodes);
+        return nodes[0];
+    }
+    private static void countNodes(JsonElement value, int depth, int[] nodes) {
+        count(depth, nodes);
         if (value.isJsonObject()) {
-            b.append('{'); boolean first = true;
-            for (String key : new TreeSet<>(value.getAsJsonObject().keySet())) {
-                if (!first) b.append(','); first = false; string(b, key); b.append(':'); append(b, value.getAsJsonObject().get(key));
+            for (var field : value.getAsJsonObject().entrySet()) countNodes(field.getValue(), depth + 1, nodes);
+        } else if (value.isJsonArray()) {
+            for (var child : value.getAsJsonArray()) countNodes(child, depth + 1, nodes);
+        }
+    }
+
+    private static int append(StringBuilder b, JsonElement value, int depth, int[] nodes, Fragments fragments) {
+        int start = b.length(), prior = nodes[0];
+        boolean retained = fragments != null && fragments.entries.containsKey(value);
+        if (retained) {
+            var saved = fragments.entries.get(value);
+            if (saved != null) {
+                nodes[0] += saved.nodes() - 1;
+                count(depth + saved.depth(), nodes);
+                b.append(saved.text());
+                return depth + saved.depth();
+            }
+        }
+        count(depth, nodes);
+        int deepest = depth;
+        if (value.isJsonNull()) { b.append("null"); return depth; }
+        if (value.isJsonObject()) {
+            var object = value.getAsJsonObject();
+            String[] keys = object.keySet().toArray(String[]::new);
+            Arrays.sort(keys);
+            b.append('{');
+            for (int i = 0; i < keys.length; i++) {
+                if (i > 0) b.append(',');
+                string(b, keys[i]);
+                b.append(':');
+                deepest = Math.max(deepest, append(b, object.get(keys[i]), depth + 1, nodes, fragments));
             }
             b.append('}');
         } else if (value.isJsonArray()) {
             b.append('['); boolean first = true;
             for (JsonElement element : value.getAsJsonArray()) {
-                if (!first) b.append(','); first = false; append(b, element);
+                if (!first) b.append(',');
+                first = false;
+                deepest = Math.max(deepest, append(b, element, depth + 1, nodes, fragments));
             }
             b.append(']');
         } else {
             JsonPrimitive p = value.getAsJsonPrimitive();
             if (p.isString()) string(b, p.getAsString()); else b.append(p);
         }
+        if (retained && !fragments.full()) fragments.capture(value, start, nodes[0] - prior, deepest - depth);
+        return deepest;
     }
 
     private static void string(StringBuilder b, String s) {
         validString(s); b.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i); if (escaped(c)) b.append('\\'); b.append(c);
+        if (s.indexOf('"') < 0 && s.indexOf('\\') < 0) b.append(s);
+        else for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (escaped(c)) b.append('\\');
+            b.append(c);
         }
         b.append('"');
     }
@@ -161,13 +257,21 @@ public final class CampaignJson {
         if (!NONNEGATIVE_INTEGER.matcher(s).matches()) throw bad("Expected canonical nonnegative integer: " + key);
         try { return Long.parseLong(s); } catch (NumberFormatException e) { throw bad("Integer overflow: " + key); }
     }
-    public static void protocol(JsonObject o, String key, int expected) {
+    public static int protocol(JsonObject o, String key, int... supported) {
         JsonElement e = o.get(key);
-        if (e == null || !e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber() || !e.toString().equals(Integer.toString(expected))) throw bad("Unsupported protocol: " + key);
+        if (e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) {
+            String token = e.getAsString();
+            for (int version : supported) if (token.equals(Integer.toString(version))) return version;
+        }
+        throw bad("Unsupported protocol: " + key);
     }
     public static String uuid(String value) {
         if (value == null || !UUID_V4.matcher(value).matches()) throw bad("Expected canonical UUIDv4");
         return value;
+    }
+    static UUID requireUuid(UUID id) {
+        if (id == null || id.version() != 4 || id.variant() != 2) throw bad("Expected canonical UUIDv4");
+        return id;
     }
     public static String name(String value) {
         if (value == null) throw bad("Name is required");

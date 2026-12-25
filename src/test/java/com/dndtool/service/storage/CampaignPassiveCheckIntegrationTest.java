@@ -68,15 +68,13 @@ class CampaignPassiveCheckIntegrationTest {
 
             var complete = saveEndAndOpen(service, accepted, after.snapshot());
             assertTrue(dice.isEmpty());
-            var file = CampaignJson.read(complete);
+            var file = CampaignArchiveFixture.expand(complete);
             var events = file.getAsJsonObject("domains").getAsJsonArray("characters").get(0).getAsJsonObject()
                     .getAsJsonObject("history").getAsJsonArray("events");
             var altered = events.asList().getLast().getAsJsonObject().getAsJsonObject("checkResult");
             altered.addProperty("passiveBaseScore", Integer.toString(base + 1));
             altered.addProperty("total", Integer.toString(base + adjustment + 5));
-            var integrity = file.remove("integrity").getAsJsonObject();
-            integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-            file.add("integrity", integrity);
+            CampaignArchiveFixture.seal(file);
             assertCode("INVALID_FILE", () -> new CampaignCodec().decode(CampaignJson.canonical(file)));
 
             var reopened = service.accessSnapshot();

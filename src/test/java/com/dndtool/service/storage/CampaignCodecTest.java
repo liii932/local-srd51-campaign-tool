@@ -10,6 +10,56 @@ import static org.junit.jupiter.api.Assertions.*;
 class CampaignCodecTest {
     private final CampaignCodec codec = new CampaignCodec();
 
+    @Test void typedIdsAndExternalTextBothRequireCanonicalVersionFour() {
+        var id = UUID.fromString("deadbeef-1234-4678-9abc-123456789abc");
+        assertEquals(id.toString(), CampaignDomainCodec.toJson(id).getAsString());
+        assertThrows(StorageException.class, () -> CampaignJson.uuid(id.toString().toUpperCase(Locale.ROOT)));
+        for (var invalid : List.of("deadbeef-1234-3678-9abc-123456789abc", "deadbeef-1234-4678-cabc-123456789abc")) {
+            assertThrows(StorageException.class, () -> CampaignJson.uuid(invalid));
+            assertThrows(StorageException.class, () -> CampaignDomainCodec.toJson(UUID.fromString(invalid)));
+        }
+    }
+
+    @Test void anOversizedImmutableFragmentCannotRemainInTheNextEvent() {
+        var fragments = new CampaignJson.Fragments();
+        var branch = new JsonArray();
+        branch.add("桥".repeat(1 << 20));
+        fragments.retain(branch);
+        assertArrayEquals(CampaignJson.canonical(branch), fragments.encode(branch));
+        assertTrue(fragments.full());
+        fragments.clear();
+        assertFalse(fragments.full());
+        var shortEvent = new JsonPrimitive("短");
+        assertArrayEquals(CampaignJson.canonical(shortEvent), fragments.encode(shortEvent));
+    }
+
+    @Test void repeatedCanonicalSubtreesStillCountEveryOccurrenceAtItsActualDepth() {
+        var fragments = new CampaignJson.Fragments();
+        var branch = new JsonArray();
+        branch.add("山谷 🗺 \\\"印记");
+        fragments.retain(branch);
+        assertArrayEquals(CampaignJson.canonical(branch), fragments.encode(branch));
+        JsonElement nested = branch;
+        for (int i = 0; i < 31; i++) {
+            var outer = new JsonArray();
+            outer.add(nested);
+            nested = outer;
+        }
+        assertArrayEquals(CampaignJson.canonical(nested), fragments.encode(nested));
+        var tooDeep = new JsonArray();
+        tooDeep.add(nested);
+        assertThrows(StorageException.class, () -> fragments.encode(tooDeep));
+
+        var row = new JsonArray();
+        for (int i = 0; i < 999; i++) row.add(false);
+        fragments.retain(row);
+        var many = new JsonArray();
+        for (int i = 0; i < 999; i++) many.add(row);
+        assertArrayEquals(CampaignJson.canonical(many), fragments.encode(many));
+        many.add(row);
+        assertThrows(StorageException.class, () -> fragments.encode(many));
+    }
+
     @Test void canonicalPortableProjectionHasAnIndependentKnownFieldVectorAndRoundTripsAllFacts() {
         byte[] bytes = CampaignLifecycleFixture.fileBytes();
         assertEquals(new Document(CampaignLifecycleFixture.FILE, CampaignLifecycleFixture.snapshot()), codec.decode(bytes));
@@ -17,6 +67,32 @@ class CampaignCodecTest {
         assertEquals(Set.of("applicationModel", "campaign", "domains", "fileKey", "fileKind", "formatVersion", "integrity"), o.keySet());
         assertEquals("RULE_BOUND_CAMPAIGN", o.get("fileKind").getAsString());
         assertEquals("{\"a\":\"测试\",\"b\":\"quote\\\"slash\\\\\"}", new String(CampaignJson.canonical(JsonParser.parseString("{\"b\":\"quote\\\"slash\\\\\",\"a\":\"测试\"}")), StandardCharsets.UTF_8));
+    }
+
+    @Test void reopenedRevisionsRemainDistinctAndResignedRevisionGapsAreRejected() {
+        var original = CampaignLifecycleFixture.snapshot();
+        var input = new JsonObject();
+        input.addProperty("text", "新运行");
+        var commands = new CampaignDomainCommands();
+        var state = commands.bind(original, "note", input, UUID.randomUUID(), 0,
+                sides -> { throw new AssertionError("Unexpected die"); }, null).execute();
+        var reopened = new Snapshot(original.campaignId(), original.name(), state);
+        var continued = CampaignVerifiedPrefixTest.note(reopened, "继续");
+        var file = codec.encode(new Document(CampaignLifecycleFixture.FILE, continued));
+        assertEquals(List.of(0L, 1L, 0L, 1L), codec.decode(file).snapshot().history().stream()
+                .map(CampaignDomainData.Root::revision).toList());
+        var changed = CampaignJson.read(file);
+        var domains = changed.getAsJsonObject("domains");
+        assertEquals(Set.of("type", "material", "volumes", "roots", "resultDigest"), domains.keySet());
+        var last = domains.getAsJsonArray("roots").asList().getLast().getAsJsonObject();
+        var root = continued.history().getLast();
+        var request = CampaignJson.read(root.space().request().getBytes(StandardCharsets.UTF_8));
+        last.addProperty("revision", "2");
+        last.addProperty("intent", CampaignDomainCommands.domainIntent(2, root.kind(), request, root.actor()));
+        var failure = assertThrows(StorageException.class, () -> codec.decode(CampaignArchiveFixture.seal(changed)));
+        assertEquals("INVALID_FILE", failure.code());
+        assertEquals("Discontinuous run revision", failure.getCause().getMessage());
+        assertEquals(continued, codec.decode(file).snapshot());
     }
 
     @Test void commandBudgetMatchesCompleteArchiveWithNewAndRetainedFacts() {
@@ -27,8 +103,7 @@ class CampaignCodecTest {
         JsonObject input = new JsonObject();
         input.addProperty("text", before.name());
         var domains = new CampaignDomainCommands().apply(before, "note", input,
-                UUID.fromString("00000000-0000-4000-8000-000000000006"), "c".repeat(64),
-                sides -> { throw new AssertionError("Note does not roll"); });
+                UUID.fromString("00000000-0000-4000-8000-000000000006"), sides -> { throw new AssertionError("Note does not roll"); });
         Snapshot after = new Snapshot(before.campaignId(), before.name(), domains);
         assertSame(before.history().getFirst(), after.history().getFirst());
         byte[] bytes = codec.encode(new Document(CampaignLifecycleFixture.FILE, after));
@@ -45,6 +120,8 @@ class CampaignCodecTest {
         Snapshot altered = new Snapshot(original.campaignId(), original.name(),
                 CampaignDomainCodec.fromJson(domains, CampaignDomainData.State.class));
         assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> codec.validateFileBudget(altered)).code());
+        assertEquals("INVALID_FILE", assertThrows(StorageException.class,
+                () -> codec.validateFileBudget(altered, original, new CampaignDomainCommands())).code());
     }
 
     @Test void canonicalSizeAcceptsExactLimitAndCountsAnAdditionalUtf8CodePoint() {
@@ -69,7 +146,7 @@ class CampaignCodecTest {
         wrongHistory.getAsJsonObject("domains").getAsJsonArray("roots").get(1).getAsJsonObject().addProperty("sequence", "3");
         resign(wrongHistory);
         assertThrows(StorageException.class, () -> codec.decode(CampaignJson.canonical(wrongHistory)));
-        JsonObject wrongHp = CampaignJson.read(CampaignLifecycleFixture.fileBytes());
+        JsonObject wrongHp = CampaignArchiveFixture.expand(CampaignLifecycleFixture.fileBytes());
         var fields = wrongHp.getAsJsonObject("domains").getAsJsonObject("manual").getAsJsonArray("characters")
                 .get(0).getAsJsonObject().getAsJsonObject("current").getAsJsonArray("fields");
         fields.asList().stream().map(JsonElement::getAsJsonArray)
@@ -118,10 +195,9 @@ class CampaignCodecTest {
         input.addProperty("classKey", "fighter");
         input.addProperty("backgroundKey", "custom_artisan");
         var domains = new CampaignDomainCommands().apply(empty, "character-create", input,
-                UUID.fromString("00000000-0000-4000-8000-000000000005"), "a".repeat(64),
-                sides -> { throw new AssertionError("Character creation does not roll"); });
+                UUID.fromString("00000000-0000-4000-8000-000000000005"), sides -> { throw new AssertionError("Character creation does not roll"); });
         var snapshot = new Snapshot(empty.campaignId(), empty.name(), domains);
-        return CampaignJson.read(codec.encode(new Document(CampaignLifecycleFixture.FILE, snapshot)));
+        return CampaignArchiveFixture.expand(codec.encode(new Document(CampaignLifecycleFixture.FILE, snapshot)));
     }
 
     @Test void codePointsNfcAndBusinessIntegerGrammarAreStrict() {
@@ -132,6 +208,6 @@ class CampaignCodecTest {
         assertThrows(StorageException.class, () -> codec.decode(CampaignJson.canonical(changed)));
     }
     private static void resign(JsonObject root) {
-        root.remove("integrity"); JsonObject integrity = new JsonObject(); integrity.addProperty("algorithm", "SHA-256"); integrity.addProperty("canonicalVersion", 1); integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(root))); root.add("integrity", integrity);
+        CampaignArchiveFixture.seal(root);
     }
 }

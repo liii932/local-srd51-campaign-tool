@@ -85,9 +85,11 @@ async function main() {
     const action = monsterForm.locator('[name=attackAction]');
     await action.selectOption(await action.locator('option').filter({hasText: '短弓'}).getAttribute('value'));
     await monsterForm.locator('[name=targetId]').selectOption(fighter.id);
+    const beforeAttack = history().current;
     const {event, record} = await combat('MONSTER_ATTACK', () => submit(monsterForm));
     assert.equal(event.command.monsterAttackInput.action.entryKey, 'shortbow');
-    assert.equal(event.before.combatants.find(actor => actor.characterId === fighter.id).dodging, true);
+    assert.equal(event.before, beforeAttack.version);
+    assert.equal(beforeAttack.combatants.find(actor => actor.characterId === fighter.id).dodging, true);
     const attack = event.resolution.after.flows.at(-1).attacks.at(-1);
     assert.deepEqual([attack.status, attack.actorId, attack.targetId], ['RESOLVED', goblin.id, fighter.id]);
     assert.deepEqual([attack.advantage, attack.disadvantage, attack.targetSeesAttacker], [false, true, true]);

@@ -137,6 +137,7 @@ async function main() {
     for (const id of ['storage-save', 'storage-end', 'dm-command-line', 'domain-combat-controls', 'domain-combat-map'])
       assert.ok(await form(id).evaluate(element => !!element.closest('[inert]')), id);
     assert.deepEqual(await dimensions(), original, 'Opening the log must preserve the underlying scroll geometry');
+    await require('./browser-action.cjs').waitForLogPage(page);
     assert.ok((await form('storage-history').innerText()).length > 0);
     const history = form('storage-history');
     assert.equal(await history.getAttribute('role'), 'list');

@@ -10,9 +10,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class CampaignSelectedSchemaTest {
     @Test void currentRuntimePlanCreatesTheFullFutureWriteFootprint() throws Exception {
         var plan = StorageSchemaCatalog.bundled().plan(Set.of("runtime"));
-        assertTrue(plan.tableNames().containsAll(Set.of("rules_runtime_material", "characters_runtime_character",
-                "scenes_world", "scenes_space", "scenes_clock", "scenes_placement", "combat_scene", "history_runtime_root",
-                "resources_character", "equipment_instance", "spellcasting_book", "actions_frame", "effects_instance",
+        assertTrue(plan.tableNames().containsAll(Set.of("rules_runtime_material", "characters_runtime_character", "characters_runtime_event",
+                "scenes_world", "scenes_space", "scenes_clock", "scenes_placement", "combat_scene", "combat_archive", "combat_event", "history_runtime_root", "history_runtime_volume",
+                "history_runtime_head", "resources_character", "equipment_instance", "spellcasting_book", "actions_frame", "effects_instance",
                 "monsters_campaign", "monsters_instance", "manual_character", "runtime_profile")));
         assertFalse(plan.tableNames().contains("health_healing"));
         assertFalse(plan.tableNames().contains("characters_character"));

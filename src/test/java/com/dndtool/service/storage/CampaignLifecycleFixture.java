@@ -36,10 +36,10 @@ final class CampaignLifecycleFixture {
         Snapshot empty = CampaignRuleFixtures.snapshot(CAMPAIGN, "测试");
         var commands = new CampaignDomainCommands();
         var created = commands.apply(empty, "manual-create", cardInput("角色"),
-                UUID.fromString("00000000-0000-4000-8000-000000000002"), "a".repeat(64), CampaignLifecycleFixture::unexpectedDie);
+                UUID.fromString("00000000-0000-4000-8000-000000000002"), CampaignLifecycleFixture::unexpectedDie);
         String character = created.manual().characters().getFirst().id().toString();
         var edited = commands.apply(new Snapshot(CAMPAIGN, empty.name(), created), "manual-field", hpInput(character, 0, 8),
-                UUID.fromString("00000000-0000-4000-8000-000000000004"), "b".repeat(64), CampaignLifecycleFixture::unexpectedDie);
+                UUID.fromString("00000000-0000-4000-8000-000000000004"), CampaignLifecycleFixture::unexpectedDie);
         return new Snapshot(CAMPAIGN, empty.name(), edited);
     }
 

@@ -24,8 +24,7 @@ class CampaignDomainRootValidationTest {
         JsonObject start = object("combatId", scene.toString(), "combatVersion", Long.toString(battle.version()));
         start.add("command", CampaignDomainCodec.toJson(Schema2CombatState.Command.reenter(null, List.of())));
         assertThrows(RuntimeException.class, () -> new CampaignDomainCommands().apply(before, "combat-command",
-                CampaignSpaceFixtures.focused(before.domains(), start), UUID.randomUUID(), "0".repeat(64),
-                sides -> { throw new AssertionError("Empty roster reached RNG"); }));
+                CampaignSpaceFixtures.focused(before.domains(), start), UUID.randomUUID(), sides -> { throw new AssertionError("Empty roster reached RNG"); }));
         assertEquals(before, f.snapshot);
     }
     @Test void nodeCreationCannotPrelinkAndLinkCannotRenameDeleteOrUseFutureNodes() {
@@ -74,7 +73,7 @@ class CampaignDomainRootValidationTest {
         f.place(f.world("营地"), id);
         int firstCheck = f.snapshot.domains().roots().size();
         for(int i=0;i<2;i++){var c=f.snapshot.domains().characters().getFirst();JsonObject p=object("characterId",id.toString(),"characterVersion",Long.toString(c.history().current().version()));p.add("command",CampaignDomainCodec.toJson(new Command("CHECK_RESOLVED",null,0,null,null,null,GrowthChoices.EMPTY,null,new CheckInput(CampaignRuleFixtures.rules().rule("adventure.check","check.srd2014"),"ABILITY","ability.strength",null,0,false,false,"DM确认检定。"))));f.apply("character-command",p);}
-        var state=f.snapshot.domains();List<Root> roots=new ArrayList<>(state.roots());Root first=roots.get(firstCheck),last=roots.removeLast();List<UUID> children=new ArrayList<>(first.characterOperations());children.addAll(last.characterOperations());roots.set(firstCheck,new Root(first.sequence(),first.operationId(),first.kind(),first.subjectId(),first.intent(),first.before(),first.after(),children,null,first.actor(),first.space(),first.rolls()));
+        var state=f.snapshot.domains();List<Root> roots=new ArrayList<>(state.roots());Root first=roots.get(firstCheck),last=roots.removeLast();List<UUID> children=new ArrayList<>(first.characterOperations());children.addAll(last.characterOperations());roots.set(firstCheck,new Root(first.sequence(),first.revision(),first.operationId(),first.kind(),first.subjectId(),first.intent(),first.before(),first.after(),children,null,first.actor(),first.space(),first.rolls()));
         assertThrows(StorageException.class,()->CampaignData.validate(snapshot(f.snapshot.campaignId(),new State(state.material(),state.characters(),state.combats(),state.nodes(),state.positions(),state.items(),roots,state.manual(),state.participation(),state.space()))));
     }
     @Test void sameSpaceTimeCannotBeSplitBetweenRootsEvenWhenTheFinalClocksMatch() {
@@ -85,13 +84,13 @@ class CampaignDomainRootValidationTest {
         JsonObject input=object("characterId",a.toString(),"characterVersion",Long.toString(character.history().current().version()));
         input.add("command",CampaignDomainCodec.toJson(new Command("TIME_ADVANCED",null,0,null,null,null,GrowthChoices.EMPTY,new RestInput(null,"NONE",10,0,Map.of()))));f.apply("character-command",input);f.apply("note",object("text","后续备注"));
         var state=f.snapshot.domains();List<Root> roots=new ArrayList<>(state.roots());Root time=roots.get(timeIndex),note=roots.get(timeIndex+1);UUID continuation=time.characterOperations().stream().filter(id->!id.equals(time.operationId())).findFirst().orElseThrow();
-        roots.set(timeIndex,new Root(time.sequence(),time.operationId(),time.kind(),time.subjectId(),time.intent(),"","",List.of(time.operationId()),null,time.actor(),time.space(),time.rolls()));
-        roots.set(timeIndex+1,new Root(note.sequence(),continuation,"character-command",b,note.intent(),"","",List.of(continuation),null,CampaignParticipationData.Actor.dm(b,null),note.space(),note.rolls()));
+        roots.set(timeIndex,new Root(time.sequence(),time.revision(),time.operationId(),time.kind(),time.subjectId(),time.intent(),"","",List.of(time.operationId()),null,time.actor(),time.space(),time.rolls()));
+        roots.set(timeIndex+1,new Root(note.sequence(),note.revision(),continuation,"character-command",b,note.intent(),"","",List.of(continuation),null,CampaignParticipationData.Actor.dm(b,null),note.space(),note.rolls()));
         assertThrows(StorageException.class,()->CampaignData.validate(snapshot(f.snapshot.campaignId(),new State(state.material(),state.characters(),state.combats(),state.nodes(),state.positions(),state.items(),roots,state.manual(),state.participation(),state.space()))));
     }
     private static final class Fixture {
         CampaignData.Snapshot snapshot=snapshot(UUID.randomUUID().toString(),State.initial(BundledCampaignRules.projection()));
-        void apply(String action,JsonObject input){State state=new CampaignDomainCommands().apply(snapshot,action,CampaignSpaceFixtures.focused(snapshot.domains(),input),UUID.randomUUID(),"0".repeat(64),sides->10);snapshot=CampaignData.validate(snapshot(snapshot.campaignId(),state));}
+        void apply(String action,JsonObject input){State state=new CampaignDomainCommands().apply(snapshot,action,CampaignSpaceFixtures.focused(snapshot.domains(),input),UUID.randomUUID(),sides->10);snapshot=CampaignData.validate(snapshot(snapshot.campaignId(),state));}
         UUID node(String name){apply("node-create",object("name",name));return snapshot.domains().nodes().stream().filter(n->n.name().equals(name)).findFirst().orElseThrow().id();}
         void focus(UUID world) { apply("focus-set", CampaignSpaceFixtures.target(CampaignSpaceData.Ref.world(world))); }
         UUID world(String name) { UUID id = node(name); focus(id); return id; }
@@ -100,9 +99,9 @@ class CampaignDomainRootValidationTest {
         }
         UUID rich(String name){apply("character-create",object("name",name,"kind","PC","classKey","fighter","backgroundKey","acolyte"));return snapshot.domains().characters().stream().filter(c->c.name().equals(name)).findFirst().orElseThrow().id();}
         Node nodeValue(UUID id){return snapshot.domains().nodes().stream().filter(n->n.id().equals(id)).findFirst().orElseThrow();}
-        CampaignData.Snapshot replaceLast(Object after,List<Node> nodes,List<Item> items){var state=snapshot.domains();List<Root> roots=new ArrayList<>(state.roots());Root old=roots.getLast();roots.set(roots.size()-1,new Root(old.sequence(),old.operationId(),old.kind(),old.subjectId(),old.intent(),old.before(),CampaignDomainCodec.text(after),old.characterOperations(),old.combatId(),old.actor(),old.space(),old.rolls()));return snapshot(snapshot.campaignId(),new State(state.material(),state.characters(),state.combats(),nodes,state.positions(),items,roots,state.manual(),state.participation(),state.space()));}
+        CampaignData.Snapshot replaceLast(Object after,List<Node> nodes,List<Item> items){var state=snapshot.domains();List<Root> roots=new ArrayList<>(state.roots());Root old=roots.getLast();roots.set(roots.size()-1,new Root(old.sequence(),old.revision(),old.operationId(),old.kind(),old.subjectId(),old.intent(),old.before(),CampaignDomainCodec.text(after),old.characterOperations(),old.combatId(),old.actor(),old.space(),old.rolls()));return snapshot(snapshot.campaignId(),new State(state.material(),state.characters(),state.combats(),nodes,state.positions(),items,roots,state.manual(),state.participation(),state.space()));}
     }
-    private static CampaignData.Snapshot reorder(CampaignData.Snapshot source,int a,int b){var state=source.domains();List<Root> roots=new ArrayList<>(state.roots());Collections.swap(roots,a,b);for(int i=0;i<roots.size();i++){Root r=roots.get(i);roots.set(i,new Root(i+1L,r.operationId(),r.kind(),r.subjectId(),r.intent(),r.before(),r.after(),r.characterOperations(),r.combatId(),r.actor(),r.space(),r.rolls()));}return snapshot(source.campaignId(),new State(state.material(),state.characters(),state.combats(),state.nodes(),state.positions(),state.items(),roots,state.manual(),state.participation(),state.space()));}
+    private static CampaignData.Snapshot reorder(CampaignData.Snapshot source,int a,int b){var state=source.domains();List<Root> roots=new ArrayList<>(state.roots());Collections.swap(roots,a,b);for(int i=0;i<roots.size();i++){Root r=roots.get(i);roots.set(i,new Root(i+1L,i,r.operationId(),r.kind(),r.subjectId(),r.intent(),r.before(),r.after(),r.characterOperations(),r.combatId(),r.actor(),r.space(),r.rolls()));}return snapshot(source.campaignId(),new State(state.material(),state.characters(),state.combats(),state.nodes(),state.positions(),state.items(),roots,state.manual(),state.participation(),state.space()));}
     private static CampaignData.Snapshot snapshot(String id,State state){return new CampaignData.Snapshot(id,"根历史",state);}
     private static JsonObject object(String...pairs){JsonObject o=new JsonObject();for(int i=0;i<pairs.length;i+=2)o.addProperty(pairs[i],pairs[i+1]);return o;}
 }

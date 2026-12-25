@@ -40,6 +40,111 @@ class CampaignDomainEngineTest {
         assertEquals(3, record.history().events().size());
     }
 
+    @Test void preparedCheckKeepsActualDiceAndNeverTrustsAForkWithTheSameIds() {
+        Fixture f = new Fixture();
+        var pc = f.characters.getFirst();
+        var check = check("ABILITY", "ability.strength", null, 12, true, false);
+        UUID operation = UUID.randomUUID();
+        var plan = f.engine.prepareCheck(f.material, pc.initial(), pc.history(), check, operation);
+        var expected = new ArrayDeque<>(List.of(4, 17));
+        History rolled = plan.resolve(sides -> {
+            assertEquals(20, sides);
+            return expected.removeFirst();
+        });
+        assertTrue(expected.isEmpty());
+        assertEquals(1, plan.minimum().events().getLast().checkResult().selectedD20());
+        assertEquals(17, rolled.events().getLast().checkResult().selectedD20());
+        assertEquals(plan.minimum().current(), rolled.current());
+        var replay = List.of(4, 17).iterator();
+        assertEquals(rolled, new CampaignDomainEngine().executeCharacter(f.material, pc.initial(), pc.history(),
+                check, operation, sides -> replay.next()));
+
+        // The last event, operation IDs and current state are unchanged. Only an earlier digest differs.
+        var forged = new ArrayList<>(rolled.events());
+        var first = forged.getFirst();
+        forged.set(0, new Event(first.operationId(), "0".repeat(64), first.command(), first.hitDieRoll(),
+                first.before(), first.after(), first.checkResult(), first.healthResult()));
+        assertThrows(IllegalArgumentException.class, () -> f.engine.executeCharacter(f.material, pc.initial(),
+                new History(rolled.current(), forged), check, UUID.randomUUID(), NO_DICE));
+        assertThrows(IllegalArgumentException.class, () -> f.engine.validateCharacter(f.material, pc.initial(),
+                new History(pc.history().current(), rolled.events())));
+        f.engine.validateCharacter(f.material, pc.initial(), rolled);
+    }
+
+    @Test void verifiedCharactersRewindCapacityAndOperationIdsAcrossForks() {
+        var f = new Fixture();
+        var pc = f.characters.getFirst();
+        var base = pc.history();
+        var check = check("ABILITY", "ability.strength", null, 12, false, false);
+        for (int i = 0; i < 265; i++)
+            base = f.engine.executeCharacter(f.material, pc.initial(), base, check, UUID.randomUUID(), sides -> 11);
+        var original = base;
+        var forkId = UUID.randomUUID();
+        var left = f.engine.executeCharacter(f.material, pc.initial(), original, check, forkId, sides -> 6);
+        f.engine.validateCharacter(f.material, pc.initial(), left);
+        var right = f.engine.executeCharacter(f.material, pc.initial(), original, check, forkId, sides -> 15);
+        f.engine.validateCharacter(f.material, pc.initial(), right);
+        assertNotEquals(left.events().getLast(), right.events().getLast());
+        assertEquals(original.remainingRows() - 2, right.remainingRows());
+        assertEquals(new History(right.current(), new ArrayList<>(right.events())).remainingRows(), right.remainingRows());
+        var forged = new ArrayList<>(right.events());
+        var tail = forged.removeLast();
+        forged.add(new Event(tail.operationId(), "0".repeat(64), tail.command(), tail.hitDieRoll(),
+                tail.before(), tail.after(), tail.checkResult(), tail.healthResult()));
+        assertThrows(IllegalArgumentException.class, () -> f.engine.validateCharacter(f.material,
+                pc.initial(), new History(right.current(), forged)));
+        f.engine.validateCharacter(f.material, pc.initial(), left);
+        assertEquals("S2_CHARACTER_OPERATION_CONFLICT", assertThrows(IllegalArgumentException.class, () ->
+                f.engine.executeCharacter(f.material, pc.initial(), left, check, forkId, NO_DICE)).getMessage());
+        f.engine.validateCharacter(f.material, pc.initial(), original);
+        Schema2CharacterRuntime.validate(right);
+    }
+
+    @Test void sceneIndexDropsOnlyTheUnsharedSuffixAndNeverPublishesAFailedExtension() {
+        var f = new Fixture();
+        f.start();
+        f.command(Schema2CombatState.Command.action(Kind.END_COMBAT, f.a), NO_DICE);
+        var prefix = f.combat;
+        var child = prefix.events().getLast().characterOperations().getFirst();
+        var verifier = new Schema2CombatHistory.Verifier();
+        verifier.verify(prefix);
+        f.command(Schema2CombatState.Command.advanceTime(f.a, 6), NO_DICE);
+        var next = f.combat;
+        var event = next.events().getLast();
+        verifier.verify(next);
+        assertTrue(verifier.contains(next, event.operationId()));
+        verifier.verify(prefix);
+        assertFalse(verifier.contains(prefix, event.operationId()));
+        assertTrue(verifier.contains(prefix, child));
+        var forged = new Schema2CombatHistory.Event(child, event.requestDigest(), event.command(),
+                event.dependencies(), event.characterOperations(), event.before(), event.resolution());
+        var malformed = new Schema2CombatHistory.History(next.current(), next.members(),
+                HistorySequence.append(prefix.events(), forged));
+        assertThrows(Schema2RuntimeFactsException.class, () -> verifier.verify(malformed));
+        verifier.verify(next);
+        assertThrows(Schema2RuntimeFactsException.class, () -> verifier.verify(
+                new Schema2CombatHistory.History(prefix.current(), next.members(), next.events())));
+        verifier.verify(prefix);
+        verifier.verify(next);
+        assertTrue(verifier.contains(next, event.characterOperations().getLast()));
+        assertEquals("S2_COMBAT_OPERATION_CONFLICT", assertThrows(IllegalArgumentException.class, () ->
+                f.engine.executeScene(f.material, f.characters, next, f.campaign, f.combatId, f.sceneSecond,
+                        child, Schema2CombatState.Command.advanceTime(f.a, 6), NO_DICE)).getMessage());
+    }
+
+    @Test void deterministicSpaceTimeUsesTheCheckedResultAndAdvancesEachMemberOnce() {
+        Fixture f = new Fixture();
+        var command = CampaignDomainEngine.spaceTimeCommand(f.characters.getFirst().history().current(), 5);
+        var step = f.engine.prepareSpaceCharacter(f.material, f.characters, f.a, command, UUID.randomUUID(), Set.of(), null);
+        var result = step.resolve(NO_DICE);
+        assertSame(step.minimum(), result);
+        for (var character : result) {
+            assertEquals(4, character.history().events().size());
+            assertEquals(5, character.history().current().rest().minute());
+            new CampaignDomainEngine().validateCharacter(f.material, character.initial(), character.history());
+        }
+    }
+
     @Test void pendingOpportunityHistoryContinuesOnceWithoutRolling() {
         Fixture f = new Fixture(); f.start();
         f.command(Schema2CombatState.Command.move(f.a, List.of(new Position(0, 1))), NO_DICE);
@@ -63,30 +168,68 @@ class CampaignDomainEngineTest {
         assertThrows(IllegalArgumentException.class, () -> f.command(continuation, NO_DICE));
     }
 
-    @Test void reentryReservesTheExactEventSuffixForEndingCombatAndClosingTheScene() {
+    @Test void reentryAndClosureCanSpanArchiveSegmentsWithoutReusingVersions() {
         Fixture f = new Fixture();
         f.start();
         f.command(Schema2CombatState.Command.action(Kind.END_COMBAT, f.a), NO_DICE);
         var edit = Schema2CombatState.Command.setObservationCell(new ObservationCellInput(new Position(0, 0), true, false, Cover.NONE));
-        int lastReentryPrefix = Schema2CombatHistory.MAX_EVENTS - 4;
-        while (f.combat.events().size() < lastReentryPrefix) f.command(edit, NO_DICE);
-
-        var validPrefix = f.combat;
-        f.command(edit, NO_DICE);
-        var tooLong = f.combat;
-        var reenter = Schema2CombatState.Command.reenter(f.a, List.of(f.a, f.b));
-        var rejected = assertThrows(IllegalArgumentException.class, () -> f.command(reenter, NO_DICE));
-        assertEquals("S2_COMBAT_CAPACITY", rejected.getMessage());
-        assertEquals(tooLong, f.combat);
-
-        f.combat = validPrefix;
-        f.command(reenter, sides -> 10);
+        for (int i = 0; i < 300; i++) f.command(edit, NO_DICE);
+        var prefix = f.combat;
+        f.command(Schema2CombatState.Command.reenter(f.a, List.of(f.a, f.b)), sides -> 10);
         f.command(Schema2CombatState.Command.action(Kind.END_COMBAT, f.a), NO_DICE);
         f.command(Schema2CombatState.Command.sceneRoster(List.of(), List.of()), NO_DICE);
         f.characters = List.of();
         f.command(Schema2CombatState.Command.action(Kind.CLOSE_SCENE, null), NO_DICE);
         assertEquals(Status.ENDED, f.combat.current().status());
-        assertEquals(Schema2CombatHistory.MAX_EVENTS, f.combat.events().size());
+        assertEquals(prefix.current().version() + 4, f.combat.current().version());
+        assertEquals(prefix.events(), f.combat.events().subList(0, prefix.events().size()));
+        Schema2CombatHistory.validate(f.combat);
+        assertTrue(Schema2CombatHistory.versionFits(32_767, 1));
+        assertFalse(Schema2CombatHistory.versionFits(Schema2CombatHistory.MAX_EVENTS - 1, 1));
+        assertFalse(Schema2CombatHistory.versionFits(Long.MAX_VALUE, 0));
+        assertThrows(Schema2RuntimeFactsException.class, () ->
+                Schema2CombatHistory.checkReservedCapacity(prefix, prefix.current(), 1, 64, 64));
+    }
+
+    @Test void ceasefireCanUseTheLastClockSlotAndSceneOnlyEditsNeedNoCharacterSlots() {
+        var f = new Fixture();
+        f.start();
+        var pc = f.characters.getFirst();
+        var history = pc.history();
+        var check = check("ABILITY", "ability.strength", null, 12, false, false);
+        long clockCost = Schema2CharacterRuntime.CLOCK_ROWS;
+        history = CampaignRuleFixtures.fillCheckHistory(f.material, pc.initial(), history, check, clockCost);
+        f.characters = List.of(new CharacterRecord(pc.name(), pc.kind(), pc.initial(), history), f.characters.getLast());
+        f.command(Schema2CombatState.Command.action(Kind.CONFIRM_CEASEFIRE, null), NO_DICE);
+        var full = f.characters.getFirst().history();
+        assertEquals(clockCost, history.remainingRows() - full.remainingRows());
+        assertTrue(full.events().size() > 128 && full.remainingRows() < clockCost);
+        f.command(Schema2CombatState.Command.setSceneExit(new Position(3, 0)), NO_DICE);
+        assertSame(full, f.characters.getFirst().history());
+        assertThrows(IllegalArgumentException.class, () -> f.command(Schema2CombatState.Command.advanceTime(f.b, 6), NO_DICE));
+        f.command(Schema2CombatState.Command.sceneRoster(List.of(), List.of()), NO_DICE);
+        f.characters = List.of();
+        f.command(Schema2CombatState.Command.action(Kind.CLOSE_SCENE, null), NO_DICE);
+        assertEquals(Status.ENDED, f.combat.current().status());
+    }
+
+    @Test void proneWithoutDroppedItemsStillNeedsOneSharedClockToStandAndLeave() {
+        var f = new Fixture();
+        f.start();
+        f.command(Schema2CombatState.Command.action(Kind.END_COMBAT, f.a), NO_DICE);
+        var pc = f.characters.getLast();
+        var history = pc.history();
+        var check = check("ABILITY", "ability.strength", null, 12, false, false);
+        long clock = Schema2CharacterRuntime.CLOCK_ROWS;
+        history = CampaignRuleFixtures.fillCheckHistory(f.material, pc.initial(), history, check, clock);
+        f.characters = List.of(f.characters.getFirst(), new CharacterRecord(pc.name(), pc.kind(), pc.initial(), history));
+        f.command(Schema2CombatState.Command.action(Kind.DROP_PRONE, f.a), NO_DICE);
+        assertEquals("S2_COMBAT_CAPACITY", assertThrows(IllegalArgumentException.class, () ->
+                f.command(Schema2CombatState.Command.advanceTime(f.a, 6), NO_DICE)).getMessage());
+        f.command(Schema2CombatState.Command.action(Kind.STAND_UP, f.a), NO_DICE);
+        assertEquals(history.remainingRows() - clock, f.characters.getLast().history().remainingRows());
+        f.command(Schema2CombatState.Command.sceneRoster(List.of(), List.of()), NO_DICE);
+        assertTrue(f.combat.current().combatants().isEmpty());
     }
 
     @Test void actualDamageAndRoundClockHaveCompleteCausalChildren() {
@@ -110,6 +253,38 @@ class CampaignDomainEngineTest {
         }
         assertEquals(96, f.sceneSecond);
         Schema2CombatHistory.validate(f.combat);
+    }
+
+    @Test void clocksReuseOnlyVerifiedProfileFieldsAndStillRequireTheExactConsequence() {
+        Fixture f = new Fixture();
+        f.start();
+        f.command(Schema2CombatState.Command.action(Kind.END_COMBAT, f.a), NO_DICE);
+        f.command(Schema2CombatState.Command.advanceTime(f.a, 6), NO_DICE);
+        var card = f.characters.getFirst();
+        var actual = card.history();
+        var carried = new ArrayList<Boolean>();
+        Schema2CharacterRuntime.validate(actual, null, 0, new HashSet<>(),
+                (event, unchanged) -> carried.add(unchanged));
+        // Initial state, acquisition and equipment change each require profile validation.
+        assertEquals(List.of(false, false, false, true, true), carried);
+        var tail = actual.events().getLast();
+        for (String field : List.of("second", "hitPoints", "level", "equipment")) {
+            var document = CampaignDomainCodec.toJson(tail.after()).getAsJsonObject();
+            switch (field) {
+                case "second" -> document.getAsJsonObject("rest").addProperty("second", "13");
+                case "hitPoints" -> document.addProperty("hitPoints", "0");
+                case "level" -> document.addProperty("level", "2");
+                case "equipment" -> document.add("equipment", new JsonArray());
+            }
+            var changed = CampaignDomainCodec.fromJson(document, State.class);
+            var rows = new ArrayList<>(actual.events());
+            rows.set(rows.size() - 1, new Event(tail.operationId(), tail.requestDigest(), tail.command(), null,
+                    tail.before(), changed, null, tail.healthResult()));
+            var forged = new History(changed, rows);
+            assertThrows(IllegalArgumentException.class,
+                    () -> f.engine.validateCharacter(f.material, card.initial(), forged), field);
+            f.engine.validateCharacter(f.material, card.initial(), actual);
+        }
     }
 
     @Test void forgedHistoryAndInvalidRequestRejectBeforeRandomness() {
@@ -241,8 +416,9 @@ class CampaignDomainEngineTest {
                 Schema2CombatState.Command.exploreMove(f.b, List.of(new Position(2, 0))), NO_DICE);
         assertEquals(f.combatId, later.history().current().combatId());
         assertEquals(List.of(f.b), later.history().current().combatants().stream().map(Combatant::characterId).toList());
-        assertEquals(2, later.history().current().flows().size());
-        assertEquals(moved.history().current().flows().getFirst(), later.history().current().flows().getFirst());
+        assertTrue(later.history().current().flows().isEmpty());
+        assertEquals(moved.history().events().getLast(), later.history().events().get(1));
+        assertEquals(List.of(new Position(0, 1)), later.history().events().get(1).resolution().explorationMovement().path());
         assertEquals(List.of(f.b), later.history().events().getLast().dependencies().stream()
                 .map(Schema2CombatHistory.Dependency::characterId).toList());
         assertEquals(0, departed.elapsedSeconds());
@@ -275,7 +451,7 @@ class CampaignDomainEngineTest {
         UUID command(String action, JsonObject input, UUID operation, IntUnaryOperator dice) {
             var focused = input.deepCopy();
             focused.add("focus", CampaignSpaceCommands.focusPayload(state()));
-            var after = commands.apply(snapshot, action, focused, operation, "0".repeat(64), dice);
+            var after = commands.apply(snapshot, action, focused, operation, dice);
             snapshot = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), after);
             return after.roots().getLast().subjectId();
         }

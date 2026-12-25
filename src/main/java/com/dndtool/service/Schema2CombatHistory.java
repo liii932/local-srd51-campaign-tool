@@ -3,6 +3,7 @@ package com.dndtool.service;
 import com.dndtool.module.composition.Schema2CompositionKernel.EntryIdentity;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import java.util.*;
+import java.util.regex.Pattern;
 
 import static com.dndtool.module.composition.Schema2CompositionKernel.fighterActionSurgeResource;
 import static com.dndtool.module.composition.Schema2CompositionKernel.fighterSecondWindResource;
@@ -12,7 +13,15 @@ import static com.dndtool.service.Schema2CombatState.*;
 public final class Schema2CombatHistory {
     private Schema2CombatHistory() { }
 
-    public static final int MAX_EVENTS = 128, MAX_COMBATANTS = 64, MAX_CHARACTER_MEMBERS = 16, MAX_HISTORY_CHILD_ROWS = 65536;
+    public static final int MAX_COMBATANTS = 64, MAX_CHARACTER_MEMBERS = 16;
+    public static final int MAX_SEGMENT_ROWS = 65_536;
+    private static final Pattern TOKEN = Pattern.compile("[A-Z][A-Z0-9_]{0,127}");
+    private static final Pattern PROOF_TOKEN = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
+    // Each local version has one distinct campaign root. A segment boundary never resets a version.
+    public static final int MAX_EVENTS = 100_000;
+    public static boolean versionFits(long version, int advances) {
+        return version >= 0 && advances >= 0 && version < MAX_EVENTS - (long) advances;
+    }
     public static final Comparator<UUID> UUID_ORDER = Comparator.comparing(UUID::toString);
     public record Member(UUID characterId, Schema2PreparationIdentity identity, UUID preparationOperationId) { }
     public record Dependency(UUID characterId, long version) { }
@@ -22,7 +31,7 @@ public final class Schema2CombatHistory {
         public Battle after() { return resolution.after(); }
     }
     public record History(Battle current, List<Member> members, List<Event> events) {
-        public History { members = List.copyOf(members); events = List.copyOf(events); }
+        public History { members = List.copyOf(members); events = HistorySequence.snapshot(events); }
     }
 
     public static boolean spatial(History history) {
@@ -31,16 +40,88 @@ public final class Schema2CombatHistory {
     }
 
     public static void validate(History history) {
-        require(history!=null&&!history.events().isEmpty()&&history.events().size()<=MAX_EVENTS&&history.members().size()<=MAX_CHARACTER_MEMBERS);
+        validate(history, 0, new Index());
+    }
+
+    private static final class Index {
+        final Set<UUID> operations = new HashSet<>();
+        final Set<UUID> characters = new HashSet<>();
+        final Map<UUID,RuleIdentity> monsters = new HashMap<>();
+        final Map<UUID,Integer> firstSeen = new HashMap<>();
+
+        void rewind(History history, int shared) {
+            if (shared == history.events().size()) return;
+            for (int i = shared; i < history.events().size(); i++) {
+                Event event = history.events().get(i);
+                operations.remove(event.operationId());
+                event.characterOperations().forEach(operations::remove);
+            }
+            // A simulated arrival must not introduce characters or monsters on a sibling branch.
+            firstSeen.entrySet().removeIf(entry -> {
+                if (entry.getValue() < shared) return false;
+                characters.remove(entry.getKey());
+                monsters.remove(entry.getKey());
+                return true;
+            });
+        }
+    }
+
+    /** Only the last immutable, successfully checked history can certify an identical prefix. */
+    static final class Verifier {
+        private final HistoryCheckpoints checkpoints;
+        private History checked;
+        private Index index;
+
+        Verifier() { this(HistoryCheckpoints.NONE); }
+        Verifier(HistoryCheckpoints checkpoints) { this.checkpoints = checkpoints; }
+
+        synchronized void verify(History history) {
+            if (checked != null && checked == history) return;
+            int shared = checked != null && history != null && checked.members().equals(history.members())
+                    ? checkpoints.sharedPrefix(checked.events(), history.events()) : 0;
+            History prior = checked;
+            Index candidate = shared == 0 ? new Index() : index;
+            // The index is mutated in place. A failed suffix must not certify any later request.
+            checked = null;
+            index = null;
+            if (shared > 0) candidate.rewind(prior, shared);
+            else if (history != null) {
+                var base = checkpoints.scene(history);
+                if (base != null) {
+                    shared = HistorySequence.archivedSize(history.events());
+                    candidate.operations.addAll(base.operations());
+                    for (var member : base.members()) candidate.characters.add(member.characterId());
+                    candidate.monsters.putAll(base.monsters());
+                }
+            }
+            validate(history, shared, candidate);
+            checked = history;
+            index = candidate;
+        }
+
+        synchronized boolean contains(History history, UUID operation) {
+            if (history == checked) return index.operations.contains(operation);
+            return history.events().stream().anyMatch(event -> event.operationId().equals(operation)
+                    || event.characterOperations().contains(operation));
+        }
+    }
+
+    private static void validate(History history, int shared, Index index) {
+        require(history != null && versionFits(history.events().size() - 1L, 0)
+                && history.members().size() <= MAX_CHARACTER_MEMBERS);
         boolean spatial=spatial(history);
         require(spatial || history.members().size()>=2);
         List<UUID> members=history.members().stream().map(Member::characterId).toList();require(new HashSet<>(members).size()==members.size()&&members.equals(members.stream().sorted(UUID_ORDER).toList()));
         for(Member m:history.members()) {uuid(m.characterId());uuid(m.identity().runId());uuid(m.identity().snapshotId());uuid(m.preparationOperationId());}
-        Set<UUID> operations=new HashSet<>(),children=new HashSet<>(), knownCharacters=new HashSet<>();
-        Map<UUID,RuleIdentity> knownMonsters=new HashMap<>();
-        Battle previous=null;long rows=0;
-        for(Event e:history.events()) {
-            uuid(e.operationId());require(operations.add(e.operationId())&&e.requestDigest()!=null&&e.requestDigest().matches("[0-9a-f]{64}")&&e.command()!=null&&e.resolution()!=null&&Objects.equals(previous,e.before()));
+        var operations = index.operations;
+        var knownCharacters = index.characters;
+        var knownMonsters = index.monsters;
+        Battle previous = shared == 0 ? null : history.events().get(shared - 1).after();
+        for (int i = shared; i < history.events().size(); i++) {
+            Event e = history.events().get(i);
+            uuid(e.operationId());
+            require(operations.add(e.operationId()) && Schema2FactSyntax.digest(e.requestDigest())
+                    && e.command() != null && e.resolution() != null && Objects.equals(previous, e.before()));
             validateCommand(e.command());
             require(e.after().version()==(previous==null?0:previous.version()+1));
             require(previous==null?e.command().kind()==(spatial?Kind.OPEN_SCENE:Kind.START)
@@ -50,9 +131,10 @@ public final class Schema2CombatHistory {
             require(dependencies.equals(members.stream().filter(dependencies::contains).toList()));
             if (!spatial) require(dependencies.equals(members) && !Schema2CombatRules.placementCommand(e.command())
                     && !Schema2CombatHandoffRules.handles(e.command().kind()));
-            knownCharacters.addAll(dependencies);
+            for (UUID id : dependencies) if (knownCharacters.add(id)) index.firstSeen.put(id, i);
             for (MonsterInstance monster : e.after().monsters()) {
                 RuleIdentity rule = knownMonsters.putIfAbsent(monster.monsterId(), monster.monster());
+                if (rule == null) index.firstSeen.put(monster.monsterId(), i);
                 require(!members.contains(monster.monsterId()) && (rule == null || rule.equals(monster.monster())));
             }
             List<UUID> currentMembers = spatial && Schema2CombatRules.placementCommand(e.command())
@@ -77,7 +159,8 @@ public final class Schema2CombatHistory {
                 require(input.targets().stream().allMatch(target -> dependencies.contains(target)
                         || input.slotLevel()==0 && e.after().monsters().stream().anyMatch(monster -> monster.monsterId().equals(target))));
             }
-            for(Dependency d:e.dependencies())require(d.version()>=0&&d.version()<Schema2CharacterRuntime.MAX_EVENTS);
+            for (Dependency d : e.dependencies()) require(Schema2CharacterRuntime.versionFits(d.version(), 0));
+            validateExplorationMovement(e);
             boolean recoveringItem = e.command().kind() == Kind.RECOVER_DROPPED_ITEM;
             require(e.characterOperations().size()==e.resolution().healthChanges().size()+e.resolution().ammunitionUses().size()+(recoveringItem ? 1 : 0)
                     && e.characterOperations().size()<=MAX_COMBATANTS * 2);
@@ -106,7 +189,7 @@ public final class Schema2CombatHistory {
                         && e.resolution().healthChanges().stream().allMatch(change -> change.timeAdvance()
                                 && change.seconds() == e.command().seconds()));
             }
-            for(UUID child:e.characterOperations()) {uuid(child);require(children.add(child)&&!operations.contains(child));}
+            for(UUID child:e.characterOperations()) {uuid(child);require(operations.add(child));}
             for(HealthChange change:e.resolution().healthChanges()) {
                 uuid(change.frameKey()); require(dependencies.contains(change.characterId()) && change.before()!=null && change.after()!=null
                         && change.characterId().equals(change.before().characterId()) && change.characterId().equals(change.after().characterId())
@@ -129,10 +212,38 @@ public final class Schema2CombatHistory {
             require(e.resolution().rolls().size()<=512&&e.resolution().facts().size()<=512&&e.command().path().size()<=64&&e.command().deployments().size()<=MAX_COMBATANTS&&e.command().tieBreakOrder().size()<=MAX_COMBATANTS);
             for(Roll r:e.resolution().rolls()) {uuid(r.subjectId());require(token(r.purpose())&&r.sides()>=2&&r.sides()<=20&&r.value()>=1&&r.value()<=r.sides());}
             for(CombatFact f:e.resolution().facts())require(token(f.kind())&&(f.reason()==null||token(f.reason())));
-            rows += eventFactCount(e); previous = e.after();
+            require(eventFactCount(e) <= MAX_SEGMENT_ROWS);
+            previous = e.after();
         }
-        require(previous.equals(history.current())&&knownCharacters.equals(new HashSet<>(members))
-                &&Collections.disjoint(operations,children)&&rows<=MAX_HISTORY_CHILD_ROWS);
+        require(previous.equals(history.current())&&knownCharacters.equals(new HashSet<>(members)));
+    }
+
+    private static void validateExplorationMovement(Event event) {
+        Command command = event.command();
+        Resolution resolution = event.resolution();
+        if (command.kind() != Kind.EXPLORATION_MOVE) {
+            require(resolution.explorationMovement() == null);
+            return;
+        }
+        Battle before = event.before();
+        require(before != null && before.status() == Status.EXPLORATION && before.activeFlow() == null
+                && event.after().status() == Status.EXPLORATION && before.flows().equals(event.after().flows())
+                && resolution.rolls().isEmpty() && resolution.ammunitionUses().isEmpty()
+                && resolution.turnUndeadSaves().isEmpty());
+        UUID actor = command.actorId(), owner = Schema2CombatRules.key(event.operationId(), "scene-owner");
+        Position origin = member(before, actor).position(), from = origin;
+        for (Position to : command.path()) {
+            require(from.distanceFeet(to) == 5 && before.combatants().stream()
+                    .noneMatch(other -> !actor.equals(other.characterId()) && to.equals(other.position())));
+            from = to;
+        }
+        require(from.equals(member(event.after(), actor).position())
+                && new Movement(owner, actor, origin, command.path(), command.path().size(),
+                        command.path().size() * 5, MovementStatus.COMPLETED, null, false, 0).equals(resolution.explorationMovement()));
+        require(event.dependencies().stream().map(Dependency::characterId).toList()
+                .equals(resolution.healthChanges().stream().map(HealthChange::characterId).toList()));
+        for (var change : resolution.healthChanges())
+            require(change.timeAdvance() && owner.equals(change.frameKey()) && change.seconds() == 6);
     }
     private static void validateCombatEligibility(Battle battle, Command command) {
         require(!battle.captive(command.actorId()) && !battle.captive(command.targetId()));
@@ -375,6 +486,15 @@ public final class Schema2CombatHistory {
                 && cost.resourceAmount() == 1 && reference.equals(cost.frameKey())
                 && resolution.facts().equals(List.of(new CombatFact(Kind.ACTION_SURGE.name(), actor, reference, "EXTRA_ACTION"))));
     }
+    /** Every operation can begin a new segment. Only versions and the global budgets span segments. */
+    static void checkDepartureCapacity(History previous, Event event) {
+        Battle scene = event.after();
+        int suffix = scene.status() == Status.ENDED ? 0 : scene.combatants().isEmpty() ? 1 : 2;
+        if (!versionFits(previous == null ? 0 : previous.events().size(), suffix)
+                || eventFactCount(event) > MAX_SEGMENT_ROWS)
+            throw new Schema2RuntimeFactsException("S2_COMBAT_CAPACITY");
+    }
+
     /** Reserves the complete mandatory suffix before an accepted prefix consumes any die. */
     public static void checkReservedCapacity(History previous, Battle before, int suffixEvents,
             int rosterSize, int remainingPath) {
@@ -384,16 +504,15 @@ public final class Schema2CombatHistory {
     static void checkReservedCapacity(History previous, Battle before, int suffixEvents,
             int rosterSize, int remainingPath, long observationGrowth) {
         if (suffixEvents < 0 || rosterSize < 0 || rosterSize > MAX_COMBATANTS || remainingPath < 0 || remainingPath > 64
-                || (previous == null ? 0 : previous.events().size()) + 1L + suffixEvents > MAX_EVENTS)
+                || observationGrowth < 0 || !versionFits(previous == null ? 0 : previous.events().size(), suffixEvents))
             throw new Schema2RuntimeFactsException("S2_COMBAT_CAPACITY");
-        long retained = historyFactCount(previous);
-        long stateSize = before == null ? 1L + 2L * rosterSize : stateFactCount(before);
+        long stateSize = before == null ? 1L + 2L * rosterSize : stateFactCount(null, before);
         // The root allowance includes one ordinary attack flow. Each remaining movement
         // boundary can retain a window, all selection/attack frames, source items and dice.
-        // Every suffix event saves both snapshots.
+        // A pending decision may replace every collection in its after-state once.
         long addedState = 64L + 100L * rosterSize * remainingPath + observationGrowth;
-        long perEvent = 2048L + 2L * (stateSize + addedState);
-        if (retained + (suffixEvents + 1L) * perEvent > MAX_HISTORY_CHILD_ROWS)
+        long perEvent = 2048L + stateSize + addedState;
+        if (perEvent > MAX_SEGMENT_ROWS)
             throw new Schema2RuntimeFactsException("S2_COMBAT_CAPACITY");
     }
     private static void validateState(Battle b,List<UUID> characterMembers,Set<UUID> knownCharacters,Map<UUID,RuleIdentity> knownMonsters) {
@@ -418,7 +537,7 @@ public final class Schema2CombatHistory {
                     && members.containsAll(effect.targets()) && effect.startedAtSecond()>=0 && effect.expiresAtSecond()>effect.startedAtSecond() && effect.expiresAtSecond()<=60000000059L
                     && effect.status()!=null && (effect.status()==EffectStatus.ACTIVE ? effect.endReason()==null : token(effect.endReason())));
         }
-        require(b.flows().size()<=128&&b.flows().stream().filter(f->f.status()==FlowStatus.ACTIVE).count()<=1);Set<UUID> keys=new HashSet<>();
+        require(b.flows().size()<=Schema2CombatRules.MAX_FLOWS&&b.flows().stream().filter(f->f.status()==FlowStatus.ACTIVE).count()<=1);Set<UUID> keys=new HashSet<>();
         for(Flow f:b.flows()) {
             uuid(f.flowKey());require(keys.add(f.flowKey())&&f.frames().size()>=1&&f.frames().size()<=1024&&f.windows().size()<=1024&&f.attacks().size()<=1024&&f.casts().size()<=1024&&f.savingThrows().size()<=1024);
             Map<UUID,Frame> frames=new HashMap<>();for(Frame r:f.frames()) {uuid(r.frameKey());uuid(r.ownerKey());require(keys.add(r.frameKey())&&frames.put(r.frameKey(),r)==null&&r.kind()!=null&&r.status()!=null&&r.invocation()!=null&&r.stage()!=null);}
@@ -1409,16 +1528,22 @@ public final class Schema2CombatHistory {
         if(effect==null)return die==null;uuid(effect);return die!=null&&die>=1&&die<=4;
     }
     private static boolean ruleType(RuleIdentity rule,String type) {
-        String prefix=switch(type) {case "character.spellcasting","character.wizard_spellcasting"->"spellcasting";case Schema2SpellRules.CLASS_CANTRIPS->"cantrips";case "adventure.environment"->"environment";case "adventure.spell"->"spell";case "character.resource"->"resource";default->"";};
-        return rule!=null && type.equals(rule.ruleType()) && rule.moduleKey()!=null && rule.moduleKey().matches("[a-z][a-z0-9_]{0,63}")
-                && rule.ruleKey()!=null && rule.ruleKey().length()<=128 && rule.ruleKey().matches(prefix+"[.][a-z][a-z0-9_]*([.][a-z0-9_]+)*");
+        String prefix = switch (type) {
+            case "character.spellcasting", "character.wizard_spellcasting" -> "spellcasting";
+            case Schema2SpellRules.CLASS_CANTRIPS -> "cantrips";
+            case "adventure.environment" -> "environment";
+            case "adventure.spell" -> "spell";
+            case "character.resource" -> "resource";
+            default -> null;
+        };
+        return prefix != null && Schema2FactSyntax.prefixed(rule, type, prefix);
     }
 
     private static List<UUID> validateMonsterState(Battle state,List<UUID> characters,Set<UUID> knownCharacters,Map<UUID,RuleIdentity> knownMonsters) {
         Set<UUID> ids=new HashSet<>(characters);require(state.monsters().size()+characters.size()<=MAX_COMBATANTS);
         for(var m:state.monsters()) {
             require(m.monsterId()!=null&&m.monsterId().version()==4&&m.monsterId().variant()==2&&ids.add(m.monsterId())
-                    &&validRule(m.monster(),"adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&Schema2MonsterRules.validHealth(m)&&m.actionUses().size()<=16);
+                    &&Schema2FactSyntax.rule(m.monster(),"adventure.monster")&&m.hitPoints()>=0&&m.hitPoints()<=65535&&Schema2MonsterRules.validHealth(m)&&m.actionUses().size()<=16);
             require(Schema2TurnUndeadRules.validStatus(m, characters));
             Set<EntryIdentity> actions=new HashSet<>();for(var a:m.actionUses())require(validAction(a.action())&&a.action().rule().equals(m.monster())&&actions.add(a.action()));
         }
@@ -1435,7 +1560,7 @@ public final class Schema2CombatHistory {
                     &&batch.releaseOperationId()!=null&&batch.releaseOperationId().version()==4&&batch.status()!=null);
             if(batch.spellSource()==null)require(validAction(batch.action())&&batch.action().rule().equals(knownMonsters.get(batch.sourceId())));
             else {
-                var source=batch.spellSource();require(batch.action()==null&&validRule(source.spell(),"adventure.spell")&&source.slotLevel()>=1&&source.slotLevel()<=3&&source.abilityModifier()>=-5&&source.abilityModifier()<=10&&source.proficiencyBonus()>=2&&source.proficiencyBonus()<=3);
+                var source=batch.spellSource();require(batch.action()==null&&Schema2FactSyntax.rule(source.spell(),"adventure.spell")&&source.slotLevel()>=1&&source.slotLevel()<=3&&source.abilityModifier()>=-5&&source.abilityModifier()<=10&&source.proficiencyBonus()>=2&&source.proficiencyBonus()<=3);
                 var casts=state.flows().stream().flatMap(f->f.casts().stream()).filter(c->c.frameKey().equals(source.castFrameKey())).toList();require(casts.size()==1);
                 var cast=casts.getFirst();require(cast.actorId().equals(batch.sourceId())&&knownCharacters.contains(batch.sourceId())&&cast.spell().equals(source.spell())&&cast.slotLevel()==source.slotLevel()
                         &&Objects.equals(cast.coneDirection(),batch.targetProof().direction())
@@ -1443,12 +1568,12 @@ public final class Schema2CombatHistory {
             }
             List<Frame> frames=state.flows().stream().flatMap(f->f.frames().stream()).filter(f->f.frameKey().equals(batch.frameKey())).toList();
             require(frames.size()==1&&frames.getFirst().kind()==FrameKind.SAVE_DAMAGE&&frames.getFirst().ownerKey().equals(batch.batchKey()));
-            var proof=batch.targetProof();require(proof!=null&&proof.policy()!=null&&proof.policy().matches("[A-Z][A-Z0-9_]{0,63}")&&proof.rosterVersion()>=0&&proof.rosterVersion()<=state.version()
+            var proof=batch.targetProof();require(proof!=null&&proof.policy()!=null&&PROOF_TOKEN.matcher(proof.policy()).matches()&&proof.rosterVersion()>=0&&proof.rosterVersion()<=state.version()
                     &&proof.origin()!=null&&proof.direction()>=0&&proof.direction()<8&&proof.candidates().size()<=MAX_COMBATANTS&&proof.targets().size()<=64
                     &&(batch.status()!=BatchStatus.ROLLED||proof.candidates().size()==ids.size()));
             Set<CreatureRef> candidates=new HashSet<>();List<CreatureRef> included=new ArrayList<>();
             for(var c:proof.candidates()) {
-                require(c.creature()!=null&&candidates.add(c.creature())&&(batch.status()!=BatchStatus.ROLLED||ids.contains(c.creature().creatureId()))&&c.position()!=null&&c.reason()!=null&&c.reason().matches("[A-Z][A-Z0-9_]{0,63}")
+                require(c.creature()!=null&&candidates.add(c.creature())&&(batch.status()!=BatchStatus.ROLLED||ids.contains(c.creature().creatureId()))&&c.position()!=null&&c.reason()!=null&&PROOF_TOKEN.matcher(c.reason()).matches()
                         &&(c.creature().kind()==CreatureKind.CHARACTER?knownCharacters.contains(c.creature().creatureId()):knownMonsters.containsKey(c.creature().creatureId())));
                 if(c.included())included.add(c.creature());
             }
@@ -1500,15 +1625,21 @@ public final class Schema2CombatHistory {
             if(checked) {require(o.holderSourceKey()!=null&&o.damageAmount()>0&&o.difficultyClass()==Math.max(10,o.damageAmount()/2)&&o.checkIndex()>=0&&o.checkIndex()<batch.checks().size());var c=batch.checks().get(o.checkIndex());require(c.purpose().equals("CONCENTRATION_CON")&&c.targetOrdinal()==o.targetOrdinal()&&c.difficultyClass()==o.difficultyClass()&&c.success()==(o.status()==ConcentrationDamageStatus.CHECK_SUCCEEDED));}
         }
     }
-    private static boolean validRule(RuleIdentity r,String type) {return r!=null&&type.equals(r.ruleType())&&r.moduleKey()!=null&&r.ruleKey()!=null&&r.moduleKey().matches("[a-z][a-z0-9_]{0,63}")&&r.ruleKey().matches("[a-z][a-z0-9_.]{0,127}");}
-    static boolean validAction(EntryIdentity e) {return e!=null&&validRule(e.rule(),"adventure.monster")&&"actions".equals(e.collectionKey())&&e.moduleKey()!=null&&e.entryKey()!=null&&e.moduleKey().matches("[a-z][a-z0-9_]{0,63}")&&e.entryKey().matches("[a-z][a-z0-9_]{0,63}");}
-
-
-    private static long historyFactCount(History history) {
-        return history == null ? 0 : history.events().stream().mapToLong(Schema2CombatHistory::eventFactCount).sum();
+    static boolean validAction(EntryIdentity e) {
+        return e != null && Schema2FactSyntax.rule(e.rule(), "adventure.monster") && "actions".equals(e.collectionKey())
+                && Schema2FactSyntax.identifier(e.moduleKey()) && Schema2FactSyntax.identifier(e.entryKey());
     }
 
-    /** Counts the event and all facts retained with it, including both state snapshots. */
+
+    /** Only identical ordered rosters may inherit individual actors from the preceding version. */
+    public static boolean sameRoster(Battle prior, Battle state) {
+        if (prior == null || prior.combatants().size() != state.combatants().size()) return false;
+        for (int i = 0; i < state.combatants().size(); i++)
+            if (!prior.combatants().get(i).characterId().equals(state.combatants().get(i).characterId())) return false;
+        return true;
+    }
+
+    /** Count the command, outcome and newly retained state fields. Character changes are references. */
     public static long eventFactCount(Event event) {
         Command command = event.command();
         long count = 1L + command.path().size() + command.deployments().size() + command.tieBreakOrder().size()
@@ -1516,6 +1647,7 @@ public final class Schema2CombatHistory {
                 + event.resolution().rolls().size() + event.resolution().facts().size()
                 + 2L * event.resolution().turnUndeadSaves().size();
         count += command.healingAllocations().size();
+        if (event.resolution().explorationMovement() != null) count++; // The command owns its path.
         if (command.castInput() != null) count += 1L + command.castInput().targets().size() + command.castInput().sculptedTargets().size();
         if (command.readyInput() != null) count += readyInputFactCount(command.readyInput());
         if (command.zoneInput() != null) count++;
@@ -1529,25 +1661,49 @@ public final class Schema2CombatHistory {
             count += 1L + openingGroupFactCount(command.opening().stealthGroups())
                     + openingGroupFactCount(command.opening().initiativeGroups());
         }
-        if (event.before() != null) count += stateFactCount(event.before());
-        return count + stateFactCount(event.after());
+        return count + stateFactCount(event.before(), event.after());
     }
 
     private static long openingGroupFactCount(List<OpeningGroup> groups) {
         return groups.stream().mapToLong(group -> 1L + group.members().size()).sum();
     }
 
-    private static long stateFactCount(Battle state) {
-        long count = 1L + state.handoff().arrivals().size() + state.handoff().withdrawals().size()
-                + state.combatants().size() + state.initiative().size() + state.triggerFacts().size()
-                + state.shields().size() + state.concentrationHolders().size() + state.environmentZones().size()
-                + state.suppressionCauses().size() + state.monsterRests().size();
-        count += state.meleeControl().grapples().size();
-        count += Schema2ObservationRules.factCount(state.observation());
-        for (MeleeContest contest : state.meleeControl().contests()) count += contest.outcome() == null ? 1 : 3;
-        for (OngoingEffect effect : state.ongoingEffects()) count += 1L + effect.targets().size();
-        for (ReadyPreparation ready : state.readyPreparations()) count += 1L + readyInputFactCount(ready.input());
-        for (Flow flow : state.flows()) {
+    private static long stateFactCount(Battle prior, Battle state) {
+        long count = 1;
+        if (prior == null || !state.handoff().equals(prior.handoff()))
+            count += state.handoff().arrivals().size() + state.handoff().withdrawals().size();
+        if (!sameRoster(prior, state)) count += state.combatants().size();
+        else for (int i = 0; i < state.combatants().size(); i++)
+            if (!state.combatants().get(i).equals(prior.combatants().get(i))) count++;
+        if (prior == null || !state.initiative().equals(prior.initiative())) count += state.initiative().size();
+        if (prior == null || !state.triggerFacts().equals(prior.triggerFacts())) count += state.triggerFacts().size();
+        if (prior == null || !state.shields().equals(prior.shields())) count += state.shields().size();
+        if (prior == null || !state.concentrationHolders().equals(prior.concentrationHolders())) count += state.concentrationHolders().size();
+        if (prior == null || !state.environmentZones().equals(prior.environmentZones())) count += state.environmentZones().size();
+        if (prior == null || !state.suppressionCauses().equals(prior.suppressionCauses())) count += state.suppressionCauses().size();
+        if (prior == null || !state.monsterRests().equals(prior.monsterRests())) count += state.monsterRests().size();
+        if (prior == null || !state.meleeControl().equals(prior.meleeControl())) {
+            count += state.meleeControl().grapples().size();
+            for (MeleeContest contest : state.meleeControl().contests()) count += contest.outcome() == null ? 1 : 3;
+        }
+        if (prior == null || !state.observation().equals(prior.observation()))
+            count += Schema2ObservationRules.factCount(state.observation());
+        if (prior == null || !state.ongoingEffects().equals(prior.ongoingEffects()))
+            for (OngoingEffect effect : state.ongoingEffects()) count += 1L + effect.targets().size();
+        if (prior == null || !state.readyPreparations().equals(prior.readyPreparations()))
+            for (ReadyPreparation ready : state.readyPreparations()) count += 1L + readyInputFactCount(ready.input());
+        if (prior == null || !state.flows().equals(prior.flows())) count += flowRows(state.flows());
+        if (prior == null || !state.monsters().equals(prior.monsters()))
+            for (MonsterInstance monster : state.monsters())
+                count += 1L + monster.actionUses().size() + (monster.turned() == null ? 0 : 1);
+        if (prior == null || !state.saveDamageBatches().equals(prior.saveDamageBatches()))
+            count += batchRows(state.saveDamageBatches());
+        return count;
+    }
+
+    private static long flowRows(List<Flow> flows) {
+        long count = 0;
+        for (Flow flow : flows) {
             count += 1L + flow.frames().size() + flow.readyReleases().size() + flow.abilityChecks().size() + flow.savingThrows().size();
             for (Window window : flow.windows()) {
                 count += window.trigger() == null ? 1 : 2;
@@ -1577,9 +1733,12 @@ public final class Schema2CombatHistory {
                 if (cast.sculptSpells()!=null) count += 1L + cast.sculptSpells().targets().size();
             }
         }
-        for (MonsterInstance monster : state.monsters())
-            count += 1L + monster.actionUses().size() + (monster.turned() == null ? 0 : 1);
-        for (SaveDamageBatch batch : state.saveDamageBatches()) {
+        return count;
+    }
+
+    private static long batchRows(List<SaveDamageBatch> batches) {
+        long count = 0;
+        for (SaveDamageBatch batch : batches) {
             count += 1L + batch.targetProof().candidates().size() + batch.targetProof().targets().size()
                     + batch.checks().size() + batch.concentrationObligations().size();
             if (batch.sharedRoll() != null) count += batch.sharedRoll().dice().size();
@@ -1598,7 +1757,7 @@ public final class Schema2CombatHistory {
     }
 
     private static boolean token(String value) {
-        return value != null && value.matches("[A-Z][A-Z0-9_]{0,127}");
+        return value != null && TOKEN.matcher(value).matches();
     }
 
     private static void uuid(UUID id) {

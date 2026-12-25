@@ -81,6 +81,21 @@ class CampaignSecondWindIntegrationTest {
             fixture.assertSecondWind(fighter, beforeUse, actor, 10);
             assertEquals(fixture.card(fighter).maximumHitPoints(), fixture.card(fighter).hitPoints());
             var committed = fixture.access();
+            var pages = CampaignHistoryViewTest.startPageAtLastOperation(committed.snapshot());
+            var latest = pages.read(0, false);
+            var changes = latest.getAsJsonArray("characters").asList().stream().map(JsonElement::getAsJsonObject)
+                    .filter(card -> fighter.toString().equals(card.get("id").getAsString())).findFirst().orElseThrow()
+                    .getAsJsonObject("history");
+            var children = changes.getAsJsonArray("events");
+            assertEquals(List.of("COMBAT_RESOURCE_SPENT", "COMBAT_HEALING_APPLIED"), children.asList().stream()
+                    .map(event -> event.getAsJsonObject().getAsJsonObject("command").get("kind").getAsString()).toList());
+            assertEquals(Set.of(Long.toString(beforeUse.version())), changes.getAsJsonObject("bases").keySet());
+            var ids = committed.snapshot().history().getLast().characterOperations();
+            var older = pages.read(latest.get("olderBefore").getAsLong(), false);
+            for (var card : older.getAsJsonArray("characters")) {
+                for (var event : card.getAsJsonObject().getAsJsonObject("history").getAsJsonArray("events"))
+                    assertFalse(ids.contains(UUID.fromString(event.getAsJsonObject().get("operationId").getAsString())));
+            }
             var replay = fixture.submit(request, before, input);
             assertTrue(replay.lastCommand().replayed());
             assertEquals(accepted.lastCommand().acceptedRevision(), replay.lastCommand().acceptedRevision());
@@ -374,7 +389,7 @@ class CampaignSecondWindIntegrationTest {
 
     private static void assertTamperedSurgeRejected(CampaignStorageService service, byte[] complete, UUID fighter) {
         var before = service.status();
-        var withoutGrant = CampaignJson.read(complete);
+        var withoutGrant = CampaignArchiveFixture.expand(complete);
         var combat = domains(withoutGrant).getAsJsonArray("combats").get(0).getAsJsonObject();
         var last = combat.getAsJsonArray("events").asList().getLast().getAsJsonObject();
         for (JsonObject state : List.of(combat.getAsJsonObject("current"),
@@ -385,7 +400,7 @@ class CampaignSecondWindIntegrationTest {
             actor.addProperty("actionsRemaining", "1");
         }
         assertCode("INVALID_FILE", () -> service.importFile(resign(withoutGrant)));
-        var badCost = CampaignJson.read(complete);
+        var badCost = CampaignArchiveFixture.expand(complete);
         var event = domains(badCost).getAsJsonArray("combats").get(0).getAsJsonObject()
                 .getAsJsonArray("events").asList().getLast().getAsJsonObject();
         var cost = event.getAsJsonObject("resolution").getAsJsonArray("healthChanges").get(0).getAsJsonObject();
@@ -403,7 +418,7 @@ class CampaignSecondWindIntegrationTest {
         definition(badResource, RESOURCE).addProperty("maximumProfile", "1-20:2");
         assertCode("INVALID_FILE", () -> service.importFile(resign(badResource)));
 
-        var missingGrant = CampaignJson.read(complete);
+        var missingGrant = CampaignArchiveFixture.expand(complete);
         var history = domains(missingGrant).getAsJsonArray("characters").asList().stream().map(JsonElement::getAsJsonObject)
                 .map(row -> row.getAsJsonObject("history"))
                 .filter(row -> fighter.toString().equals(row.getAsJsonObject("current").get("characterId").getAsString()))
@@ -416,7 +431,7 @@ class CampaignSecondWindIntegrationTest {
         }
         assertCode("INVALID_FILE", () -> service.importFile(resign(missingGrant)));
 
-        var alteredRoll = CampaignJson.read(complete);
+        var alteredRoll = CampaignArchiveFixture.expand(complete);
         var combatEvent = domains(alteredRoll).getAsJsonArray("combats").get(0).getAsJsonObject()
                 .getAsJsonArray("events").asList().getLast().getAsJsonObject();
         assertEquals(request, combatEvent.get("operationId").getAsString());
@@ -431,7 +446,7 @@ class CampaignSecondWindIntegrationTest {
         rootRoll.addProperty("value", "9");
         assertCode("INVALID_FILE", () -> service.importFile(resign(alteredRoll)));
 
-        var restoredBonus = CampaignJson.read(complete);
+        var restoredBonus = CampaignArchiveFixture.expand(complete);
         var combat = domains(restoredBonus).getAsJsonArray("combats").get(0).getAsJsonObject();
         var last = combat.getAsJsonArray("events").asList().getLast().getAsJsonObject();
         for (JsonObject state : List.of(combat.getAsJsonObject("current"),
@@ -461,11 +476,8 @@ class CampaignSecondWindIntegrationTest {
     }
 
     private static byte[] resign(JsonObject file) {
-        var integrity = file.remove("integrity").getAsJsonObject();
         file.addProperty("fileKey", id());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
-        return CampaignJson.canonical(file);
+        return CampaignArchiveFixture.seal(file);
     }
 
     private static Schema2CharacterRuntime.Command rest(String kind, String restKind, String activity, int minutes) {

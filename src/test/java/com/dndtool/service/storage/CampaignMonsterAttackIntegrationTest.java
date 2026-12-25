@@ -234,16 +234,14 @@ class CampaignMonsterAttackIntegrationTest {
     }
 
     private static void assertForgedBiteRejected(CampaignStorageService service, byte[] complete) {
-        var forged = CampaignJson.read(complete);
+        var forged = CampaignArchiveFixture.expand(complete);
         var history = forged.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
         var resolution = history.getAsJsonArray("events").asList().getLast().getAsJsonObject().getAsJsonObject("resolution");
         var piercingRoll = resolution.getAsJsonArray("rolls").get(1).getAsJsonObject();
         assertEquals("MONSTER_ATTACK_DAMAGE_PIERCING", piercingRoll.get("purpose").getAsString());
         piercingRoll.addProperty("value", "2");
-        var integrity = forged.remove("integrity").getAsJsonObject();
         forged.addProperty("fileKey", UUID.randomUUID().toString());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(forged)));
-        forged.add("integrity", integrity);
+        CampaignArchiveFixture.seal(forged);
 
         var before = service.status();
         var files = service.savedCampaigns();

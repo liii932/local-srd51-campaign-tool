@@ -1,5 +1,6 @@
 package com.dndtool.service.storage;
 
+import com.dndtool.service.CampaignDomainEngine;
 import com.dndtool.service.Schema2CharacterRuntime.Command;
 import com.dndtool.service.Schema2CharacterRuntime.Event;
 import com.google.gson.JsonObject;
@@ -32,6 +33,13 @@ public final class CampaignAdjudicationCommands {
     public static boolean requiresProposal(String action) { return EXECUTE.equals(action) || LINK.equals(action); }
 
     public static Result resolve(CampaignData.Snapshot snapshot, JsonObject input, UUID operation, IntUnaryOperator dice) {
+        CampaignVolumes.requireNextRoot(snapshot.domains());
+        return resolve(snapshot, input, operation, dice, new CampaignDomainEngine(),
+                CampaignDomainValidation.retainedEventOperations(snapshot.domains()));
+    }
+
+    static Result resolve(CampaignData.Snapshot snapshot, JsonObject input, UUID operation, IntUnaryOperator dice,
+            CampaignDomainEngine engine, Set<UUID> retainedOperations) {
         CampaignJson.fields(input, "proposalId", "memberId", "proposalText", "reason", "type", "check");
         Decision decision = new Decision(id(input, "proposalId"), id(input, "memberId"), CampaignJson.string(input, "proposalText"),
                 CampaignJson.string(input, "reason"), Type.valueOf(CampaignJson.string(input, "type")),
@@ -39,7 +47,7 @@ public final class CampaignAdjudicationCommands {
         State state = snapshot.domains();
         requireUndecided(state.roots(), decision.proposalId());
         requireController(state, decision.memberId(), decision.check().characterId());
-        var result = CampaignCheckEffects.resolveAdjudication(state, decision.check(), operation, dice);
+        var result = CampaignCheckEffects.resolve(state, decision.check(), operation, dice, engine, retainedOperations, true);
         return new Result(result.state(), result.subjectId(), new Audit(decision, result.audit()));
     }
 
@@ -54,7 +62,7 @@ public final class CampaignAdjudicationCommands {
             throw new StorageException("ADJUDICATION_CONTROL", "Control changed after this proposal was submitted");
         if (linkedSources(state).contains(link.sourceOperationId()))
             throw new StorageException("CHECK_ALREADY_LINKED", "This check is already linked to a proposal");
-        var source = state.roots().reversed().stream().filter(root -> root.operationId().equals(link.sourceOperationId())).findFirst()
+        var source = CampaignJournal.newestRoots(state.roots(), h -> h.operationId().equals(link.sourceOperationId())).findFirst()
                 .map(root -> completedCheck(root, checkEvents(state, Set.of(link.characterId())))).orElse(null);
         if (source == null || !source.matches(link.memberId(), link.characterId(), link.submittedAfterSequence()))
             throw new StorageException("CHECK_LINK_INELIGIBLE", "Select an eligible completed check for this proposal");
@@ -65,8 +73,8 @@ public final class CampaignAdjudicationCommands {
         if (afterSequence >= state.roots().size() || characters.isEmpty()) return Map.of();
         Set<UUID> consumed = linkedSources(state);
         Map<UUID, Event> events = checkEvents(state, characters);
-        return state.roots().subList(Math.toIntExact(afterSequence), state.roots().size()).reversed().stream()
-                .filter(root -> characters.contains(root.subjectId()) && !consumed.contains(root.operationId()))
+        return CampaignJournal.newestRoots(state.roots(), h -> h.sequence() > afterSequence && SOURCES.contains(h.kind())
+                        && characters.contains(h.subjectId()) && !consumed.contains(h.operationId()))
                 .map(root -> completedCheck(root, events)).filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(check -> check.root().subjectId()));
     }
@@ -94,7 +102,7 @@ public final class CampaignAdjudicationCommands {
     }
 
     static List<Outcome> outcomes(State state, UUID member) {
-        var roots = state.roots().reversed().stream().filter(root -> requiresProposal(root.kind()))
+        var roots = CampaignJournal.newestRoots(state.roots(), h -> requiresProposal(h.kind()))
                 .filter(root -> member == null || member.equals(root.actor().representedMemberId())).limit(RECENT_OUTCOMES).toList();
         if (roots.isEmpty()) return List.of();
         var events = checkEvents(state, roots.stream().map(Root::subjectId).collect(Collectors.toSet()));
@@ -125,18 +133,22 @@ public final class CampaignAdjudicationCommands {
     private static Map<UUID, Event> checkEvents(State state, Set<UUID> characters) {
         Map<UUID, Event> events = new HashMap<>();
         for (var character : state.characters()) if (characters.contains(character.id()))
-            for (var event : character.history().events()) if (event.checkResult() != null) events.put(event.operationId(), event);
+            CampaignJournal.matching(character.history().events(), CampaignJournal.EventIndex::check)
+                    .forEach(event -> events.put(event.operationId(), event));
         return events;
     }
 
     private static Set<UUID> linkedSources(State state) {
         Set<UUID> consumed = new HashSet<>();
-        for (var root : state.roots()) if (LINK.equals(root.kind())) consumed.add(read(root, LinkAudit.class).link().sourceOperationId());
+        CampaignJournal.newestRoots(state.roots(), h -> LINK.equals(h.kind()))
+                .forEach(root -> consumed.add(read(root, LinkAudit.class).link().sourceOperationId()));
         return consumed;
     }
 
     static void requireUndecided(List<Root> roots, UUID proposalId) {
-        for (Root earlier : roots) {
+        for (var header : CampaignJournal.headers(roots)) {
+            if (!requiresProposal(header.kind())) continue;
+            Root earlier = CampaignJournal.root(roots, header);
             UUID processed = switch (earlier.kind()) {
                 case EXECUTE -> read(earlier, Audit.class).decision().proposalId();
                 case LINK -> read(earlier, LinkAudit.class).link().proposalId();

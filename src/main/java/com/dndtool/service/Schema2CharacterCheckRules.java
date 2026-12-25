@@ -73,7 +73,7 @@ public final class Schema2CharacterCheckRules {
 
     public PreparedCheck prepare(ProductionSchema2Projection material, InitialPlan initial, State before, Command command) {
         if (!checkKind(command.kind()) || command.checkInput() == null
-                || before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1)
+                || !Schema2CharacterRuntime.versionFits(before.version(), 1))
             throw invalid("S2_CHECK_COMMAND");
         CheckInput input = command.checkInput();
         PreparedRoll roll = prepareRoll(material, initial, before, new RollInput(input.rule(), input.kind(),

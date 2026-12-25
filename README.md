@@ -82,7 +82,9 @@ DM-managed 自由卡与有限规则角色各自校验，不自动互相转换；
 [完整战役文件](./docs/design/v2/save-and-recovery.md)及[生命周期](./docs/design/v2/runtime-and-transactions.md)。
 当前 SQLite 运行按[世界与场景](./docs/design/v2/world-and-scene-spaces.md)维护每个空间的
 逻辑时钟及唯一安置。DM 裁定本次旅行耗时，角色恢复资格按累计实际经历时间计算。
-完整文件 `RULE_BOUND_CAMPAIGN` format 3 保存各场景时钟、焦点及全部待继续事项。
+工作台写出 `RULE_BOUND_CAMPAIGN` 格式 5，每份文件包含全部历史卷、未封存的操作和冻结规则。
+可读取同一应用模型的格式 4 文件。其他模型的战役文件和工作库应保留匹配的应用版本。
+[操作与校验流程](./docs/campaign-operation-flows.md)列出检定、场景动作、保存和恢复的检查时点。
 新建和文件打开均核对所绑定的完整规则，自定义组合还要核验本机接受记录。活动运行、保存及本机残留恢复使用冻结材料。
 目标以应用随版本交付的[JSON 表结构声明](./docs/design/v2/storage-schema-and-planning.md)，
 按规则、机制、历史与未决状态闭包建立每次打开独占的 SQLite 运行空间，使用完整 JSON
@@ -157,13 +159,13 @@ Host 接口与完整战役文件
 ## 构建与测试
 
 从源码生成应用 WAR 可在仓库根目录运行 `mvn -DskipTests package`，产物为
-`target/dnd-tool-se-0.19.0.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
+`target/dnd-tool-se-0.20.0.war`。这条命令只打包。改动应用机制、API 或存储时，按变更选择
 JUnit 用例，例如启动逻辑用 `mvn '-Dtest=StorageApplicationListenerTest' test`。
 
 可运行规则模组用已有应用 WAR 运行作者场景。以下命令核对该 WAR 随附标准组合的巨剑攻击、伤害及目标剩余 HP。
 
 ```sh
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.20.0.war \
   --case weapon-damage rule-packages/srd51-runtime/scenarios/standard.json
 ```
 

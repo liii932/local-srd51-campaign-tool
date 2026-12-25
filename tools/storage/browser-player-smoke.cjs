@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {chromium} = require('playwright');
-const {observeStorageAction, waitForStorageReady, waitForHistoryCount} = require('./browser-action.cjs');
+const {characterFacts, historyPage, observeStorageAction, waitForStorageReady, waitForHistoryCount} = require('./browser-action.cjs');
 const {createNode, focusSpace, placeAtFocus, createScene, enterScene} = require('./browser-spaces.cjs');
 const [output, acknowledgement, storageRoot] = process.argv.slice(2);
 const resumeAfterRoster = acknowledgement === '--resume-after-roster';
@@ -79,7 +79,7 @@ async function main(){
   }else{
     assert.equal(initialState.storage.state,'ACTIVE');assert.equal(initialState.campaign.name,'玩家入席验证战役');assert.equal(initialState.campaign.revision,4);
     assert.deepEqual(initialState.campaign.domain.characters.map(card=>[card.name,card.kind]).sort(),[[PC,'PC'],[OTHER,'PC'],[SECRET,'NPC']].sort());
-    assert.equal(initialState.campaign.domain.roots.length,4);assert.deepEqual(initialState.campaign.domain.participation.members,[]);assert.deepEqual(initialState.campaign.domain.combats,[]);
+    assert.equal(initialState.campaign.domain.eventTail,4);assert.deepEqual(initialState.campaign.domain.participation.members,[]);assert.deepEqual(initialState.campaign.domain.combats,[]);
     const equipment=initialState.campaign.domain.characters.find(card=>card.name===PC).state.equipment;assert.equal(equipment.length,1);assert.equal(equipment[0].item.ruleKey,'item.dagger');assert.equal(equipment[0].location,'CARRIED');report.resumeFrom='exact roster checkpoint';
   }
   let current=await readHost();const pcId=current.campaign.domain.characters.find(card=>card.name===PC).id,otherId=current.campaign.domain.characters.find(card=>card.name===OTHER).id;
@@ -126,7 +126,7 @@ async function main(){
   cdp.on('Fetch.requestPaused',async event=>{try{if(!responseDropped){responseDropped=true;await cdp.send('Fetch.failRequest',{requestId:event.requestId,errorReason:'Failed'});await cdp.send('Fetch.disable');}else await cdp.send('Fetch.continueRequest',{requestId:event.requestId});}catch(failure){report.pageErrors.push(failure.message);}});
   await mobile.locator('#player-actions button:not([disabled])').first().click();
   await mobile.locator('#player-receipt:not([hidden])').waitFor();assert.equal(responseDropped,true);assert.equal(report.playerCommandPosts,1);assert.ok(report.receiptQueries>=1);
-  const after=await readHost();assert.equal(after.campaign.domain.roots.length,before.campaign.domain.roots.length+1);assert.equal(after.campaign.revision,before.campaign.revision+1);
+  const after=await readHost();assert.equal(after.campaign.domain.eventTail,before.campaign.domain.eventTail+1);assert.equal(after.campaign.revision,before.campaign.revision+1);
   assert.equal(await mobile.evaluate(()=>sessionStorage.getItem('dnd.player.pending')),null);await cdp.detach();
   report.checks.push('Actual command response dropped after HTTPS delivery; full resync plus exact accepted receipt unlocked once, with one POST and one root');
   phase='typed adjudication and narrative distinction';
@@ -138,7 +138,7 @@ async function main(){
   report.checks.push('A proposal consumed no game action until explicit bounded DM adjudication; player saw separate proposal and original die/result without secret DC');
   const beforeNarrative=await readHost();await mobile.locator('#player-proposal-text').fill('我提醒伙伴暂时不要触碰石门，等待大家靠近。');await mobile.locator('#player-proposal-form button').click();
   await host.locator('#host-players-refresh').click();await host.locator('#host-player-proposals .player-proposal').waitFor();const narrative=host.locator('#host-player-proposals .player-proposal').first();await narrative.locator('[name="text"]').fill('伙伴听到了提醒，大家在门前停下。');
-  await playerSetting('proposal-narrative',()=>narrative.getByRole('button',{name:'回应叙事，不执行检定',exact:true}).click());await mobile.locator('#player-proposals').getByText('DM 已回应叙事',{exact:true}).waitFor();assert.equal((await readHost()).campaign.domain.roots.length,beforeNarrative.campaign.domain.roots.length);
+  await playerSetting('proposal-narrative',()=>narrative.getByRole('button',{name:'回应叙事，不执行检定',exact:true}).click());await mobile.locator('#player-proposals').getByText('DM 已回应叙事',{exact:true}).waitFor();assert.equal((await readHost()).campaign.domain.eventTail,beforeNarrative.campaign.domain.eventTail);
   report.checks.push('Narrative-only response was visibly separate and added no game root or die');
   phase='campaign note audience and sharing scope';
   await host.getByText('共享给谁看',{exact:true}).click();
@@ -246,10 +246,10 @@ async function main(){
   const afterRoute = (await readHost()).campaign;
   const sceneSecond = domain => Number(domain.space.clocks.find(clock => clock.space.id === scene).second);
   assert.equal(afterRoute.revision, beforeDrop.revision + 1);
-  assert.equal(afterRoute.domain.roots.length, beforeDrop.domain.roots.length + 1);
+  assert.equal(afterRoute.domain.eventTail, beforeDrop.domain.eventTail + 1);
   assert.equal(sceneSecond(afterRoute.domain), sceneSecond(beforeDrop.domain) + 6);
   assert.equal(report.playerCommandPosts, 3);
-  await waitForHistoryCount(host, afterRoute.domain.roots.length);
+  await waitForHistoryCount(host, afterRoute.domain.eventTail);
   await waitForStorageReady(host);
   report.checks.push('Six ordered neighboring cells advanced one six-second interval, and the Host history synchronized automatically');
 
@@ -276,7 +276,7 @@ async function main(){
   const linked = (await readHost()).campaign;
   assert.equal(linked.revision, rolled.revision + 1);
   assert.deepEqual(linked.domain.roots.at(-1).rolls, []);
-  assert.deepEqual(linked.domain.characters, rolled.domain.characters);
+  assert.deepEqual(characterFacts(linked.domain.characters), characterFacts(rolled.domain.characters));
   const linkReceipt = secondTab.locator('#player-proposals .proposal-item').filter({hasText:linkedIntent});
   await linkReceipt.getByText('DM 已关联检定', {exact:true}).waitFor();
   const acceptedReceipt = (await readPlayer(secondTab)).view.proposals.find(item => item.text === linkedIntent).adjudication;
@@ -292,12 +292,14 @@ async function main(){
   phase = 'localized campaign history after Host reload';
   const otherMember = host.locator('#host-player-members .player-member').filter({hasText:`控制：${OTHER}`});
   await playerSetting('member', () => otherMember.getByRole('button', {name:'撤销这个成员的授权', exact:true}).click());
-  const {roots} = (await readHost()).campaign.domain;
+  const currentHost = await readHost();
+  const {roots} = await historyPage(host, currentHost);
   await host.reload();
   await waitForStorageReady(host);
-  await waitForHistoryCount(host, roots.length);
+  await waitForHistoryCount(host, currentHost.campaign.domain.eventTail);
   await host.locator('#campaign-log-toggle').click();
   await host.locator('#campaign-log-overlay').waitFor();
+  await require('./browser-action.cjs').waitForLogPage(host);
   const rows = await host.locator('#storage-history > li').allInnerTexts();
   const recent = roots.slice(-100);
   assert.equal(rows.length, recent.length);

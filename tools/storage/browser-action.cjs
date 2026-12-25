@@ -12,12 +12,22 @@ function waitForExactText(page, selector, expected) {
 }
 
 function waitForHistoryCount(page, expected) {
-  const selector = expected === 0 ? '#storage-history:not(:has(> li))'
-    : '#storage-history > li:nth-of-type(' + Math.min(expected, 100) + '):last-of-type';
-  const last = page.locator(selector);
-  // Once the visible list is full, its length alone cannot confirm a refresh.
-  const ready = expected > 100 ? last.filter({hasText: new RegExp('^' + expected + '[.] ')}) : last;
-  return ready.waitFor({state: 'attached'});
+  // The workspace always exposes the verified tail. History lists are mounted only on demand.
+  return page.locator('#storage-history[data-event-tail="' + expected + '"]').waitFor({state: 'attached'});
+}
+
+function waitForLogPage(page) {
+  return page.locator('#campaign-log-overlay[aria-busy="false"]:not([hidden])').waitFor();
+}
+
+async function historyPage(page, state, before = 0, filter = 'all') {
+  const query = new URLSearchParams({runId: state.storage.runId, epoch: state.campaign.epoch,
+    revision: state.campaign.revision, before, filter});
+  const response = await page.request.get(ORIGIN + '/api/host/storage/history?' + query);
+  assert.equal(response.status(), 200);
+  const result = await response.json();
+  assert.equal(result.eventTail, state.campaign.domain.eventTail);
+  return result;
 }
 
 // Card browsing is independent of the working form. Never refresh state to select a card.
@@ -42,6 +52,7 @@ async function readHistory(page) {
   const overlay = page.locator('#campaign-log-overlay');
   const wasOpen = await overlay.isVisible();
   if (!wasOpen) await page.locator('#campaign-log-toggle').click();
+  await waitForLogPage(page);
   const text = await page.locator('#storage-history').innerText();
   if (!wasOpen) await page.locator('#campaign-log-close').click();
   return text;
@@ -123,4 +134,11 @@ async function observeStorageAction(page, name, trigger, timing, timeout = 12000
   }
 }
 
-module.exports = {observeStorageAction, waitForStorageReady, waitForExactText, waitForHistoryCount, showCharacter, readHistory};
+// Linking a proposal can move the feedback window without changing any character.
+function characterFacts(cards) {
+  return cards.map(({history, ...card}) => ({
+    ...card, history: history && {current: history.current, eventCount: history.eventCount}
+  }));
+}
+
+module.exports = {characterFacts, historyPage, waitForLogPage, observeStorageAction, waitForStorageReady, waitForExactText, waitForHistoryCount, showCharacter, readHistory};

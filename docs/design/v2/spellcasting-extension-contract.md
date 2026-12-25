@@ -3,7 +3,7 @@
 本文定义从有限职业 profile 走向可扩展施法入口的**目标语义合同**。新增类型和行为尚未
 接入实际作者、执行或文件读写。现行施法见[施法作者来源](../../rules/schema-2-spell-authoring.md)
 及[有限施法合同](../../rules/schema-2-spells.md)。SQLite 已用本机接受的准确规则组合运行
-现行有限机制，并通过 `RULE_BOUND_CAMPAIGN` format 3 保存与恢复这些机制的完整业务事实。
+现行有限机制，并通过 `RULE_BOUND_CAMPAIGN` format 5 保存与恢复这些机制的完整业务事实。
 新增机制需连同规则支持门、实际消费者及完整文件生命周期分别采用。[采用边界](adoption-boundaries.md)
 · [领域接合表](domain-integration.md)
 

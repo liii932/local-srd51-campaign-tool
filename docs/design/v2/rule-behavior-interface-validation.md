@@ -599,7 +599,7 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 发布、真实数据库变更或部署资格。
 
 程序列区分有限 INTERNAL 场景消费者和当前 SQLite 可移植 `RULE_BOUND_CAMPAIGN`
-format 3。后者的原有运行、检查点与直接打开证据仍按[采用边界](adoption-boundaries.md)
+format 5。后者的原有运行、检查点与直接打开证据仍按[采用边界](adoption-boundaries.md)
 判定，不能将本文新设计的业务图算作已经由该文件格式读写。
 
 复验时先固定待验证的合同内容和样例范围，再逐项核对声明、权威输入、阶段/成本、随机、

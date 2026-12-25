@@ -3,6 +3,7 @@ package com.dndtool.service.storage;
 import com.dndtool.service.Schema2CharacterRuntime;
 
 import com.dndtool.service.CampaignDomainEngine;
+import com.dndtool.service.HistorySequence;
 import com.dndtool.service.Schema2PreparationIdentity;
 import com.dndtool.service.Schema2CombatState;
 import com.dndtool.service.Schema2MeleeControlRules;
@@ -10,24 +11,105 @@ import com.google.gson.*;
 import java.util.*;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import static com.dndtool.service.storage.CampaignDomainData.*;
 import com.dndtool.service.storage.CampaignDomainData.Character;
 
 /** Validated application commands. All results remain private until the caller commits the common transaction. */
 public final class CampaignDomainCommands {
-    private final CampaignDomainEngine engine = new CampaignDomainEngine();
-    public State apply(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operationId, String intent, IntUnaryOperator dice) {
-        return apply(snapshot, action, input, operationId, intent, dice, snapshot.domains() == null ? CampaignParticipationData.Actor.dm(null, null) : CampaignParticipationCommands.actualActor(snapshot.domains(), action, input));
+    private final CampaignDomainEngine engine = new CampaignDomainEngine(CampaignJournal.CHECKPOINTS);
+    private final CampaignSpaceCommands spaces = new CampaignSpaceCommands(engine);
+    private List<Root> measured;
+    private long tailBytes;
+    /** Bind actor and intent before receipt lookup. The action stays deferred until all gates pass. */
+    record Submission(String intent, Supplier<State> operation) {
+        State execute() { return operation.get(); }
     }
-    public State apply(CampaignData.Snapshot snapshot, String action, JsonObject supplied, UUID operationId, String intent, IntUnaryOperator random, CampaignParticipationData.Actor actor) {
+
+    Submission bind(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operationId, long revision,
+            IntUnaryOperator dice, CampaignParticipationData.Actor requested) {
+        var actor = requested == null ? CampaignParticipationCommands.actualActor(snapshot.domains(), action, input) : requested;
+        if (requested != null) CampaignParticipationCommands.validateActor(snapshot.domains(), action, input, actor);
+        var intent = intent(revision, action, input, actor);
+        return new Submission(intent.digest(), () -> execute(snapshot, action, input, operationId, revision, intent, dice, actor,
+                CampaignDomainValidation.retainedEventOperations(snapshot.domains())));
+    }
+
+    private record Intent(String request, String digest) { }
+
+    private static Intent intent(long revision, String action, JsonObject input, CampaignParticipationData.Actor actor) {
+        var request = new String(CampaignJson.canonical(input), java.nio.charset.StandardCharsets.UTF_8);
+        return new Intent(request, CampaignJson.commandIntent("DOMAIN_COMMAND", revision, action, request,
+                CampaignDomainCodec.text(actor)));
+    }
+
+    static String domainIntent(long revision, String action, JsonObject input, CampaignParticipationData.Actor actor) {
+        return intent(revision, action, input, actor).digest();
+    }
+
+    /** Standalone scenarios continue the current run. Storage binds its own revision, including zero on reopen. */
+    public State apply(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operationId, IntUnaryOperator dice) {
+        return apply(snapshot, action, input, operationId, dice, null);
+    }
+    public State apply(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operationId,
+            IntUnaryOperator dice, CampaignParticipationData.Actor actor) {
+        long revision = snapshot.history().isEmpty() ? 0 : snapshot.history().getLast().revision() + 1;
+        var after = bind(snapshot, action, input, operationId, revision, dice, actor).execute();
+        if (!needsCut(snapshot.history(), after.roots())) return after;
+        var result = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), after);
+        return CampaignDomainValidation.validate(result, null, this).domains();
+    }
+
+    // Standalone rule scenarios have no storage coordinator to roll over their live histories.
+    private synchronized boolean needsCut(List<Root> before, List<Root> after) {
+        if (measured != before) {
+            tailBytes = 0;
+            for (Root root : HistorySequence.active(before)) tailBytes += CampaignDomainCodec.encode(root).length + 1;
+        }
+        tailBytes += CampaignDomainCodec.encode(after.getLast()).length + 1;
+        measured = after;
+        return CampaignVolumes.full(HistorySequence.active(after).size(), tailBytes);
+    }
+
+    /** Only the contiguous replay path can extend an index instead of inspecting a fresh input. */
+    final class Replay {
+        private final Set<UUID> operations;
+        private CampaignData.Snapshot current;
+
+        Replay(CampaignData.Snapshot base) {
+            current = base;
+            operations = CampaignDomainValidation.retainedEventOperations(base.domains());
+        }
+
+        void checkpoint(CampaignData.Snapshot sealed) {
+            current = sealed;
+        }
+
+        State advance(Root root, JsonObject input, IntUnaryOperator dice) {
+            CampaignParticipationCommands.validateActor(current.domains(), root.kind(), input, root.actor());
+            if (root.revision() != 0 && (current.history().isEmpty()
+                    || root.revision() != current.history().getLast().revision() + 1))
+                throw CampaignJson.bad("Discontinuous run revision");
+            var intent = intent(root.revision(), root.kind(), input, root.actor());
+            if (!intent.digest().equals(root.intent())) throw CampaignJson.bad("Root intent differs from the original request");
+            var checked = execute(current, root.kind(), input, root.operationId(), root.revision(), intent, dice, root.actor(), operations);
+            if (!checked.roots().getLast().equals(root))
+                throw CampaignJson.bad("Root result differs from its exact intent, prefix and original dice");
+            // A scene event shares the root ID. All character children are recorded by characterOperations.
+            operations.add(root.operationId());
+            operations.addAll(root.characterOperations());
+            current = new CampaignData.Snapshot(current.campaignId(), current.name(), checked);
+            return checked;
+        }
+    }
+
+    private State execute(CampaignData.Snapshot snapshot, String action, JsonObject supplied, UUID operationId,
+            long revision, Intent intent, IntUnaryOperator random, CampaignParticipationData.Actor actor, Set<UUID> retainedOperations) {
         State before = snapshot.domains();
         List<CampaignSpaceData.Die> rolls = new ArrayList<>();
         IntUnaryOperator dice = sides -> { int value = random.applyAsInt(sides); rolls.add(new CampaignSpaceData.Die(sides, value)); return value; };
-        if (before == null) throw new StorageException("RULE_NOT_SELECTED", "Select the current campaign runtime module");
-        if (before.roots().size() >= 100000) throw new StorageException("CAPACITY", "Complete root history is full");
-        Set<UUID> retainedOperations = CampaignDomainValidation.retainedEventOperations(before);
+        CampaignVolumes.requireNextRoot(before);
         if (retainedOperations.contains(operationId)) throw new StorageException("IDEMPOTENCY_CONFLICT", "This business identity already belongs to retained history");
-        CampaignParticipationCommands.validateActor(before, action, supplied, actor);
         JsonObject input = CampaignSpaceCommands.input(before, action, supplied);
         CampaignParticipationCommands.requireExecutionPermission(before, action, input, actor);
         var context = before.material().restore();
@@ -39,7 +121,7 @@ public final class CampaignDomainCommands {
         var space = before.space();
         UUID subject = UUID.fromString(snapshot.campaignId()), combatId = null; String oldText = "", newText = "";
         if (CampaignSpaceCommands.ACTIONS.contains(action)) {
-            var result = CampaignSpaceCommands.resolve(snapshot, action, input, operationId, dice, retainedOperations);
+            var result = spaces.resolve(snapshot, action, input, operationId, dice, retainedOperations);
             var changed = result.state(); subject = result.subject(); combatId = result.combatId();
             characters = new ArrayList<>(changed.characters()); combats = new ArrayList<>(changed.combats());
             positions = new ArrayList<>(changed.positions()); space = changed.space();
@@ -54,7 +136,7 @@ public final class CampaignDomainCommands {
             }
             case CampaignClues.WITHDRAW -> subject = CampaignClues.withdraw(before, input);
             case "manual-create", "manual-profile", "manual-field", "manual-class", "manual-proficiency", "manual-item", "manual-check" -> {
-                var result=CampaignManualCommands.resolve(before,action,input,operationId,dice);
+                var result = CampaignManualCommands.execute(before, CampaignManualCommands.parse(action, input), operationId, dice);
                 manual=result.state().manual();positions=new ArrayList<>(result.state().positions());items=new ArrayList<>(result.state().items());
                 subject=result.subjectId();newText=CampaignDomainCodec.text(result.audit());
             }
@@ -121,7 +203,7 @@ public final class CampaignDomainCommands {
                 if (elapsed > 0) space = CampaignSpaceCommands.advance(before, elapsed);
             }
             case CampaignAdjudicationCommands.EXECUTE -> {
-                var result = CampaignAdjudicationCommands.resolve(snapshot, input, operationId, dice);
+                var result = CampaignAdjudicationCommands.resolve(snapshot, input, operationId, dice, engine, retainedOperations);
                 characters = new ArrayList<>(result.state().characters()); positions = new ArrayList<>(result.state().positions()); items = new ArrayList<>(result.state().items());
                 subject = result.subjectId(); newText = CampaignDomainCodec.text(result.audit());
             }
@@ -130,7 +212,8 @@ public final class CampaignDomainCommands {
                 subject = audit.link().characterId(); newText = CampaignDomainCodec.text(audit);
             }
             case "check-effects" -> {
-                var result = CampaignCheckEffects.resolve(snapshot, input, operationId, dice);
+                var result = CampaignCheckEffects.resolve(before, CampaignCheckEffects.read(input), operationId, dice,
+                        engine, retainedOperations, false);
                 characters = new ArrayList<>(result.state().characters());
                 positions = new ArrayList<>(result.state().positions());
                 items = new ArrayList<>(result.state().items());
@@ -138,7 +221,7 @@ public final class CampaignDomainCommands {
                 newText = CampaignDomainCodec.text(result.audit());
             }
             case CampaignGroupCheck.ACTION -> {
-                var result = CampaignGroupCheck.resolve(before, context, input, operationId, retainedOperations, dice);
+                var result = CampaignGroupCheck.resolve(before, context, input, operationId, retainedOperations, engine, dice);
                 characters = new ArrayList<>(result.characters());
                 subject = result.subjectId();
                 newText = CampaignDomainCodec.text(result.audit());
@@ -172,7 +255,7 @@ public final class CampaignDomainCommands {
                         && actor.characterId().equals(battle.activeActor()) && battle.combatants().stream().noneMatch(combatant ->
                             combatant.characterId().equals(actor.characterId()) && combatant.hasOpenAttackSequence()))
                     throw new IllegalArgumentException("S2_COMBAT_SEQUENCE_UNAVAILABLE");
-                var changed = CampaignSpaceCommands.sceneCommand(snapshot.campaignId(), before, combatId, operationId,
+                var changed = spaces.sceneCommand(snapshot.campaignId(), before, combatId, operationId,
                         command, dice, retainedOperations);
                 characters = new ArrayList<>(changed.characters()); combats = new ArrayList<>(changed.combats()); positions = new ArrayList<>(changed.positions()); space = changed.space();
             }
@@ -214,8 +297,9 @@ public final class CampaignDomainCommands {
         List<UUID> childOperations = characterOperations(before.characters(), characters, retainedOperations);
         characters.sort(Comparator.comparing(c -> c.id().toString())); combats.sort(Comparator.comparing(c -> c.current().combatId().toString()));
         nodes.sort(Comparator.comparing(n -> n.id().toString())); positions.sort(Comparator.comparing(p -> p.characterId().toString())); items.sort(Comparator.comparing(i -> i.id().toString()));
-        var audit = new CampaignSpaceData.Audit(before.space(), space, before.positions(), positions, new String(CampaignJson.canonical(supplied), java.nio.charset.StandardCharsets.UTF_8));
-        List<Root> roots = new ArrayList<>(before.roots()); roots.add(new Root(roots.size() + 1L, operationId, action, subject, intent, oldText, newText, childOperations, combatId, actor, audit, rolls));
+        var audit = CampaignSpaceData.Audit.between(before.space(), space, before.positions(), positions, intent.request());
+        var roots = HistorySequence.append(before.roots(), new Root(before.roots().size() + 1L, revision,
+                operationId, action, subject, intent.digest(), oldText, newText, childOperations, combatId, actor, audit, rolls));
         participation = CampaignParticipationCommands.afterSpaceChange(before.space(), space, before.positions(), positions, participation);
         var after = new State(before.material(), characters, combats, nodes, positions, items, roots,manual,participation,space);
         CampaignParticipationCommands.validateCurrent(after);

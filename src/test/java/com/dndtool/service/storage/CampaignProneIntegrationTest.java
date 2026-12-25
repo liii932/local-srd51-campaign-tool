@@ -411,9 +411,10 @@ class CampaignProneIntegrationTest {
                     f.combatInput(Command.exploreMove(fighter, List.of(cell(3, 1), cell(4, 2))))));
             assertEquals(occupied, f.access());
             f.combat(Command.exploreMove(fighter, List.of(cell(3, 1), cell(4, 1), cell(5, 1))));
-            assertMovement(f.movement(), 3, 15, MovementStatus.COMPLETED);
+            var move = CampaignSpaceCommands.currentBattle(f.state()).events().getLast();
+            assertMovement(move.resolution().explorationMovement(), 3, 15, MovementStatus.COMPLETED);
             assertNull(f.battle().activeFlow());
-            assertTrue(f.battle().flows().getLast().windows().isEmpty());
+            assertEquals(move.before().flows(), move.after().flows());
             assertTrue(f.actor(guard).reactionAvailable());
             assertTrue(f.actor(fighter).prone());
             assertEquals(second + 6, f.state().space().clock(scene).second());
@@ -503,25 +504,25 @@ class CampaignProneIntegrationTest {
         movementRule.addProperty("algorithm", "UNKNOWN_WALK_ALGORITHM");
         assertCode("INVALID_FILE", () -> service.importFile(resign(material)));
 
-        var audit = CampaignJson.read(complete);
+        var audit = CampaignArchiveFixture.expand(complete);
         var history = audit.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
+        var last = history.getAsJsonArray("events").asList().getLast().getAsJsonObject();
+        var resolution = last.getAsJsonObject("resolution");
         var current = history.getAsJsonObject("current");
-        var movement = current.getAsJsonArray("flows").asList().getLast().getAsJsonObject()
-                .getAsJsonArray("movements").get(0).getAsJsonObject();
+        boolean instant = last.getAsJsonObject("command").get("kind").getAsString().equals("EXPLORATION_MOVE");
+        var movement = instant ? resolution.getAsJsonObject("explorationMovement")
+                : current.getAsJsonArray("flows").asList().getLast().getAsJsonObject()
+                        .getAsJsonArray("movements").get(0).getAsJsonObject();
         assertEquals(5, movement.get("spent").getAsInt());
         movement.addProperty("spent", "10");
-        history.getAsJsonArray("events").asList().getLast().getAsJsonObject().getAsJsonObject("resolution")
-                .add("after", current.deepCopy());
+        if (!instant) resolution.add("after", current.deepCopy());
         assertCode("INVALID_FILE", () -> service.importFile(resign(audit)));
         assertEquals(before, service.status());
     }
 
     private static byte[] resign(JsonObject file) {
-        var integrity = file.remove("integrity").getAsJsonObject();
         file.addProperty("fileKey", id());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
-        return CampaignJson.canonical(file);
+        return CampaignArchiveFixture.seal(file);
     }
 
     private static Command readyMove(UUID actor, ReadyTrigger trigger, List<Position> path) {

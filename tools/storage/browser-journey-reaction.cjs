@@ -55,7 +55,7 @@ async function resolveJourneyReaction(table, fixture) {
     ['OPEN', 1, 'MOVEMENT_LEAVE_REACH_BEFORE', mover]);
   assert.deepEqual(window.trigger.position, path[1]);
   assert.deepEqual([opportunity.status, opportunity.selectionFrameKey], ['PENDING', flow.leafFrameKey]);
-  assert.equal(waiting.roots.length, before.roots.length + 1);
+  assert.equal(waiting.eventTail, before.eventTail + 1);
   assert.deepEqual(event(waiting).resolution.rolls, []);
   assert.deepEqual(resources(waiting), resources(before));
   assert.equal(goblin(waiting).hitPoints, goblin(before).hitPoints);
@@ -79,7 +79,7 @@ async function resolveJourneyReaction(table, fixture) {
   const decided = (await hostState()).campaign.domain;
   const attackEvent = event(decided);
   const attackRoot = decided.roots.at(-1);
-  assert.equal(decided.roots.length, restored.roots.length + 1);
+  assert.equal(decided.eventTail, restored.eventTail + 1);
   assert.equal(attackRoot.operationId, receipt.requestId);
   assert.deepEqual(attackRoot.actor, {kind: 'PLAYER', memberId: members.fighter, representedMemberId: null, characterId: fighter});
   assert.equal(attackEvent.command.kind, 'DECLARE_OPPORTUNITY_ATTACK');
@@ -95,7 +95,7 @@ async function resolveJourneyReaction(table, fixture) {
     const choice = await playerCommand('fighter', /^按通常伤害结算/);
     assert.equal(choice.knockoutResult.disposition, 'DECLINED');
     resolved = (await hostState()).campaign.domain;
-    assert.equal(resolved.roots.length, decided.roots.length + 1);
+    assert.equal(resolved.eventTail, decided.eventTail + 1);
     assert.equal(resolved.roots.at(-1).operationId, choice.requestId);
     assert.deepEqual(resolved.roots.at(-1).actor, attackRoot.actor);
     assert.equal(event(resolved).command.kind, 'DECLINE_KNOCKOUT');
@@ -126,7 +126,7 @@ async function resolveJourneyReaction(table, fixture) {
   const continued = (await hostAction('domain', () => host.getByRole('button', {name: '继续结算行动', exact: true}).click())).campaign.domain;
   const complete = currentFlow(continued);
   const steps = result.dropped ? 1 : path.length;
-  assert.equal(continued.roots.length, afterRoll.roots.length + 1);
+  assert.equal(continued.eventTail, afterRoll.eventTail + 1);
   assert.equal(continued.roots.at(-1).actor.kind, 'DM');
   assert.equal(event(continued).command.kind, 'CONTINUE_MOVEMENT');
   assert.deepEqual(event(continued).resolution.rolls, []);

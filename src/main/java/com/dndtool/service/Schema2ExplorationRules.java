@@ -6,7 +6,6 @@ import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
 import com.dndtool.service.Schema2CombatRules.Context;
 import java.util.*;
 
-import static com.dndtool.module.composition.Schema2CompositionKernel.*;
 import static com.dndtool.service.Schema2CombatState.*;
 
 /** Finite scene-owner plans; the scene clock determines effect deadlines and each character retains experienced time. */
@@ -15,7 +14,6 @@ public final class Schema2ExplorationRules {
         public TimePlan {changes=List.copyOf(changes);after=Map.copyOf(after);}
     }
     public record MoveBudget(Position start, int maxSteps, int stepCostFeet) { }
-    public record PreparedHealth(Schema2CharacterHealthRules.PreparedHealth prepared,VitalEffectKind kind) { }
     private Schema2ExplorationRules() { }
 
     public static void requireExploration(Battle battle) {
@@ -25,17 +23,47 @@ public final class Schema2ExplorationRules {
 
     /** No fabricated turns: an unstable zero-HP character must receive care or enter a real turn order. */
     public static void requireTimeSafe(Map<UUID,Context> roster,int seconds) {
+        planTime(roster, seconds, null, Schema2ExplorationRules::checkedClock);
+    }
+
+    public static TimePlan advanceTime(Map<UUID,Context> roster,int seconds,UUID frameKey) {
+        uuid(frameKey);
+        return planTime(roster, seconds, frameKey, Schema2ExplorationRules::checkedClock);
+    }
+
+    private static Schema2CharacterRuntime.State checkedClock(Context context, int seconds) {
+        return Schema2CombatTimeRules.advanceExplorationSeconds(context.material(), context.character(), seconds);
+    }
+
+    /** Only the combat preflight owns a roster already validated against its frozen material. */
+    static TimePlan planSceneTime(Map<UUID,Context> roster, int seconds, UUID frameKey) {
+        uuid(frameKey);
+        return planTime(roster, seconds, frameKey,
+                (context, elapsed) -> Schema2CombatTimeRules.advanceClock(context.character(), elapsed));
+    }
+
+    private static TimePlan planTime(Map<UUID,Context> roster, int seconds, UUID frameKey,
+            java.util.function.BiFunction<Context, Integer, Schema2CharacterRuntime.State> advance) {
         if (seconds < 1 || seconds > Schema2CombatTimeRules.MAX_EXPLORATION_SECONDS || roster.isEmpty() && !(roster instanceof Schema2SceneRoster))
             throw invalid("S2_EXPLORATION_TIME_INPUT");
-        if (roster.isEmpty()) requireSceneTime(Schema2SceneRoster.second(roster), seconds);
-        Long now=null;
-        for(Context context:roster.values()) {
-            var state=context.character();long value=context.sceneSecond();
-            if(now!=null&&value!=now) throw invalid("S2_COMBAT_CLOCK_MISMATCH");now=value;
-            requireSceneTime(value,seconds);
-            if(state.hitPoints()==0&&!state.health().stable()&&!state.health().dead()) throw invalid("S2_EXPLORATION_UNSTABLE_CHARACTER");
-            Schema2CombatTimeRules.advanceExplorationSeconds(context.material(),state,seconds);
+        long now = Schema2SceneRoster.second(roster);
+        requireSceneTime(now, seconds);
+        List<HealthChange> changes = new ArrayList<>();
+        Map<UUID,Context> after = new LinkedHashMap<>();
+        for (UUID id : roster.keySet().stream().sorted(Schema2CombatHistory.UUID_ORDER).toList()) {
+            Context context = roster.get(id);
+            if (context.sceneSecond() != now) throw invalid("S2_COMBAT_CLOCK_MISMATCH");
+            var before = context.character();
+            if (before.hitPoints() == 0 && !before.health().stable() && !before.health().dead())
+                throw invalid("S2_EXPLORATION_UNSTABLE_CHARACTER");
+            var next = advance.apply(context, seconds);
+            if (frameKey == null) continue;
+            changes.add(new HealthChange(id, before, next, frameKey, 0, false,
+                    new HealthResult(List.of(), null, null, 0, (int) Math.max(0, next.hitPoints() - before.hitPoints())),
+                    false, true, seconds));
+            after.put(id, context.after(next, seconds));
         }
+        return new TimePlan(seconds, changes, after);
     }
 
     static void requireSceneTime(long before, int seconds) {
@@ -43,24 +71,14 @@ public final class Schema2ExplorationRules {
             throw invalid("S2_COMBAT_TIME_CAPACITY");
     }
 
-    public static TimePlan advanceTime(Map<UUID,Context> roster,int seconds,UUID frameKey) {
-        uuid(frameKey);requireTimeSafe(roster,seconds);
-        List<HealthChange> changes=new ArrayList<>();Map<UUID,Context> after=new LinkedHashMap<>();
-        for(UUID id:roster.keySet().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
-            Context context=roster.get(id);var before=context.character();
-            var next=Schema2CombatTimeRules.advanceExplorationSeconds(context.material(),before,seconds);
-            changes.add(new HealthChange(id,before,next,frameKey,0,false,
-                    new HealthResult(List.of(),null,null,0,(int)Math.max(0,next.hitPoints()-before.hitPoints())),false,true,seconds));
-            after.put(id,context.after(next,seconds));
-        }
-        return new TimePlan(seconds,changes,after);
-    }
-
     /** The shared six-second movement budget, independent of the route's occupancy. */
     public static MoveBudget moveBudget(Map<UUID,Context> roster,Battle battle,UUID actor) {
         requireExploration(battle);
-        if (battle.flows().size() >= Schema2CombatRules.MAX_FLOWS) throw invalid("ACTION_FLOW_LIMIT_EXCEEDED");
         requireTimeSafe(roster,6);
+        return movement(roster, battle, actor);
+    }
+
+    private static MoveBudget movement(Map<UUID,Context> roster, Battle battle, UUID actor) {
         Context context=roster.get(actor);
         if(context==null||context.character().hitPoints()==0||context.character().health().dead()) throw invalid("S2_COMBAT_ACTOR_INACTIVE");
         Combatant mover=battle.combatants().stream().filter(c->c.characterId().equals(actor)).findFirst()
@@ -72,7 +90,13 @@ public final class Schema2ExplorationRules {
 
     /** One interval preserves each cell boundary for zone reconciliation. */
     public static void prepareMove(Map<UUID,Context> roster,Battle battle,UUID actor,List<Position> path) {
-        MoveBudget budget = moveBudget(roster, battle, actor);
+        requireExploration(battle);
+        requireTimeSafe(roster, 6);
+        requireRoute(roster, battle, actor, path);
+    }
+
+    static void requireRoute(Map<UUID,Context> roster, Battle battle, UUID actor, List<Position> path) {
+        MoveBudget budget = movement(roster, battle, actor);
         if(path==null||path.isEmpty()||path.size()>budget.maxSteps()) throw invalid("S2_EXPLORATION_PATH");
         Set<Position> occupied=new HashSet<>();
         for(Combatant other:battle.combatants()) if(!other.characterId().equals(actor)) occupied.add(other.position());
@@ -83,17 +107,14 @@ public final class Schema2ExplorationRules {
         }
     }
 
-    public static PreparedHealth prepareHealth(Map<UUID,Context> roster,Battle battle,UUID target,HealthInput input) {
+    public static Schema2CharacterHealthRules.PreparedHealth prepareHealth(
+            Map<UUID, Context> roster, Battle battle, UUID target, HealthInput input) {
         requireExploration(battle);
         Context context=roster.get(target);
         if(context==null||input==null||input.effect()==null) throw invalid("S2_EXPLORATION_HEALTH_INPUT");
         var command=new Schema2CharacterRuntime.Command("HEALTH_EFFECT_RESOLVED",null,0,null,null,null,
                 GrowthChoices.EMPTY,null,null,null,input);
-        var prepared=new Schema2CharacterHealthRules().prepare(context.material(),context.character(),command);
-        var effects=context.material().projection().rules().stream().filter(FinalVitalEffect.class::isInstance).map(FinalVitalEffect.class::cast)
-                .filter(r->r.enabled()&&r.identity().equals(input.effect())).toList();
-        if(effects.size()!=1) throw invalid("S2_HEALTH_EFFECT_UNSUPPORTED");
-        return new PreparedHealth(prepared,effects.getFirst().definition().kind());
+        return new Schema2CharacterHealthRules().prepare(context.material(), context.character(), command);
     }
 
     /** Minimum return length with the current occupancy in the same eight-direction movement grid. */

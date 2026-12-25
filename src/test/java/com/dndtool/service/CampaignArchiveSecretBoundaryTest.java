@@ -20,6 +20,9 @@ import org.junit.jupiter.api.Test;
 final class CampaignArchiveSecretBoundaryTest {
     private static final List<Path> CODEC_SOURCES = List.of(
             Path.of("src/main/java/com/dndtool/service/storage/CampaignCodec.java"),
+            Path.of("src/main/java/com/dndtool/service/storage/CampaignVolumes.java"),
+            Path.of("src/main/java/com/dndtool/service/storage/CampaignJournal.java"),
+            Path.of("src/main/java/com/dndtool/service/storage/CampaignResultProof.java"),
             Path.of("src/main/java/com/dndtool/service/storage/CampaignDomainCodec.java"));
 
     @Test
@@ -32,10 +35,10 @@ final class CampaignArchiveSecretBoundaryTest {
                 "formatVersion", "integrity"), file.keySet());
         assertEquals(Set.of("campaignKey", "eventTail", "name"), file.getAsJsonObject("campaign").keySet());
         var domains = file.getAsJsonObject("domains");
-        assertEquals(Set.of("type", "material", "characters", "combats", "nodes", "positions", "items",
-                "roots", "manual", "participation", "space"), domains.keySet());
-        assertEquals(Set.of("type", "members", "controls", "shares", "exploration"),
-                domains.getAsJsonObject("participation").keySet());
+        assertEquals(Set.of("type", "material", "volumes", "roots", "resultDigest"), domains.keySet());
+        assertEquals(0, domains.getAsJsonArray("volumes").size());
+        assertEquals(0, domains.getAsJsonArray("roots").size());
+        assertEquals("campaign.Archive", domains.get("type").getAsString());
     }
 
     @Test

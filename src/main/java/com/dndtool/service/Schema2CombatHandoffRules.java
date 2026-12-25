@@ -37,7 +37,7 @@ final class Schema2CombatHandoffRules {
         HandoffState handoff = battle.handoff();
         if (handoff == null || handoff.arrivals().size() > 1
                 || handoff.exit() == null && (!handoff.arrivals().isEmpty() || !handoff.withdrawals().isEmpty())
-                || handoff.withdrawals().size() > Schema2CombatHistory.MAX_EVENTS)
+                || handoff.withdrawals().size() > battle.version())
             return false;
         Set<UUID> operations = new HashSet<>();
         for (Withdrawal withdrawal : handoff.withdrawals()) {

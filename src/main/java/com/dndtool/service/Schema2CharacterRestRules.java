@@ -22,7 +22,7 @@ public final class Schema2CharacterRestRules {
     /** A supplied roll is a previously drawn server result, never an input accepted by the command. */
     public State apply(ProductionSchema2Projection material, State before, Command command, Integer roll) {
         growth.validateState(material, before); validateState(material, before);
-        if (!handles(command) || before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1)
+        if (!handles(command) || !Schema2CharacterRuntime.versionFits(before.version(), 1))
             throw invalid("S2_REST_COMMAND");
         RestDefinition definition = definition(material);
         for (ClassLevel characterClass : before.classes()) {

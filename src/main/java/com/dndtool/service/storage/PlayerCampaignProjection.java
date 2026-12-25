@@ -54,14 +54,15 @@ public final class PlayerCampaignProjection {
             scenes.add(spaceView(state, own, visible, Set.of(), CampaignSpaceData.Ref.world(node.id()), node.name(), focus, null, "世界节点"));
         List<String> allowedLogs = new ArrayList<>();
         UUID campaign = UUID.fromString(access.snapshot().campaignId());
-        for (var root : state.roots()) {
+        for (var root : CampaignJournal.headers(state.roots()).reversed()) {
+            if (allowedLogs.size() == 50) break;
             if (!(shared(state, member, ShareKind.LOG, campaign) || shared(state, member, ShareKind.LOG, root.operationId()))) continue;
             // A shared log is not a member directory or a route to hidden action dependencies.
-            if (root.kind().equals("note")) allowedLogs.add(root.after());
+            if (root.kind().equals("note")) allowedLogs.add(CampaignJournal.root(state.roots(), root).after());
             else if (root.actor().characterId() != null && visible.contains(root.actor().characterId()))
                 allowedLogs.add(characterName(state, root.actor().characterId()) + "：" + actionLabel(root.kind()));
         }
-        allowedLogs.stream().skip(Math.max(0, allowedLogs.size() - 50)).forEach(text -> { JsonObject item = new JsonObject(); item.addProperty("text", text); logs.add(item); });
+        allowedLogs.reversed().forEach(text -> { JsonObject item = new JsonObject(); item.addProperty("text", text); logs.add(item); });
         shared.add("cards", summaries); shared.add("scenes", scenes); shared.add("logs", logs); view.add("shared", shared);
         view.add("pending", pending(state, member, own));
         return view;
@@ -177,8 +178,9 @@ public final class PlayerCampaignProjection {
     private static Map<UUID, String> recentTurnOutcomes(Schema2CombatHistory.History history, UUID observer, Set<UUID> monsters) {
         if (history == null || observer == null || monsters.isEmpty()) return Map.of();
         Map<UUID, String> outcomes = new HashMap<>();
-        for (var event : history.events().reversed()) {
-            if (event.command() == null || event.command().kind() != Schema2CombatState.Kind.TURN_UNDEAD) continue;
+        for (int i = history.events().size() - 1; i >= 0; i--) {
+            if (CampaignJournal.index(history.events(), i).kind() != Schema2CombatState.Kind.TURN_UNDEAD) continue;
+            var event = history.events().get(i);
             for (var save : event.resolution().turnUndeadSaves()) {
                 if (monsters.contains(save.targetId()) && Schema2ObservationRules.visible(event.before(), observer, save.targetId()))
                     outcomes.putIfAbsent(save.targetId(), turnOutcome(save));
@@ -195,8 +197,8 @@ public final class PlayerCampaignProjection {
             throw new StorageException("PLAYER_REQUEST_UNAVAILABLE", "Request is unavailable");
         var history = root.combatId() == null ? null : domain.combats().stream()
                 .filter(c -> c.current().combatId().equals(root.combatId())).findFirst().orElse(null);
-        var event = history == null ? null : history.events().stream()
-                .filter(e -> e.operationId().equals(root.operationId())).findFirst().orElse(null);
+        var event = history == null ? null : CampaignJournal.matching(history.events(),
+                e -> e.operationId().equals(root.operationId())).findFirst().orElse(null);
         var active = event == null ? null : event.after().activeFlow();
         boolean waiting = active != null;
         if (active != null) {
@@ -343,16 +345,17 @@ public final class PlayerCampaignProjection {
     private static void addLatestCantrip(JsonObject card, CampaignDomainData.State domain, UUID member, UUID caster) {
         var history = CampaignSpaceCommands.currentBattle(domain);
         if (history == null || !shared(domain, member, ShareKind.SCENE, history.current().combatId())) return;
-        for (var entry : history.events().reversed()) {
+        for (int i = history.events().size() - 1; i >= 0; i--) {
+            if (CampaignJournal.index(history.events(), i).kind() != Schema2CombatState.Kind.CAST) continue;
+            var entry = history.events().get(i);
             if (!isCantrip(entry) || !caster.equals(entry.command().actorId())) continue;
-            boolean submitted = domain.roots().stream().anyMatch(root -> root.operationId().equals(entry.operationId())
+            boolean submitted = CampaignJournal.headers(domain.roots()).stream().anyMatch(root -> root.operationId().equals(entry.operationId())
                     && root.actor().kind() == ActorKind.PLAYER && member.equals(root.actor().memberId()));
             if (!submitted) continue;
             UUID target = entry.command().castInput().targets().getFirst();
             if (!visible(domain, member).contains(target) && !visibleMonsters(domain, member, history.current().combatId()).contains(target)) return;
             var rootFlow = entry.after().flows().getLast();
-            for (var step : history.events()) {
-                if (step.after().version() < entry.after().version()) continue;
+            for (var step : history.events().subList(i, history.events().size())) {
                 var flow = step.after().flows().stream().filter(f -> f.flowKey().equals(rootFlow.flowKey())).findFirst().orElseThrow();
                 var outcome = cantripOutcome(domain, step, flow);
                 if (outcome != null) {
@@ -392,18 +395,20 @@ public final class PlayerCampaignProjection {
     private static void addLatestBurningHands(JsonObject card, CampaignDomainData.State domain, UUID member, UUID caster) {
         var history = CampaignSpaceCommands.currentBattle(domain);
         if (history == null) return;
-        for (var event : history.events().reversed()) {
+        for (int i = history.events().size() - 1; i >= 0; i--) {
+            if (CampaignJournal.index(history.events(), i).kind() != Schema2CombatState.Kind.CAST) continue;
+            var event = history.events().get(i);
             var command = event.command();
             if (command.kind() != Schema2CombatState.Kind.CAST || !caster.equals(command.actorId())
                     || command.castInput().coneDirection() == null) continue;
-            boolean submitted = domain.roots().stream().anyMatch(root -> root.operationId().equals(event.operationId())
+            boolean submitted = CampaignJournal.headers(domain.roots()).stream().anyMatch(root -> root.operationId().equals(event.operationId())
                     && root.actor().kind() == ActorKind.PLAYER && member.equals(root.actor().memberId()));
             if (!submitted) continue;
             UUID castFrame = event.after().flows().getLast().rootFrameKey();
             var batch = history.current().saveDamageBatches().stream().filter(b -> b.spellSource() != null
                     && b.spellSource().castFrameKey().equals(castFrame)).findFirst();
             if (batch.isEmpty() || batch.get().status() == Schema2CombatState.BatchStatus.ROLLED) return;
-            var applied = history.events().stream().filter(step -> batch.get().frameKey().equals(step.command().leafKey()))
+            var applied = CampaignJournal.matching(history.events(), step -> batch.get().frameKey().equals(step.leaf()))
                     .findFirst().orElseThrow().before();
             card.add("lastBurningHands", burningHandsOutcome(domain, member, applied, history.current(), batch.get()));
             return;

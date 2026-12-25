@@ -1,7 +1,7 @@
 {
   "declarationVersion": 1,
-  "applicationModel": "campaign-spaces-3",
-  "storageModel": "sqlite-campaign-3",
+  "applicationModel": "campaign-spaces-6",
+  "storageModel": "sqlite-campaign-8",
   "dialect": "sqlite-strict-1",
   "modules": [
     {
@@ -358,6 +358,66 @@
               "unique": false
             }
           ]
+        },
+        {
+          "name": "characters_runtime_event",
+          "columns": [
+            {
+              "name": "character_id",
+              "type": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "version",
+              "type": "int64",
+              "nullable": false,
+              "minimum": "0"
+            },
+            {
+              "name": "operation_id",
+              "type": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "document",
+              "type": "text",
+              "nullable": false,
+              "minCodePoints": 2,
+              "maxCodePoints": 16777216,
+              "ascii": false
+            }
+          ],
+          "primaryKey": [
+            "character_id",
+            "version"
+          ],
+          "uniqueKeys": [
+            {
+              "name": "characters_runtime_event_uk_0",
+              "columns": [
+                "operation_id"
+              ]
+            }
+          ],
+          "foreignKeys": [
+            {
+              "name": "characters_runtime_event_fk_0",
+              "columns": [
+                "character_id"
+              ],
+              "references": {
+                "table": "characters_runtime_character",
+                "columns": [
+                  "character_id"
+                ]
+              },
+              "onDelete": "NO_ACTION",
+              "onUpdate": "NO_ACTION",
+              "deferred": false
+            }
+          ],
+          "checks": [],
+          "indexes": []
         }
       ],
       "seeds": []
@@ -583,6 +643,90 @@
               "unique": false
             }
           ]
+        },
+        {
+          "name": "combat_archive",
+          "columns": [
+            { "name": "combat_id", "type": "uuid", "nullable": false },
+            { "name": "first_version", "type": "int64", "nullable": false, "minimum": "0" },
+            { "name": "last_version", "type": "int64", "nullable": false, "minimum": "0" },
+            { "name": "child_rows", "type": "int64", "nullable": false, "minimum": "1", "maximum": "65536" },
+            { "name": "document", "type": "text", "nullable": false, "minCodePoints": 2, "maxCodePoints": 16777216, "ascii": false }
+          ],
+          "primaryKey": ["combat_id", "first_version"],
+          "uniqueKeys": [],
+          "foreignKeys": [
+            {
+              "name": "combat_archive_fk_0",
+              "columns": ["combat_id"],
+              "references": { "table": "combat_scene", "columns": ["combat_id"] },
+              "onDelete": "NO_ACTION",
+              "onUpdate": "NO_ACTION",
+              "deferred": false
+            }
+          ],
+          "checks": [],
+          "indexes": []
+        },
+        {
+          "name": "combat_event",
+          "columns": [
+            {
+              "name": "combat_id",
+              "type": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "version",
+              "type": "int64",
+              "nullable": false,
+              "minimum": "0"
+            },
+            {
+              "name": "operation_id",
+              "type": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "document",
+              "type": "text",
+              "nullable": false,
+              "minCodePoints": 2,
+              "maxCodePoints": 16777216,
+              "ascii": false
+            }
+          ],
+          "primaryKey": [
+            "combat_id",
+            "version"
+          ],
+          "uniqueKeys": [
+            {
+              "name": "combat_event_uk_0",
+              "columns": [
+                "operation_id"
+              ]
+            }
+          ],
+          "foreignKeys": [
+            {
+              "name": "combat_event_fk_0",
+              "columns": [
+                "combat_id"
+              ],
+              "references": {
+                "table": "combat_scene",
+                "columns": [
+                  "combat_id"
+                ]
+              },
+              "onDelete": "NO_ACTION",
+              "onUpdate": "NO_ACTION",
+              "deferred": false
+            }
+          ],
+          "checks": [],
+          "indexes": []
         }
       ],
       "seeds": []
@@ -594,6 +738,71 @@
         "combat"
       ],
       "tables": [
+        {
+          "name": "history_runtime_head",
+          "columns": [
+            {
+              "name": "singleton",
+              "type": "int64",
+              "nullable": false,
+              "minimum": "1",
+              "maximum": "1"
+            },
+            {
+              "name": "event_tail",
+              "type": "int64",
+              "nullable": false,
+              "minimum": "0"
+            },
+            {
+              "name": "volume_checkpoint",
+              "type": "text",
+              "nullable": true,
+              "minCodePoints": 64,
+              "maxCodePoints": 64,
+              "ascii": true
+            }
+          ],
+          "primaryKey": [
+            "singleton"
+          ],
+          "uniqueKeys": [],
+          "foreignKeys": [],
+          "checks": [],
+          "indexes": []
+        },
+        {
+          "name": "history_runtime_volume",
+          "columns": [
+            {
+              "name": "first_sequence",
+              "type": "int64",
+              "nullable": false,
+              "minimum": "1"
+            },
+            {
+              "name": "last_sequence",
+              "type": "int64",
+              "nullable": false,
+              "minimum": "1"
+            },
+            {
+              "name": "document",
+              "type": "text",
+              "nullable": false,
+              "minCodePoints": 2,
+              "maxCodePoints": 16777216,
+              "ascii": false
+            }
+          ],
+          "primaryKey": [
+            "first_sequence"
+          ],
+          "uniqueKeys": [],
+          "foreignKeys": [],
+          "checks": [],
+          "indexes": []
+        },
         {
           "name": "history_runtime_root",
           "columns": [

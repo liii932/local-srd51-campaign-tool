@@ -68,7 +68,7 @@ async function actionSurge(table, fixture) {
   const after = await table.hostState();
   const surge = assertPlayerAction(after, fixture, 'fighter', 'ACTION_SURGE');
   assert.deepEqual(surge.resolution.rolls, []);
-  assert.equal(domain(after).roots.length, domain(before).roots.length + 1);
+  assert.equal(domain(after).eventTail, domain(before).eventTail + 1);
   const afterUses = resource(after, fighter, 'resource.fighter.action_surge').current;
   assert.equal(afterUses, 0);
   assert.equal(combatant(after, fixture, fighter).actionsRemaining, 1);
@@ -169,7 +169,7 @@ async function shortbow(table, fixture) {
   assertAccepted(receipt);
   const after = await table.hostState();
   const event = assertPlayerAction(after, fixture, 'rogue', 'ATTACK');
-  assert.equal(domain(after).roots.length, domain(before).roots.length + 1);
+  assert.equal(domain(after).eventTail, domain(before).eventTail + 1);
   const attack = battle(after, fixture).flows.at(-1).attacks[0];
   assert.equal(attack.actorId, rogue);
   assert.equal(attack.targetId, skeleton);

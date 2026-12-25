@@ -36,7 +36,13 @@ async function run() {
       return body;
     };
     const submit = id => post('domain', () => el('domain-' + id).locator('button:not([type]),button[type=submit]').click());
-    const latest = () => el('storage-history').locator('li').last().textContent();
+    const latest = async () => {
+      await el('campaign-log-toggle').click();
+      await require('./browser-action.cjs').waitForLogPage(page);
+      const value = await el('storage-history').locator('li').last().textContent();
+      await el('campaign-log-close').click();
+      return value;
+    };
     const upload = el('campaign-pack-file');
     await upload.locator('input').setInputFiles(pack);
     await post('pack-upload', () => upload.locator('button').click());
@@ -183,7 +189,7 @@ async function run() {
     }
     const message = '单行便笺 · <标记> 😀';
     await note.fill(message);
-    const beforeNotes = game.roots.length;
+    const beforeNotes = game.eventTail;
     const beforeNotePosts = writes.length;
     await post('domain', () => el('domain-note').evaluate(form => {
       form.requestSubmit();
@@ -191,9 +197,9 @@ async function run() {
     }));
     assert.equal(writes.length, beforeNotePosts + 1);
     assert.equal(await note.inputValue(), '');
-    assert.equal(game.roots.length, beforeNotes + 1);
+    assert.equal(game.eventTail, beforeNotes + 1);
     assert.equal(game.roots.at(-1).after, message);
-    assert.ok((await feedback.innerText()).includes(String(game.roots.length)));
+    assert.ok((await feedback.innerText()).includes(String(game.eventTail)));
     const a = await post('save', () => el('storage-save').click());
     await field('space-time','minutes').fill('10');
     await field('space-time','adjudication').fill('核对当地计时');

@@ -198,7 +198,7 @@ class CampaignSpaceTimeBoundaryTest {
             var accepted = service.accessSnapshot().snapshot().domains().roots().getFirst();
             var replacement = new CampaignDomainCommands().apply(initial, "manual-create",
                     CampaignSpaceFixtures.focused(initial.domains(), object("name", "伪造卡", "kind", "NPC", "template", "blank")),
-                    accepted.operationId(), accepted.intent(), sides -> { throw new AssertionError(); }, accepted.actor());
+                    accepted.operationId(), sides -> { throw new AssertionError(); }, accepted.actor());
             CampaignData.validate(new CampaignData.Snapshot(initial.campaignId(), initial.name(), replacement));
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + root.resolve("runs").resolve(service.status().runId()).resolve("run.db"))) {
                 connection.setAutoCommit(false);
@@ -240,7 +240,7 @@ class CampaignSpaceTimeBoundaryTest {
         void send(String action, JsonObject input) { send(action, input, sides -> sides == 20 ? 10 : 1); }
         void send(String action, JsonObject input, IntUnaryOperator dice) {
             var state = new CampaignDomainCommands().apply(snapshot, action, CampaignSpaceFixtures.focused(state(), input),
-                    UUID.randomUUID(), "0".repeat(64), dice);
+                    UUID.randomUUID(), dice);
             snapshot = CampaignData.validate(new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), state));
         }
         UUID node(String name) { send("node-create", object("name", name)); return state().roots().getLast().subjectId(); }

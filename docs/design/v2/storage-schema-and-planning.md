@@ -46,7 +46,7 @@
 
 声明根恰含 `declarationVersion`、`applicationModel`、`storageModel`、`dialect`、`modules`。
 当前声明协议为整数 `1`，方言为 `sqlite-strict-1`；其余两个模型标识为应用注册的准确 ASCII
-标识，当前为 `campaign-spaces-3` 与 `sqlite-campaign-3`。计划摘要中的编译合同为
+标识，当前为 `campaign-spaces-6` 与 `sqlite-campaign-8`。计划摘要中的编译合同为
 `sqlite-vitality-schema-1`。一个发布版本交付一套声明。`modules` 是分片数组：
 
 | 对象 | 必需字段与语义 |

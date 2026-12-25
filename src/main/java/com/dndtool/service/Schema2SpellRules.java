@@ -151,11 +151,11 @@ public final class Schema2SpellRules {
             if (cure && destination.character().health().dead()) throw invalid("S2_HEALTH_DEAD");
             if (cure) {
                 Schema2FeatureSupport.requireSupportedFeatures(destination.material(),destination.character(),"S2_HEALTH_EFFECT_UNSUPPORTED");
-                if (destination.character().version()>=Schema2CharacterRuntime.MAX_EVENTS-(id.equals(actor)?2:1))
+                if (!Schema2CharacterRuntime.versionFits(destination.character().version(), id.equals(actor) ? 2 : 1))
                     throw invalid("ACTION_FLOW_RESERVATION_INSUFFICIENT");
             }
         }
-        if (caster.version()>=Schema2CharacterRuntime.MAX_EVENTS-1) throw invalid("ACTION_FLOW_RESERVATION_INSUFFICIENT");
+        if (!Schema2CharacterRuntime.versionFits(caster.version(), 1)) throw invalid("ACTION_FLOW_RESERVATION_INSUFFICIENT");
         return new Prepared(profile,spell,input,caster,Math.floorDiv(caster.abilities().get(profile.abilityKey())-10,2)+3,bless);
     }
     private Prepared prepareWizard(Map<UUID,Context> roster,Battle battle,UUID actor,CastInput input,boolean reaction,
@@ -200,7 +200,7 @@ public final class Schema2SpellRules {
             CastAttempt target=findCast(battle,input.targetCastFrameKey());
             if(target==null || target.status()!=CastStatus.PENDING || target.actorId().equals(actor) || !input.targets().equals(List.of(target.actorId())) || !directTargetAvailable(battle,actor,target.actorId(),60))throw invalid("S2_SPELL_TARGET");
         }
-        if(caster.version()>=Schema2CharacterRuntime.MAX_EVENTS-1)throw invalid("ACTION_FLOW_RESERVATION_INSUFFICIENT");
+        if(!Schema2CharacterRuntime.versionFits(caster.version(), 1))throw invalid("ACTION_FLOW_RESERVATION_INSUFFICIENT");
         return new Prepared(input.castingRule(),resource,profile.abilityKey(),spells.getFirst().definition(),input,caster,0,false,sculptSpells);
     }
 
@@ -290,7 +290,7 @@ public final class Schema2SpellRules {
                 s.proficiencyBonus(),hp,s.maximumHitPoints(),s.classes(),s.hitDicePools(),s.subclasses(),s.features(),s.feats(),s.proficiencies(),
                 version,resources,s.rest(),s.equipment(),health,s.spellbook(),s.knownCantrips());
     }
-    public static long second(State state) { return state.rest().minute()*60+state.rest().second(); }
+    public static long second(State state) { return Schema2CombatTimeRules.seconds(state); }
     public static OngoingEffect blessing(Battle battle, UUID target) {
         // This execution slice accepts one complete Bless identity. Append order is the source-creation event order;
         // tied potency selects the earliest source without deleting or restarting SHADOWED instances.

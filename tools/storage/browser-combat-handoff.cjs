@@ -130,7 +130,7 @@ async function main() {
       assert.equal(response.status(), 200, String(label) + ': ' + (body.code || ''));
       assert.equal(body.receipt.state, 'ACCEPTED');
       state = await readHost();
-      await waitForHistoryCount(host, domain().roots.length);
+      await waitForHistoryCount(host, domain().eventTail);
       return body.receipt;
     }
     async function combat(kind, values = {}) {

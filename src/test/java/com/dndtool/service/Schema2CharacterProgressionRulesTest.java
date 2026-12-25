@@ -136,11 +136,15 @@ class Schema2CharacterProgressionRulesTest {
         assertEquals(new ResourceState(ENERGY, 4, 4, false), resource(third, ENERGY));
     }
 
-    @Test void exhaustedHistoryCapacityFailsBeforeAnyRolledStatisticsAdvancementCanBePrepared() {
+    @Test void versionsCrossTheOldEventLimitButImpossibleVersionsFailBeforeAnyRoll() {
         State state = initial();
+        long last = Integer.MAX_VALUE - 1L;
+        assertTrue(Schema2CharacterRuntime.versionFits(Schema2CharacterRuntime.MAX_HISTORY_CHILD_ROWS, 1));
+        assertTrue(Schema2CharacterRuntime.versionFits(127, 1));
+        assertFalse(Schema2CharacterRuntime.versionFits(Long.MAX_VALUE, 1));
         State full = new State(state.identity(), state.campaignId(), state.characterId(), state.preparationOperationId(),
                 state.characterClass(), state.abilities(), state.level(), state.proficiencyBonus(), state.hitPoints(), state.maximumHitPoints(),
-                state.classes(), state.hitDicePools(), state.subclasses(), state.features(), state.feats(), state.proficiencies(), 127, state.resources(), state.rest());
+                state.classes(), state.hitDicePools(), state.subclasses(), state.features(), state.feats(), state.proficiencies(), last, state.resources(), state.rest());
         assertSame(full, rules.validateState(material, full));
         assertCode("S2_GROWTH_EVENT_LIMIT", () -> rules.prepareAdvance(material, retainedPlan, full, CLASS, 2, "SERVER_ROLL"));
     }

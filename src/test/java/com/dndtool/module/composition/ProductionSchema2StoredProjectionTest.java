@@ -8,6 +8,31 @@ import static com.dndtool.module.composition.Schema2CompositionKernel.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProductionSchema2StoredProjectionTest {
+    @Test void ruleIndexBelongsToOneProjectionAndPreservesEnabledRowOrder() {
+        var original = Schema2ProgressionFixtures.fullProjection();
+        var restored = restore(original, original.projection().rules(), original.projection().chains());
+        assertNotSame(original.index(), restored.index());
+        for (var material : List.of(original, restored)) {
+            var index = material.index();
+            var ordered = material.projection();
+            assertEquals(ordered.rules().size(), index.rulesByIdentity().size());
+            for (var row : ordered.rules()) assertSame(row, index.rulesByIdentity().get(row.identity()));
+            assertThrows(UnsupportedOperationException.class, () -> index.rulesByIdentity().clear());
+            assertEquals(ordered.rules().stream().filter(FinalRule::enabled).filter(FinalFeature.class::isInstance).toList(),
+                    index.enabled(FinalFeature.class).toList());
+            for (var row : ordered.entries()) {
+                var id = row.entry().identity();
+                assertSame(row.enabled() ? row.entry() : null, index.enabledEntry(id));
+            }
+            for (var owner : index.rulesByIdentity().keySet()) {
+                var entries = index.enabledEntries(owner);
+                assertEquals(ordered.entries().stream().filter(FinalEntry::enabled)
+                        .filter(e -> e.entry().identity().rule().equals(owner)).toList(), entries);
+                assertThrows(UnsupportedOperationException.class, entries::clear);
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"MULTICLASS_PREREQUISITE", "FEATURE_MODE", "PROFICIENCY_CATEGORY"})
     void restoredOriginalDefinitionCannotBeMadeLegalByALaterFieldChange(String mutation) {

@@ -22,7 +22,7 @@ public final class Schema2CharacterEquipmentRules {
     public State apply(ProductionSchema2Projection material, State before, Command command, UUID operationId) {
         growth.validateState(material, before); rests.validateState(material, before); validateState(material, before);
         requireCompleteScope(material, before);
-        if (!handles(command) || before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1)
+        if (!handles(command) || !Schema2CharacterRuntime.versionFits(before.version(), 1))
             throw invalid("S2_EQUIPMENT_COMMAND");
         if (before.hitPoints() == 0 || before.health().dead()) throw invalid("S2_EQUIPMENT_HEALTH");
         if (before.rest().active() != null) throw invalid("S2_EQUIPMENT_REST_ACTIVE");
@@ -138,8 +138,8 @@ public final class Schema2CharacterEquipmentRules {
     }
 
     private static MovementDefinition movement(ProductionSchema2Projection material, RuleIdentity race, RuleIdentity subrace) {
-        var rows = material.projection().rules().stream().filter(FinalMovement.class::isInstance).map(FinalMovement.class::cast)
-                .filter(row -> row.enabled() && (row.definition().owner().equals(race) || row.definition().owner().equals(subrace))).toList();
+        var rows = material.index().enabled(FinalMovement.class)
+                .filter(row -> row.definition().owner().equals(race) || row.definition().owner().equals(subrace)).toList();
         if (rows.size() != 1) throw invalid("ACTION_FLOW_RULE_UNSUPPORTED");
         MovementDefinition movement = rows.getFirst().definition();
         if (!WALKING_SPEED_ALGORITHM.equals(movement.algorithm()) || movement.heavyArmorSpeedPolicy() == null)
@@ -148,8 +148,7 @@ public final class Schema2CharacterEquipmentRules {
     }
 
     private static int heavyArmorSpeedPenalty(ProductionSchema2Projection material) {
-        var rows = material.projection().rules().stream().filter(FinalArmorMovement.class::isInstance)
-                .map(FinalArmorMovement.class::cast).filter(FinalArmorMovement::enabled).toList();
+        var rows = material.index().enabled(FinalArmorMovement.class).toList();
         if (rows.size() != 1 || !HEAVY_ARMOR_MOVEMENT_ALGORITHM.equals(rows.getFirst().definition().algorithm()))
             throw invalid("ACTION_FLOW_RULE_UNSUPPORTED");
         return rows.getFirst().definition().heavyArmorSpeedPenaltyFeet();
@@ -161,18 +160,17 @@ public final class Schema2CharacterEquipmentRules {
                 .map(value -> definition(material, value.item())).anyMatch(value -> value.kind() == EquipmentKind.TOOL && value.proficiency().equals(proficiency));
     }
     static ItemDefinition definition(ProductionSchema2Projection material, RuleIdentity identity) {
-        var matches = material.projection().rules().stream().filter(FinalItem.class::isInstance).map(FinalItem.class::cast)
-                .filter(row -> row.identity().equals(identity) && row.enabled()).toList();
-        if (matches.size() != 1 || !matches.getFirst().definition().algorithm().equals("SRD_2014_EQUIPMENT_V1")) throw invalid("S2_EQUIPMENT_RULE_UNSUPPORTED");
-        return matches.getFirst().definition();
+        if (!(material.index().rulesByIdentity().get(identity) instanceof FinalItem item) || !item.enabled()
+                || !item.definition().algorithm().equals("SRD_2014_EQUIPMENT_V1")) throw invalid("S2_EQUIPMENT_RULE_UNSUPPORTED");
+        return item.definition();
     }
     static void requireCompleteScope(ProductionSchema2Projection material, State before) {
         requireCompleteScope(material, before, "S2_EQUIPMENT_GROWTH_SCOPE");
     }
     static void requireCompleteScope(ProductionSchema2Projection material, State before, String code) {
         for (ClassLevel characterClass : before.classes()) {
-            var owners = material.projection().rules().stream().filter(FinalClassProgression.class::isInstance).map(FinalClassProgression.class::cast)
-                    .filter(row -> row.enabled() && row.definition().ownerClass().equals(characterClass.characterClass())).toList();
+            var owners = material.index().enabled(FinalClassProgression.class)
+                    .filter(row -> row.definition().ownerClass().equals(characterClass.characterClass())).toList();
             if (owners.size() != 1 || owners.getFirst().definition().advancementScope() != ProgressionScope.CHARACTER_ADVANCEMENT)
                 throw invalid(code);
         }

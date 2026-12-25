@@ -44,7 +44,7 @@ async function finishBattle(table, fixture) {
   const grid = domain.space.scenes.find(row => row.id === scene);
   assert.equal(encounter.status, 'EXPLORATION');
   assert.equal(grid.mode, 'EXPLORATION');
-  assert.equal(domain.roots.length, before.domain.roots.length + 1);
+  assert.equal(domain.eventTail, before.domain.eventTail + 1);
   assert.equal(history.events.at(-1).command.kind, 'CONFIRM_CEASEFIRE');
   assert.equal(domain.roots.at(-1).operationId, history.events.at(-1).operationId);
   assert.equal(domain.roots.at(-1).actor.kind, 'DM');
@@ -113,7 +113,7 @@ async function finishBattle(table, fixture) {
 
   for (const role of roles) await grantExplorationMovement(table, characters[role]);
   const authorized = (await hostState()).campaign;
-  const grants = authorized.domain.roots.slice(domain.roots.length);
+  const grants = authorized.domain.roots.filter(root => root.sequence > domain.eventTail);
   assert.deepEqual(grants.map(root => [root.kind, root.actor.kind, root.subjectId]),
     roles.map(role => ['exploration-set', 'DM', characters[role]]));
   assert.equal(sceneSecond(authorized.domain, scene), sceneSecond(domain, scene));
@@ -144,7 +144,7 @@ async function finishBattle(table, fixture) {
     assert.equal(receipt.outcome, 'COMPLETED');
     const after = (await hostState()).campaign;
     const root = after.domain.roots.at(-1), move = getHistory(after.domain).events.at(-1);
-    assert.equal(after.domain.roots.length, campaign.domain.roots.length + 1);
+    assert.equal(after.domain.eventTail, campaign.domain.eventTail + 1);
     assert.equal(after.revision, campaign.revision + 1);
     assert.deepEqual(root.actor, {kind: 'PLAYER', memberId: members[role], representedMemberId: null, characterId: characters[role]});
     assert.equal(move.operationId, root.operationId);
@@ -175,9 +175,9 @@ async function finishBattle(table, fixture) {
     handoff: shown,
     exploration,
     explorationGrants: grants.length,
-    explorationMovementRoots: campaign.domain.roots.length - authorized.domain.roots.length,
+    explorationMovementRoots: campaign.domain.eventTail - authorized.domain.eventTail,
     sceneSecondsAdded: roles.length * 6,
-    rootsAdded: campaign.domain.roots.length - before.domain.roots.length
+    rootsAdded: campaign.domain.eventTail - before.domain.eventTail
   };
 }
 

@@ -130,11 +130,9 @@ class CampaignSkillAbilityIntegrationTest {
             assertEquals(after, service.accessSnapshot());
 
             var saved = saveEndAndReopen(service, accepted);
-            var file = CampaignJson.read(saved);
+            var file = CampaignArchiveFixture.expand(saved);
             checkFields(lastEvent(file.getAsJsonObject("domains"))).addProperty("abilityKey", STR);
-            var integrity = file.remove("integrity").getAsJsonObject();
-            integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-            file.add("integrity", integrity);
+            CampaignArchiveFixture.seal(file);
             assertCode("INVALID_FILE", () -> new CampaignCodec().decode(CampaignJson.canonical(file)));
             assertEquals(List.of(20, 20, 20), dice);
             var reopened = service.accessSnapshot();

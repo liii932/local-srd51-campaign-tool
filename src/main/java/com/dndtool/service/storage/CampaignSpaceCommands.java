@@ -11,7 +11,8 @@ import static com.dndtool.service.storage.CampaignSpaceData.*;
 
 /** Finite space intents and the shared execution gate, inside the caller-owned campaign transaction. */
 public final class CampaignSpaceCommands {
-    private CampaignSpaceCommands() { }
+    private final CampaignDomainEngine engine;
+    CampaignSpaceCommands(CampaignDomainEngine engine) { this.engine = engine; }
     static final int MAX_TRANSFER_SUBJECTS = 64;
     public static final Set<String> ACTIONS = Set.of("focus-set", "scene-create", "scene-enter", "scene-leave",
             "scene-close", "scene-mode", "scene-place", "space-time", "space-move", "space-unplace", "travel", "position", "monster-create");
@@ -130,10 +131,11 @@ public final class CampaignSpaceCommands {
     }
 
     public static Result resolve(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operation, IntUnaryOperator dice) {
-        return resolve(snapshot, action, input, operation, dice, CampaignDomainValidation.retainedEventOperations(snapshot.domains()));
+        return new CampaignSpaceCommands(new CampaignDomainEngine()).resolve(snapshot, action, input, operation, dice,
+                CampaignDomainValidation.retainedEventOperations(snapshot.domains()));
     }
 
-    static Result resolve(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operation,
+    Result resolve(CampaignData.Snapshot snapshot, String action, JsonObject input, UUID operation,
             IntUnaryOperator dice, Set<UUID> retainedOperations) {
         CampaignDomainData.State before = snapshot.domains(); CampaignDomainData.State state = before;
         Ref current = before.space().focus().space(); UUID subject = UUID.fromString(snapshot.campaignId()), combatId = null;
@@ -242,7 +244,7 @@ public final class CampaignSpaceCommands {
                 CampaignJson.fields(input, "name", "monster"); if (current == null || !current.kind().equals("WORLD")) throw CampaignJson.bad("Create a monster at a world node before entering a scene");
                 var rule = CampaignDomainCodec.fromJson(input.get("monster"), com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity.class);
                 subject = operation; var deployment = new Schema2CombatState.MonsterDeployment(subject, rule, new Schema2CombatState.Position(0, 0), 0);
-                var instance = new CampaignDomainEngine().initialMonster(before.material().restore().projection(), deployment);
+                var instance = engine.initialMonster(before.material().restore().projection(), deployment);
                 List<Monster> monsters = new ArrayList<>(before.space().monsters()); monsters.add(new Monster(subject, s(input, "name"), rule, instance.hitPoints(), instance.dead(), false, null, instance.actionUses(), 0, instance.disposition()));
                 state = withSpace(before, ordered(before.space().focus(), before.space().scenes(), before.space().clocks(), monsters), replace(before.positions(), new Position(subject, current, null, 0, 0)));
             }
@@ -251,7 +253,7 @@ public final class CampaignSpaceCommands {
         return new Result(state, subject, combatId);
     }
 
-    private static CampaignDomainData.State elapsed(CampaignDomainData.State before, long minutes, UUID operation,
+    private CampaignDomainData.State elapsed(CampaignDomainData.State before, long minutes, UUID operation,
             IntUnaryOperator dice, Set<UUID> retainedOperations) {
         if (minutes == 0) return before;
         var advanced = advance(before, Math.multiplyExact(minutes, 60));
@@ -260,26 +262,27 @@ public final class CampaignSpaceCommands {
             UUID target = members.getFirst().initial().characterId(); var rest = members.getFirst().history().current().rest();
             var command = new Schema2CharacterRuntime.Command("TIME_ADVANCED", null, 0, null, null, null, Schema2CharacterRuntime.GrowthChoices.EMPTY,
                     new Schema2CharacterRuntime.RestInput(null, rest.active() == null ? "NONE" : "LIGHT", minutes, 0, Map.of()));
-            changed = new CampaignDomainEngine().executeSpaceCharacter(before.material().restore().projection(),
+            changed = engine.executeSpaceCharacter(before.material().restore().projection(),
                     members, target, command, operation, dice, retainedOperations);
         }
         return new CampaignDomainData.State(before.material(), merge(before.characters(), changed), before.combats(), before.nodes(), before.positions(), before.items(), before.roots(), before.manual(), before.participation(), advanced);
     }
     public static CampaignDomainData.State sceneCommand(String campaign, CampaignDomainData.State before, UUID scene, UUID operation, Schema2CombatState.Command command, IntUnaryOperator dice) {
-        return sceneCommand(campaign, before, scene, operation, command, dice, CampaignDomainValidation.retainedEventOperations(before));
+        return new CampaignSpaceCommands(new CampaignDomainEngine()).sceneCommand(campaign, before, scene, operation,
+                command, dice, CampaignDomainValidation.retainedEventOperations(before));
     }
 
-    static CampaignDomainData.State sceneCommand(String campaign, CampaignDomainData.State before, UUID scene,
+    CampaignDomainData.State sceneCommand(String campaign, CampaignDomainData.State before, UUID scene,
             UUID operation, Schema2CombatState.Command command, IntUnaryOperator dice, Set<UUID> retainedOperations) {
         var previous = before.combats().stream().filter(h -> h.current().combatId().equals(scene)).findFirst().orElse(null);
         var records = CampaignDomainValidation.records(before).stream().filter(r -> { Position p = position(before, r.initial().characterId()); return p != null && p.space().equals(Ref.scene(scene)); }).toList();
         var local = before.space().scene(scene);
-        var result = new CampaignDomainEngine().executeScene(before.material().restore().projection(), records, previous,
+        var result = engine.executeScene(before.material().restore().projection(), records, previous,
                 UUID.fromString(campaign), scene, before.space().clock(Ref.scene(scene)).second(), operation,
                 command, Map.of(), dice, retainedOperations, new SceneGrid(local.width(), local.height()));
         return applyScene(before, scene, result);
     }
-    private static CampaignDomainData.State sceneRoster(String campaign, CampaignDomainData.State before, CampaignDomainData.State after,
+    private CampaignDomainData.State sceneRoster(String campaign, CampaignDomainData.State before, CampaignDomainData.State after,
             UUID scene, UUID operation, IntUnaryOperator dice, Set<UUID> retainedOperations) {
         var previous = before.combats().stream().filter(h -> h.current().combatId().equals(scene)).findFirst().orElse(null);
         Set<UUID> union = new HashSet<>();
@@ -300,7 +303,7 @@ public final class CampaignSpaceCommands {
         } }
         var command = previous == null ? Schema2CombatState.Command.openScene(characters, monsters) : Schema2CombatState.Command.sceneRoster(characters, monsters);
         var local = after.space().scene(scene);
-        var result = new CampaignDomainEngine().executeScene(after.material().restore().projection(), records, previous,
+        var result = engine.executeScene(after.material().restore().projection(), records, previous,
                 UUID.fromString(campaign), scene, after.space().clock(Ref.scene(scene)).second(), operation,
                 command, arrivals, dice, retainedOperations, new SceneGrid(local.width(), local.height()));
         return applyScene(after, scene, result);
@@ -421,6 +424,7 @@ public final class CampaignSpaceCommands {
     public static void uniqueCells(List<Position> positions) { Set<String> seen = new HashSet<>(); for (Position p : positions) if (p.grid() != null && !seen.add(p.space().id() + ":" + p.grid().x() + ":" + p.grid().y())) throw new StorageException("SCENE_CELL_OCCUPIED", "Two subjects cannot occupy the same cell"); }
     private static long nextPlacementVersion(CampaignDomainData.State state, UUID subject) {
         for (int i = state.roots().size() - 1; i >= 0; i--) {
+            if (!CampaignJournal.header(state.roots(), i).positions().contains(subject)) continue;
             var audit = state.roots().get(i).space();
             var prior = java.util.stream.Stream.concat(audit.afterPositions().stream(), audit.beforePositions().stream())
                     .filter(p -> p.characterId().equals(subject)).mapToLong(Position::version).max();

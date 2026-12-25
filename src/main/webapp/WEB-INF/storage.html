@@ -541,11 +541,19 @@
       </section>
       <section id="campaign-log-overlay" class="workspace-overlay" role="dialog" aria-labelledby="campaign-log-heading" hidden>
         <div class="heading"><h2 id="campaign-log-heading">战役记录</h2>
+          <span id="campaign-log-position" role="status"></span>
+          <button id="campaign-log-older" type="button" disabled>较早记录</button>
+          <button id="campaign-log-newer" type="button" disabled>较新记录</button>
           <button id="campaign-notes-toggle" type="button" aria-pressed="false" aria-controls="storage-notes">只看便笺</button>
           <button id="campaign-log-close" type="button">关闭记录</button>
         </div>
+        <details id="campaign-capacity" hidden>
+          <summary></summary>
+          <dl></dl>
+          <p></p>
+        </details>
         <ol id="storage-history" tabindex="0" role="list" aria-label="战役历史"></ol>
-        <ol id="storage-notes" tabindex="0" role="list" aria-label="全部已提交便笺" hidden></ol>
+        <ol id="storage-notes" tabindex="0" role="list" aria-label="战役便笺" hidden></ol>
       </section>
         </div>
   </section>

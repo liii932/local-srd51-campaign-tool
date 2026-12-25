@@ -175,9 +175,18 @@ class CampaignParticipationIntegrationTest {
             assertEquals("PLAYER_PAUSED", assertThrows(StorageException.class, () -> storage.domainCommand(request, before.epoch(), before.revision(), "character-command", command, actor, access -> { throw new StorageException("PLAYER_PAUSED", "paused"); })).code());
             var receipt = storage.exactDomainReceipt(request, before.runId(), before.revision(), "character-command", command, actor, access -> { });
             assertEquals(actor, receipt.orElseThrow().actor()); assertEquals(after.snapshot(), storage.accessSnapshot().snapshot());
+            assertEquals("REVOKED", assertThrows(StorageException.class, () -> storage.readReceipt(request, before.runId(),
+                    access -> { throw new StorageException("REVOKED", "Revoked before receipt lookup"); })).code());
+            var read = storage.readReceipt(request, before.runId(), access -> assertEquals(after.revision(), access.revision()));
+            assertEquals(receipt, read.match(before.revision(), "character-command", command, actor));
+            send(storage, "note", object("text", "另一次事务"));
+            var fresh = storage.readReceipt(request, before.runId(), access -> assertEquals(after.revision() + 1, access.revision()));
+            assertEquals(receipt, fresh.match(before.revision(), "character-command", command, actor));
+            assertEquals(after.snapshot(), read.access().snapshot());
+            assertEquals(fresh.access().snapshot(), storage.accessSnapshot().snapshot());
             assertTrue(storage.exactDomainReceipt(uuid(), before.runId(), before.revision(), "character-command", command, actor, access -> { }).isEmpty());
             assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(StorageException.class, () -> storage.exactDomainReceipt(request, before.runId(), before.revision(), "character-command", command, Actor.dm(pc, member), access -> { })).code());
-            assertEquals(after.snapshot(), storage.accessSnapshot().snapshot());
+            assertEquals(fresh.access().snapshot(), storage.accessSnapshot().snapshot());
         }
     }
 
@@ -190,7 +199,7 @@ class CampaignParticipationIntegrationTest {
                 Actor.player(first, pc));
         var original = f.snapshot.domains().roots().getLast(); f.control(pc, second, 1); assertEquals(first, original.actor().memberId());
         var state = f.snapshot.domains(); List<CampaignDomainData.Root> roots = new ArrayList<>(state.roots()); int index = roots.indexOf(original);
-        roots.set(index, new CampaignDomainData.Root(original.sequence(), original.operationId(), original.kind(), original.subjectId(), original.intent(), original.before(), original.after(), original.characterOperations(), original.combatId(), Actor.player(second, pc), original.space(), original.rolls()));
+        roots.set(index, new CampaignDomainData.Root(original.sequence(), original.revision(), original.operationId(), original.kind(), original.subjectId(), original.intent(), original.before(), original.after(), original.characterOperations(), original.combatId(), Actor.player(second, pc), original.space(), original.rolls()));
         var damaged = new CampaignDomainData.State(state.material(), state.characters(), state.combats(), state.nodes(), state.positions(), state.items(), roots, state.manual(), state.participation(), state.space());
         assertThrows(StorageException.class, () -> CampaignData.validate(snapshot(f.snapshot.campaignId(), damaged)));
     }
@@ -282,10 +291,9 @@ class CampaignParticipationIntegrationTest {
         var passive = decision.deepCopy();
         passive.getAsJsonObject("check").getAsJsonObject("command").addProperty("kind", Schema2CharacterRuntime.PASSIVE_CHECK);
         assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(before,
-                "adjudicated-check", CampaignSpaceFixtures.focused(before.domains(), passive), UUID.randomUUID(), "0".repeat(64),
-                sides -> { throw new AssertionError("Passive proposal must be rejected before execution"); })).code());
+                "adjudicated-check", CampaignSpaceFixtures.focused(before.domains(), passive), UUID.randomUUID(), sides -> { throw new AssertionError("Passive proposal must be rejected before execution"); })).code());
         JsonObject wrong = decision.deepCopy(); wrong.addProperty("memberId", other.toString()); int[] draws = {0};
-        assertEquals("ADJUDICATION_CONTROL", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(before, "adjudicated-check", CampaignSpaceFixtures.focused(before.domains(), wrong), UUID.randomUUID(), "0".repeat(64), sides -> { draws[0]++; return 10; })).code()); assertEquals(0, draws[0]);
+        assertEquals("ADJUDICATION_CONTROL", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(before, "adjudicated-check", CampaignSpaceFixtures.focused(before.domains(), wrong), UUID.randomUUID(), sides -> { draws[0]++; return 10; })).code()); assertEquals(0, draws[0]);
         f.apply("adjudicated-check", decision); var root = f.snapshot.domains().roots().getLast();
         assertEquals(Actor.dm(pc, player), root.actor());
         var audit = CampaignDomainCodec.decode(root.after().getBytes(java.nio.charset.StandardCharsets.UTF_8), CampaignAdjudicationData.Audit.class);
@@ -293,21 +301,21 @@ class CampaignParticipationIntegrationTest {
         assertTrue(audit.result().success()); assertEquals(1, root.characterOperations().size());
         JsonObject refreshedCheck = f.check(pc); refreshedCheck.add("success", check.get("success").deepCopy()); refreshedCheck.add("failure", check.get("failure").deepCopy());
         JsonObject duplicate = decision.deepCopy(); duplicate.add("check", refreshedCheck); var acceptedState = f.snapshot;
-        assertEquals("PROPOSAL_ALREADY_DECIDED", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(acceptedState, "adjudicated-check", CampaignSpaceFixtures.focused(acceptedState.domains(), duplicate), UUID.randomUUID(), "0".repeat(64), sides -> { draws[0]++; return 10; })).code());
+        assertEquals("PROPOSAL_ALREADY_DECIDED", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(acceptedState, "adjudicated-check", CampaignSpaceFixtures.focused(acceptedState.domains(), duplicate), UUID.randomUUID(), sides -> { draws[0]++; return 10; })).code());
         assertEquals(0, draws[0]);
         JsonObject another = duplicate.deepCopy(); another.addProperty("proposalId", uuid()); f.apply("adjudicated-check", another);
         var last = f.snapshot.domains().roots().getLast(); var secondAudit = CampaignDomainCodec.decode(last.after().getBytes(java.nio.charset.StandardCharsets.UTF_8), CampaignAdjudicationData.Audit.class);
         var d = secondAudit.decision(); var repeatedDecision = new CampaignAdjudicationData.Decision(audit.decision().proposalId(), d.memberId(), d.proposalText(), d.reason(), d.adjudicationType(), d.check());
         var forgedAudit = new CampaignAdjudicationData.Audit(repeatedDecision, secondAudit.result());
         var state = f.snapshot.domains(); List<CampaignDomainData.Root> roots = new ArrayList<>(state.roots());
-        roots.set(roots.size() - 1, new CampaignDomainData.Root(last.sequence(), last.operationId(), last.kind(), last.subjectId(), last.intent(), last.before(), CampaignDomainCodec.text(forgedAudit), last.characterOperations(), last.combatId(), last.actor(), last.space(), last.rolls()));
+        roots.set(roots.size() - 1, new CampaignDomainData.Root(last.sequence(), last.revision(), last.operationId(), last.kind(), last.subjectId(), last.intent(), last.before(), CampaignDomainCodec.text(forgedAudit), last.characterOperations(), last.combatId(), last.actor(), last.space(), last.rolls()));
         var invalid = new CampaignDomainData.State(state.material(), state.characters(), state.combats(), state.nodes(), state.positions(), state.items(), roots, state.manual(), state.participation(), state.space());
         assertThrows(StorageException.class, () -> CampaignData.validate(snapshot(f.snapshot.campaignId(), invalid)));
         f.control(pc, other, 1);
         var codec = new CampaignCodec(); var document = new CampaignData.Document(uuid(), f.snapshot); assertEquals(document, codec.decode(codec.encode(document)));
         JsonObject stale = decision.deepCopy(); stale.addProperty("memberId", other.toString()); stale.addProperty("proposalId", uuid());
         var beforeStale = f.snapshot;
-        assertEquals("STALE_CHARACTER", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(beforeStale, "adjudicated-check", CampaignSpaceFixtures.focused(beforeStale.domains(), stale), UUID.randomUUID(), "0".repeat(64), sides -> { draws[0]++; return 10; })).code());
+        assertEquals("STALE_CHARACTER", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(beforeStale, "adjudicated-check", CampaignSpaceFixtures.focused(beforeStale.domains(), stale), UUID.randomUUID(), sides -> { draws[0]++; return 10; })).code());
         assertEquals(0, draws[0]); assertEquals(beforeStale, f.snapshot);
     }
 
@@ -318,8 +326,8 @@ class CampaignParticipationIntegrationTest {
             var commands = new CampaignDomainCommands();
             JsonObject payload = CampaignSpaceFixtures.focused(snapshot.domains(), input);
             UUID operation = UUID.randomUUID();
-            var next = actor == null ? commands.apply(snapshot, action, payload, operation, "0".repeat(64), sides -> 10)
-                    : commands.apply(snapshot, action, payload, operation, "0".repeat(64), sides -> 10, actor);
+            var next = actor == null ? commands.apply(snapshot, action, payload, operation, sides -> 10)
+                    : commands.apply(snapshot, action, payload, operation, sides -> 10, actor);
             snapshot = CampaignData.validate(snapshot(snapshot.campaignId(), next));
         }
         UUID rich(String name) { apply("character-create", object("name", name, "kind", "PC", "classKey", "fighter", "backgroundKey", "acolyte")); return snapshot.domains().characters().stream().filter(c -> c.name().equals(name)).findFirst().orElseThrow().id(); }
@@ -364,8 +372,7 @@ class CampaignParticipationIntegrationTest {
             var before = snapshot;
             JsonObject input = CampaignSpaceFixtures.focused(before.domains(), combatInput(command));
             assertEquals(code, assertThrows(StorageException.class,
-                    () -> new CampaignDomainCommands().apply(before, "combat-command", input, UUID.randomUUID(), "0".repeat(64),
-                            sides -> { throw new AssertionError("Invalid grid route reached RNG"); })).code());
+                    () -> new CampaignDomainCommands().apply(before, "combat-command", input, UUID.randomUUID(), sides -> { throw new AssertionError("Invalid grid route reached RNG"); })).code());
             assertEquals(before, snapshot);
         }
         private JsonObject combatInput(Schema2CombatState.Command command) {

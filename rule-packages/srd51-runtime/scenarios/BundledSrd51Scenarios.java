@@ -875,7 +875,7 @@ public final class BundledSrd51Scenarios {
             input.add("focus", CampaignSpaceCommands.focusPayload(state));
             var snapshot = new CampaignData.Snapshot(campaignId, "Crossing", state);
             state = commands.apply(snapshot, action, input, UUID.randomUUID(),
-                    CampaignJson.digest("AUTHOR-SCENARIO", CampaignJson.canonical(input)), rolls);
+                    rolls);
             return state.roots().getLast();
         }
 

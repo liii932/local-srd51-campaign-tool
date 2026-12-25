@@ -309,39 +309,54 @@ async function main() {
     assert.equal(await outputRows.count(), 100);
     assert.equal(writes.length, beforeMap);
 
-    // Extend only the browser's copy of the state to test the display limit without database writes.
-    let notes = 101, totalRoots;
+    // Give only the read endpoint synthetic pages. Opening the overlay must trigger the first request.
+    let notes = 101, totalRoots, requests = 0;
     await page.route(prefix + 'state', async route => {
       const response = await route.fetch();
       const state = await response.json();
-      const roots = state.campaign.domain.roots;
-      const sequence = Number(roots.at(-1)?.sequence ?? 0);
-      for (let index = 1; index <= notes; index++) {
-        roots.push({kind: 'note', sequence: sequence + index, after: `滚动夹具第 ${index} 条`});
-      }
-      totalRoots = roots.length;
+      totalRoots = state.campaign.domain.eventTail += notes;
       await route.fulfill({response, json: state});
     });
+    await page.route(prefix + 'history?*', async route => {
+      requests++;
+      const response = await route.fetch();
+      const history = await response.json();
+      const sequence = history.eventTail;
+      history.eventTail = totalRoots;
+      history.roots = Array.from({length: 100}, (_, i) => {
+        const index = notes - 99 + i;
+        return {kind: 'note', sequence: sequence + index, after: `滚动夹具第 ${index} 条`};
+      });
+      history.olderBefore = history.roots[0].sequence;
+      await route.fulfill({response, json: history});
+    });
     const refreshLog = async () => {
+      const refreshed = page.waitForResponse(reply => reply.url() === prefix + 'state');
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('dnd:storage-refresh')));
-      await logRows.last().filter({hasText: `滚动夹具第 ${notes} 条`}).waitFor({state: 'attached'});
+      await refreshed;
       await waitForHistoryCount(page, totalRoots);
       await waitForStorageReady(page);
     };
     await refreshLog();
-    assert.equal(await logRows.count(), 100);
-    assert.match(await logRows.first().textContent(), /滚动夹具第 2 条$/);
+    assert.equal(requests, 0);
+    assert.equal(await logRows.count(), 0);
     await logToggle.click();
     await logOverlay.waitFor();
+    await require('./browser-action.cjs').waitForLogPage(page);
+    assert.equal(requests, 1);
+    assert.equal(await logRows.count(), 100);
+    assert.match(await logRows.first().textContent(), /滚动夹具第 2 条$/);
     assert.equal(await output.isVisible(), false);
     await assertAtBottom(logScroll);
     await scrollToTop(logScroll);
     await form('campaign-log-close').click();
     await logToggle.click();
+    await require('./browser-action.cjs').waitForLogPage(page);
     await assertAtBottom(logScroll);
     await scrollToTop(logScroll);
     notes++;
     await refreshLog();
+    await require('./browser-action.cjs').waitForLogPage(page);
     assert.equal(await logRows.count(), 100);
     assert.match(await logRows.first().textContent(), /滚动夹具第 3 条$/);
     await assertAtBottom(logScroll);
@@ -350,6 +365,7 @@ async function main() {
     await assertAtBottom(outputScroll);
     assert.equal(writes.length, beforeMap);
     await page.unroute(prefix + 'state');
+    await page.unroute(prefix + 'history?*');
 
     await action('end', () => form('storage-end').click());
     assert.equal(await outputToggle.isVisible(), false);

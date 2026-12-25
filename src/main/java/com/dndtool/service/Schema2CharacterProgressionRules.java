@@ -211,7 +211,7 @@ public final class Schema2CharacterProgressionRules {
             throw invalid("S2_GROWTH_STATE");
         if (state.level() < 1 || state.level() > progression.supportedMaximumLevel()
                 || state.maximumHitDice() != state.level() || state.hitDice() < 0 || state.hitDice() > state.maximumHitDice()
-                || state.version() < 0 || state.version() >= Schema2CharacterRuntime.MAX_EVENTS
+                || !Schema2CharacterRuntime.versionFits(state.version(), 0)
                 || state.maximumHitPoints() < 1 || state.maximumHitPoints() > 65_535
                 || state.hitPoints() < 0 || state.hitPoints() > state.maximumHitPoints()) throw invalid("S2_GROWTH_STATE");
         int constitution = modifier(state.abilities(), "ability.constitution");
@@ -304,7 +304,7 @@ public final class Schema2CharacterProgressionRules {
             throw invalid("S2_GROWTH_ABILITIES");
     }
     private static void requireMutationCapacity(State state) {
-        if (state.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1)
+        if (!Schema2CharacterRuntime.versionFits(state.version(), 1))
             throw invalid("S2_GROWTH_EVENT_LIMIT");
     }
     private static int modifier(Map<String, Integer> values, String key) { return Math.floorDiv(values.get(key) - 10, 2); }

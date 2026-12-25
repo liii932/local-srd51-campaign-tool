@@ -12,13 +12,13 @@ import org.junit.jupiter.api.Test;
 
 final class CampaignArchiveCapabilityBoundaryTest {
     @Test
-    void oldFormatsCannotOpenAsCompleteCampaigns() {
+    void unknownFormatsCannotOpenAsCompleteCampaigns() {
         var codec = new CampaignCodec();
-        for (int format : List.of(1, 2)) {
+        for (int format : List.of(1, 2, 3, 6)) {
             var file = CampaignJson.read("""
-                    {"applicationModel":"campaign-spaces-3","campaign":{},"domains":{},
+                    {"applicationModel":"campaign-spaces-6","campaign":{},"domains":{},
                      "fileKey":"11111111-1111-4111-8111-111111111111","fileKind":"RULE_BOUND_CAMPAIGN",
-                     "formatVersion":3,"integrity":{}}
+                     "formatVersion":5,"integrity":{}}
                     """.getBytes(StandardCharsets.UTF_8));
             file.addProperty("formatVersion", format);
             assertEquals("INVALID_FILE", assertThrows(StorageException.class,

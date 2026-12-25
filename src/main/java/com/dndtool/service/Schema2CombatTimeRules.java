@@ -9,6 +9,8 @@ public final class Schema2CombatTimeRules {
 
     private Schema2CombatTimeRules() { }
 
+    static long seconds(State state) { return state.rest().minute() * 60L + state.rest().second(); }
+
     /** The combat owner supplies the registered duration after proving the full round is complete. */
     public static State advanceSeconds(ProductionSchema2Projection material, State before, int seconds) {
         if(seconds>60)throw invalid("S2_COMBAT_TIME_INPUT");return advance(material,before,seconds);
@@ -18,15 +20,23 @@ public final class Schema2CombatTimeRules {
         return advance(material,before,seconds);
     }
     private static State advance(ProductionSchema2Projection material, State before, int seconds) {
-        var growth = new Schema2CharacterProgressionRules();
+        new Schema2CharacterProgressionRules().validateState(material, before);
         var rests = new Schema2CharacterRestRules();
-        var healthRules = new Schema2CharacterHealthRules();
-        growth.validateState(material, before);
+        var health = new Schema2CharacterHealthRules();
         rests.validateState(material, before);
-        healthRules.validateState(before);
+        health.validateState(before);
+        var after = advanceClock(before, seconds);
+        rests.validateState(material, after);
+        health.validateState(after);
+        return after;
+    }
+
+    /** Pure transition on an already checked predecessor. Growth and equipment are carried unchanged.
+     * The only possible HP change is a stable character recovering to one at its deadline. */
+    static State advanceClock(State before, int seconds) {
         if (seconds < 1 || seconds > MAX_EXPLORATION_SECONDS || before.rest().active() != null)
             throw invalid("S2_COMBAT_TIME_INPUT");
-        if (before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1)
+        if (!Schema2CharacterRuntime.versionFits(before.version(), 1))
             throw invalid("S2_COMBAT_TIME_CAPACITY");
         long totalSeconds = before.rest().second() + (long) seconds;
         long minute = before.rest().minute() + totalSeconds / 60;
@@ -42,14 +52,10 @@ public final class Schema2CombatTimeRules {
             hp = 1;
             health = new HealthState(health.temporaryHitPoints(), 0, 0, false, false, null, null);
         }
-        State after = new State(before.identity(), before.campaignId(), before.characterId(), before.preparationOperationId(),
+        return new State(before.identity(), before.campaignId(), before.characterId(), before.preparationOperationId(),
                 before.characterClass(), before.abilities(), before.level(), before.proficiencyBonus(), hp,
                 before.maximumHitPoints(), before.classes(), before.hitDicePools(), before.subclasses(), before.features(),
                 before.feats(), before.proficiencies(), before.version() + 1, before.resources(), clock, before.equipment(), health, before.spellbook(), before.knownCantrips());
-        growth.validateState(material, after);
-        rests.validateState(material, after);
-        healthRules.validateState(after);
-        return after;
     }
 
     private static IllegalArgumentException invalid(String code) { return new IllegalArgumentException(code); }
