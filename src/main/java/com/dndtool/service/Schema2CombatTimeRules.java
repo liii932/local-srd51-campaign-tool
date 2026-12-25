@@ -9,6 +9,8 @@ public final class Schema2CombatTimeRules {
 
     private Schema2CombatTimeRules() { }
 
+    static long seconds(State state) { return state.rest().minute() * 60L + state.rest().second(); }
+
     /** The combat owner supplies the registered duration after proving the full round is complete. */
     public static State advanceSeconds(ProductionSchema2Projection material, State before, int seconds) {
         if(seconds>60)throw invalid("S2_COMBAT_TIME_INPUT");return advance(material,before,seconds);

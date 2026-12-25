@@ -94,6 +94,27 @@ public final class Schema2CombatRules {
         Schema2ExplorationRules.TimePlan explorationTime() {
             return ((ActionPlan.Time) plan).value();
         }
+        /** Only these plans guarantee exactly one clock child per member in roster order. */
+        boolean clockChildrenOnly() {
+            return plan instanceof ActionPlan.Time || endCombat(command.kind());
+        }
+
+        /** Deterministic time known before resolution. A turn change can also finish a round. */
+        int plannedSeconds() {
+            if (plan instanceof ActionPlan.Time time) return time.value().seconds();
+            if (endCombat(command.kind())) return 6;
+            if (command.kind() == Kind.COMPLETE_MONSTER_REST)
+                return Schema2MonsterRestRules.secondsRemaining(before, command, Schema2SceneRoster.second(roster));
+            return 0;
+        }
+
+        int elapsedSeconds(Resolution result) {
+            return result.healthChanges().stream().filter(HealthChange::timeAdvance)
+                    .mapToInt(HealthChange::seconds).max().orElseGet(() ->
+                            result.facts().stream().anyMatch(fact -> "ROUND_TIME_ADVANCED".equals(fact.kind()))
+                                    ? 6 : plannedSeconds());
+        }
+
         Schema2CharacterHealthRules.PreparedHealth explorationHealth() {
             return ((ActionPlan.Health) plan).value();
         }
@@ -120,7 +141,9 @@ public final class Schema2CombatRules {
             if (plan instanceof ActionPlan.Channel channel) return channel.value().changes().stream().map(HealthChange::characterId)
                     .collect(java.util.stream.Collectors.toUnmodifiableSet());
             if (command.kind() == Kind.SECOND_WIND || command.kind() == Kind.ACTION_SURGE) return Set.of(command.actorId());
-            if(Schema2SaveDamageRules.handles(before,command)||Schema2ActionFlowRules.handles(command.kind())||Schema2MonsterRestRules.handles(command.kind())||worldCommand(command.kind())||command.kind()==Kind.STAND_UP&&explorationPosture(before,command.kind())||endCombat(command.kind()))return Set.copyOf(roster.keySet());
+            if (clockChildrenOnly() || Schema2SaveDamageRules.handles(before, command)
+                    || Schema2ActionFlowRules.handles(command.kind()) || Schema2MonsterRestRules.handles(command.kind())
+                    || worldCommand(command.kind())) return Set.copyOf(roster.keySet());
             if (command.kind() == Kind.WITHDRAW) return roster.keySet().stream()
                     .filter(id -> !id.equals(command.actorId())).collect(java.util.stream.Collectors.toUnmodifiableSet());
             if(command.kind()==Kind.START)return roster.entrySet().stream().filter(e->e.getValue().character().hitPoints()==0&&!e.getValue().character().health().dead()&&!e.getValue().character().health().stable()).map(Map.Entry::getKey).collect(java.util.stream.Collectors.toUnmodifiableSet());

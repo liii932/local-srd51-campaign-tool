@@ -290,7 +290,7 @@ public final class Schema2SpellRules {
                 s.proficiencyBonus(),hp,s.maximumHitPoints(),s.classes(),s.hitDicePools(),s.subclasses(),s.features(),s.feats(),s.proficiencies(),
                 version,resources,s.rest(),s.equipment(),health,s.spellbook(),s.knownCantrips());
     }
-    public static long second(State state) { return state.rest().minute()*60+state.rest().second(); }
+    public static long second(State state) { return Schema2CombatTimeRules.seconds(state); }
     public static OngoingEffect blessing(Battle battle, UUID target) {
         // This execution slice accepts one complete Bless identity. Append order is the source-creation event order;
         // tied potency selects the earliest source without deleting or restarting SHADOWED instances.
