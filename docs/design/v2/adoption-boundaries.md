@@ -25,7 +25,7 @@
 |---|---|---|
 | 配置与默认 | Web 应用只注册 SQLite 所需入口。根位置可覆盖，配置无效时就绪检查返回原因 | 核验无配置启动、旧路由关闭和两类恢复；外部真实数据保管见[数据库](../../database.md) |
 | 准确规则 | `LocalRuleLibrary` 提供有序准确成员及独立接受。严格生产 reader/compose 和 `CampaignRuleSupport` 校验完整机制，`CampaignRuleContext` 向候选、初始计划、目录、结算与历史验算提供同一战役绑定 | 完整 SRD、新建卡模型与新机制各自采用 |
-| 规则文件 | `RULE_BOUND_CAMPAIGN` format 3 携 `Material(interpretation,binding,rules,entries,chains)` 和完整业务聚合。文件打开核对本机重新组合的材料，活动与残留从自身冻结材料重建 | 错解释、错绑、缺包、未接受、坏链或超出支持范围均拒绝 |
+| 规则文件 | `RULE_BOUND_CAMPAIGN` format 5 携 `Material(interpretation,binding,rules,entries,chains)`、历史卷、未封存根及结果摘要。文件打开核对本机重新组合的材料，活动与残留从自身冻结材料重建 | 错解释、错绑、缺包、未接受、坏链或超出支持范围均拒绝 |
 | 物理结构 | 应用 JSON + `StorageSchemaCatalog/StoragePlan/SqliteSchemaVerifier`，一次初始化完整写入足迹 | 真实引擎、外键、锁、编码、进程/文件故障及容量分别验证；恢复不补表/seed |
 | 复杂状态 | 严格 typed TEXT 聚合保存全部 current/history，关系列与索引逐行核验。角色与战斗的类型和结构校验归领域，JDBC 与文件是适配 | 核对字段、图闭包和独立期望，坏投影拒绝 |
 | 身份/初始化 | core run、epoch 与 HTTP 收据重新建立。`Schema2PreparationIdentity`、原事件键和版本作为稳定业务事实保留。INITIAL 完整保存后才开放写入，玩家名单和控制关系归独立参与聚合 | 任意加入等级或完整角色编辑器等未来输入另设计，保留初始及当前事实 |
@@ -80,7 +80,7 @@
 | 日历、期限、魔法物件与储存施法 | 真实空间推进、自然日/黎明的唯一消费、迁移余量、实物与授权、魔杖状态和符文触发，连同中途应用与直接恢复验收。[时间与日历](time-and-calendar.md) · [物件与魔法物品](objects-and-magic-items.md) · [施法扩展](spellcasting-extension-contract.md) |
 
 有限 Divine Intervention 与 Glyph 的确切类型化分支按各自合同采用。任意神祇援助的
-自动执行与开放符文谓词仍属开放范围。现行二维场景、规则库和 format 3 的实际证据仍以
+自动执行与开放符文谓词仍属开放范围。现行二维场景、规则库和 format 5 的实际证据仍以
 [领域接合表](domain-integration.md)为准。
 
 ## 保留的未完成目标

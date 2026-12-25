@@ -105,9 +105,8 @@ DEX／CON、不创建 packet；不能用空结果掩盖未知规则、缺 reader
 
 `Schema2MonsterRestRules` 在 EXPLORATION 接纳 `BEGIN_MONSTER_REST`／
 `COMPLETE_MONSTER_REST`。BEGIN 保存真实开始秒、SHORT 一小时／LONG 八小时的到期秒；
-COMPLETE 由服务端计算尚余秒数，一次推进全部角色唯一时钟并结清效果到期，然后恢复
-该怪物的充能。此前已经走过的时长不重复计时；不是由客户端填写完成后时间。
-它不发放角色休息／治疗／资源收益，也不凭空给怪物治疗。存在未稳定零 HP、活动角色
+COMPLETE 由服务端计算剩余秒数，同步推进本场景时钟和当地角色的经历时间，结算到期效果并恢复该怪物的充能。
+已度过的时间只计算一次。这条命令不授予角色休息收益，也不治疗怪物。存在未稳定零 HP、活动角色
 休息、未决 flow、未知效果闭包或容量不足时，完整预检先拒绝；重入战斗中断活动怪物休息。
 恢复 ACTIVE／COMPLETED／INTERRUPTED 原事实不发放新恢复，独立角色休息不能绕过场景 owner。
 

@@ -151,8 +151,8 @@ Maven 验证记录实际命令、最终退出码、测试总数、失败、错�
 | JDBC 角色、检定、装备、休息、场景、战斗、持续效果、怪物和施法，例如 `JdbcSchema2*HistoryTest`、`Schema2CombatRuntimeServiceTest`、`Schema2SpellSaveDamageRuntimeServiceTest` | 合并已有等价断言；将缺失的业务判据迁到对应 SQLite 测试 | 由 `CampaignDomains*IntegrationTest` 等生产命令、真实 SQLite 和读回用例承担。保留手算/固定期望、原骰次序、全目标预检、子事实、精确继续点和晚写失败；未支持机制失败关闭。[领域验收索引](design/v2/domain-integration.md#可重复验收索引) |
 | 遭遇直接定位与检定分支定位 | 使用现行 SQLite 安置和根历史 | `CampaignScenePlacementIntegrationTest`、`CampaignCheckEffectsTest`、`CampaignManualIntegrationTest` 和 `StorageHttpIntegrationTest#dmPlacesEnteredCharactersAndAppliesConditionalPlacementInOneHttpCommand` 检查非相邻定位、两个检定分支、无效未选分支、晚写回滚、原收据及完整文件重开。工作台路径由 `browser-smoke.cjs` 验证。[定位合同](design/v2/world-and-scene-spaces.md#直接定位与分支定位) |
 | `BusinessWriteTransactionsTest`、`BusinessWriteGuardSchemaTest`、`MySqlIntegrationIT` 的事务责任 | 迁移可观察的事务断言；首条 SQL 守卫、DBCP 复位及连接目标保护随 MySQL 实现删除 | 用 `CampaignCheckEffectsTest`、`CampaignDomainRecoveryTest`、`CampaignStorageServiceTest`、`CampaignStorageLifecycleTest`、`CampaignStorageCrashTest` 等验证串行、过期版本、同键重放/异意图、零 RNG/写入的预检拒绝、晚失败整笔回滚及 UNKNOWN 查证。逐项读回事实、根/子历史、效果、版本和收据。 |
-| SQLite 结构、文件、备份恢复、Host/玩家及安全 | 保留 | 保留 `StorageSchemaCatalogTest`、`SqliteSchemaTest`、`CampaignFileVectorTest`、`CampaignCodecTest`、故障/平台用例、HTTP/浏览器与手工入口。核对 format 3 的独立字节向量、旧/坏文件拒绝、退役路由 `404`、会话和存档秘密边界。[SQLite 验收](#sqlite-结构完整文件与运行验收) · [玩家测试](#玩家参与原型验证) |
-| MySQL 静态迁移、schema/授权、诊断、真实 JDBC 验收、旧存档与 Host 专属实现 | 随对应实现删除，包括 `SchemaMigrationsTest`、`RuleSchemaMigrationsTest`、`DatabaseDiagnosticsTest`、`MySqlIntegrationTestSupportTest`、`LanguagePartitionJdbcIT`、`verify-language-jdbc.py` 及其脚本测试 | format 1 和内部 format 2 的专属读写与 JDBC 恢复测试随入口退出；现行 format 3 继续独立验证旧格式拒绝、文件完整性和敏感字段拒绝。发布资格、规范编码及作者向量按各自消费方保留。明确选择的旧版维护使用匹配旧版的隔离入口。 |
+| SQLite 结构、文件、备份恢复、Host/玩家及安全 | 保留 | 保留 `StorageSchemaCatalogTest`、`SqliteSchemaTest`、`CampaignFileVectorTest`、`CampaignCodecTest`、故障/平台用例、HTTP/浏览器与手工入口。核对格式 5 的独立字节向量、同模型格式 4 的读取、不支持格式和损坏文件的拒绝、退役路由 `404`、会话和存档秘密边界。[SQLite 验收](#sqlite-结构完整文件与运行验收) · [玩家测试](#玩家参与原型验证) |
+| MySQL 静态迁移、schema/授权、诊断、真实 JDBC 验收、旧存档与 Host 专属实现 | 随对应实现删除，包括 `SchemaMigrationsTest`、`RuleSchemaMigrationsTest`、`DatabaseDiagnosticsTest`、`MySqlIntegrationTestSupportTest`、`LanguagePartitionJdbcIT`、`verify-language-jdbc.py` 及其脚本测试 | format 1 和内部 format 2 的专属读写与 JDBC 恢复测试随入口退出；现行测试独立核对格式 5 文件的完整性，确认不支持的格式和敏感字段会被拒绝。发布资格、规范编码及作者向量按各自消费方保留。明确选择的旧版维护使用匹配旧版的隔离入口。 |
 | 作者源与独立向量 | 保留 SQLite 成品 Python/JDK 场景、ZIP 一致性检查、DRAFT `catalog-vector.py` 和 `rule-vectors-test.py` 中保留格式的断言 | 固定应用夹具在 Surefire，交付原包用候选 WAR。独立手写期望覆盖可玩组合及 DRAFT 目录各自承诺的内容。移除专属路径前逐项核对自带 SQL、旧数据库快照行、JDBC 代理或 golden 向量的剩余消费方。 |
 
 ### 两个清洁环境
@@ -303,7 +303,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    玩家控制、共享及重开重新批准可以使用另一档。
 
    用工作台「保存」与 END 发布 MANUAL/FINAL，经保存文件列表下载对应 `RULE_BOUND_CAMPAIGN`
-   format 3 JSON。记录精确 `fileKey`、SHA-256、绑定及全部领域事实和历史。向 B 转移 A 的 WAR、
+   format 5 JSON。记录精确 `fileKey`、SHA-256、绑定及全部领域事实和历史。向 B 转移 A 的 WAR、
    导出的 JSON 和自定义所需的准确原包，逐份核对字节数及 SHA-256。B 通过工作台上传完整文件，
    逐份确认只登记并保持 IDLE。先不导入规则原包，打开标准档并核对规则库仍无接受记录，END 后打开
    自定义档应报 `RULE_PACKAGE_MISSING`。导入全部准确成员但不接受，重试应报
@@ -379,7 +379,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 | DRAFT 语言与工具作者目录 | `catalog-vector.py --check rule-packages/srd51-complete`，配合 `CharacterCatalogAuthorPackageReaderTest`、`ToolAuthorPartitionTest` 核对合法字段、重复/错误内容、规范字节和纯分区投影。DRAFT 目录遵守其原有发布门。 |
 | 可运行 ZIP、组合和字段覆盖 | `ProductionRuleArtifactTest`、`ProductionSchema2StoredProjectionTest`、`Schema2CompositionGoldenTest`、`Schema2CompositionParsingTest`、`Schema2CompositionRejectionTest`。按主题另选 `Schema2*CompositionTest` 测机制和拒绝边界。 |
 | 冻结规则的业务接合 | `CampaignRuleSupportTest`、`CampaignRuleBundleIsolationTest`、`CampaignRuleBindingIntegrationTest`、`LocalRuleLibraryTest`。用真实 SQLite 核对原包接受、缺损、篡改、准确绑定、使用和文件重开。 |
-| 完整文件支持范围 | `CampaignFileVectorTest`、`CampaignCodecTest`、`StorageHttpIntegrationTest` 验证 `RULE_BOUND_CAMPAIGN` format 3，按声明拒绝旧格式、坏投影和敏感字段。继续点及同版残留按对应业务方验证。 |
+| 完整文件支持范围 | `CampaignFileVectorTest`、`CampaignCodecTest`、`CampaignVolumeTest`、`StorageHttpIntegrationTest` 验证 `RULE_BOUND_CAMPAIGN` 格式 5 的读写和同模型格式 4 的读取，拒绝不支持的格式、坏投影和敏感字段。继续点及同版残留按对应业务方验证。 |
 
 固定规则身份、摘要向量及本版支持/拒绝范围见[模组作者向量与成品行为](#模组作者向量与成品行为)
 和[领域验收索引](design/v2/domain-integration.md#可重复验收索引)。独立通过的 DRAFT 作者向量给出
@@ -533,7 +533,7 @@ Ctrl+C 仅停止这个隔离验证实例；未 END 的运行下次启动必须�
 不向 Maven 或 WAR 加浏览器依赖。
 
 验证 DM 命令行时，在全新的隔离应用上运行 `node tools/storage/browser-dm-command-line.cjs --fresh-root "$storage_root"`。
-脚本用实际表单建立战役，核对两栏最近 100 条的顺序、展开和新增时滚到底部、命令错误及切换战役清空，以及检定、回合操作和地图导航。单独运行 `node tools/storage/browser-combat-map.cjs`
+脚本用实际表单建立战役，核对命令输出与战役记录最近 100 条的顺序、历史面板关闭时不加载页面、展开和新增时滚到底部、命令错误及切换战役清空，以及检定、回合操作和地图导航。单独运行 `node tools/storage/browser-combat-map.cjs`
 可用只读场景夹具检查中栏地图开合、右栏缩放平移、拖动与点选区分、悬停详情和标记折叠。宽屏、窄屏和矮窗口分别核对表单可用空间、滚动、当前回合和移动草稿。
 
 在同一 Playwright 环境运行 `node tools/storage/browser-scene-entry.cjs`，离线检查宽屏多列到窄屏单列的阵营与坐标边界、点击命中、手填值和同格冲突，核对主体上限、历史名册、自由卡占格和入场请求。脚本拦截页面请求，无需启动应用。通过改变 CSS 视口和设备像素比模拟 125%、150%、200% 缩放，实际设备仍需核对浏览器缩放和系统字号。对同名长战役分别检查仅有打开来源和已另存的工具栏，覆盖 100%、125%、150%、200% 对应的视口、独立窄窗和矮窗。核对下载指向、按钮命中、无水平溢出、可滚动表单高度与短标识冲突时的完整文件标识。用 `CampaignSpacesIntegrationTest` 核对主持端收到的容量限制与服务端规则一致。
@@ -832,7 +832,29 @@ node tools/storage/browser-journey.cjs --fresh-root "$store" --pack docs/example
 
 两者均从工作台上传，四个隔离的 HTTPS 会话绑定各自的一级角色，全程接受服务器实骰。单场覆盖开场调查、共同隐匿、分组先攻、按个人回合解除受惊及重开。旅程分别在借机攻击待决时和掷骰后、原移动尚未续走时重开，核对决定者、原骰、已付步数和反应余额。调查提案的原骰回执只在原席出现。前庭离场后由侦察者回顾观察，DM 给指定同伴转述，随后撤回并重新授予原观察者的揭示以核对结果。脚本还核对两张地图同格的不同标记、撞格提示、第二场新先攻以及丢失响应后查回的唯一收据。
 
-在旅途中实际消耗一环法术位、扣减战士 HP 并卸下原剑，再分别打开途中保存和第二场停战后的最终文件。每次先比对完整领域状态及这些非默认值，再按原成员重新批准四席，逐席比对角色卡、检定回执、共享线索和待决行动。四人获准后各走一格，回到首场做一次新调查。如首条便笺后还没有超过 100 条其他记录，脚本会在首场和锚点之间切换执行焦点，核对队伍位置未变。通过“只看便笺”查回这条早期记录，并核对查阅前后状态一致，再次保存。结果 JSON 的 `continuation.bytes` 给出输入包、途中、终点和回访的字节数。`events.characters` 按游荡者、牧师、法师、战士排列，`events.battles` 按包内场景顺序排列。核对 64 KiB 输入、16 MiB 完整文件和每名角色、每场各 128 条事件的余量。自动化结果与真人试玩分别记录。
+在旅途中实际消耗一环法术位、扣减战士 HP 并卸下原剑，再分别打开途中保存和第二场停战后的最终文件。每次先比对完整领域状态及这些非默认值，再按原成员重新批准四席，逐席比对角色卡、检定回执、共享线索和待决行动。四人获准后各走一格，回到首场做一次新调查。如首条便笺后还没有超过 100 条记录，脚本会在首场和锚点之间切换执行焦点，核对队伍位置未变。通过“只看便笺”查回这条早期记录，并核对查阅前后状态一致，再次保存。结果 JSON 的 `continuation.bytes` 给出输入包、途中、终点和回访的字节数。`events.characters` 按游荡者、牧师、法师、战士排列，`events.battles` 按包内场景顺序排列。分别核对 64 KiB 输入、16 MiB 完整文件和各主体的历史预算。自动化结果与真人试玩分别记录。
+
+#### 长战役的归档、重演与按需查阅
+
+用 `mvn '-Dtest=CampaignVolumeTest,CampaignCheckpointIndexTest,CampaignReplayBudgetTest,CampaignSpacesIntegrationTest,CampaignDomainRecoveryTest,CampaignDomainRepositoryTest' test` 验证分卷、检查点复用、继续和恢复。
+
+对同一候选快照分别提供和省略已核前缀，核对文件计量一致。重复试算同一条交接路径，每次从候选重新起算。校验拒绝后，核对工作库、收据和活动快照仍与提交前相同。
+
+- 用长便笺越过原文 1 MiB，检查完整根归入前卷。用短记录越过 256 条，核对热尾、两卷交界、原游标、分支和重复请求。格式 4 的原结果摘要须独立通过，另存为格式 5 后再打开。
+- 修改卷范围、顺序、字节数、压缩内容、末尾数据、检查点或结果摘要，重算文件完整性后仍应拒绝。卷声明给出的额外原文下界已超限时，应在展开前拒绝。短根不能抵扣长根，跨卷也不能清空额外用量。临时工作库中删掉只含笔记的整卷，独立历史头也要检出缺失。
+- 让连续探索在第 511 条战役根后重开，下一步封存第二卷。验证工作库中卷、角色和场景热行、收据、当前状态一起更新或回滚。按每步六秒核对同场个人经历、版本、旧路径和旧修订拒绝，恢复后离场并回访。改变局部段边界、体积、前序号、跨角色引用或相邻版本，冷热读取均须拒绝。
+- 反复修订地形，让整个场景的逻辑子行超过 65,536，当前卷内按字节分段。读回每段独立满足限制，冷历史仍可访问，继续移动不受旧段余量影响。对比第一次进入工作台、展开和跨卷翻页的冷页计数。
+- 让待决反应窗口跨卷，核对原骰与旧操作标识。模拟分支保存写到 P2 后中断，恢复原请求，只复制该分支文件到空存储根，核对重开和继续。改变末尾结果摘要时，前面已通过的卷不得留作下一次验证的检查点。
+- 让封卷数超过检查点目录的采样数，回到两个保留点之间的旧档。确认从前一个已核卷末补演，累计用量与完整重演一致。再打开较新进度，检查原链末端仍可复用。另建同长度的分支，确认只复用分叉前的卷。
+- 在“战役记录”展开存档用量，按同一修订比对全部记录与便笺页的 `capacity`。把 `fileBytes.used` 与实存文件长度比较，逐根重算含 LF 的 `replayBytes.used`。同根全部角色和场景的增量先相加，再扣一次基础量。分别核对原文和事件的 `extra.used`，当下结果投影只计入当期和全程显示量。封卷后核对卷数、活动尾部，检查旧修订被拒绝后不再显示旧值。
+- 固定同一份合成存档、JVM 参数和硬件，分别测量独立进程首次打开、原文件重读、较早存档、同前缀分支和新封卷。分别记录耗时、分配量、内存峰值和 GC 时间。用无采样运行测实际耗时，分析瓶颈时可用 JFR 对照相同参数的两次采样。旧档只从相同卷末或逐根匹配的已核热尾继续，不能直接截取新档末态。
+- 分别让文件字节、节点、额外原文、额外事件和当卷用量恰好达到上限，再超出一个单位。拒绝时核对主持人响应的 `capacityExceeded` 和显示的缺口。交接试算须保留原受限项。切换到只看便笺或回看早期记录后，刷新工作台不应反复加载同一批反馈页。
+
+用 `mvn '-Dtest=CampaignHistoryViewTest,CampaignSpacesIntegrationTest,CampaignCombatHandoffIntegrationTest,CampaignSecondWindIntegrationTest,StorageHttpIntegrationTest' test` 验证按需查阅。比较未打开记录时的 `domain.eventTail` 和最新根序号，按 `olderBefore` 翻到第一条，核对无重复、无缺口。把撤离与停战放在相邻两页，核对原攻击总值和停战时的位置与生命。回气的支付与治疗落在同一根时，翻页必须同时返回两条角色事件。只看便笺须先筛选后分页，重试早期操作时仍能定位原根，同名对象仍按创建序号区分。旧修订、旧运行、重复参数和越界游标必须被拒绝。工作台浏览器用例还应覆盖关闭面板后再打开、快速切换筛选、跨页查看停战与开场以及切换战役。
+
+用 `mvn '-Dtest=HistorySequenceTest,CampaignDomainEngineTest,CampaignVerifiedPrefixTest,CampaignFileVectorTest' test` 核对内存历史共享与重演。分别覆盖跨块追加、从同一前缀试算不同后缀、回到原分支及修改早期事实。独立文件向量须保持规范摘要与可重建的事实一致。
+
+用 `History.remainingRows()` 测每名角色剩余的历史子行，按 `Schema2CombatHistory.eventFactCount` 汇总场景中每一段的用量。各段分别限额，累计行数仅用于分析。分别记录规范文件字节和 `CampaignResultProof.expandedBytes()`。前者含冻结材料、根及摘要，后者包括 `CampaignEventDocument.encode` 生成的增量和终态证明。比较同一合成起点与每个采样点的差值。以首个无法保留交接余量的操作为界，在原状态实际执行离场、保存、重开、回访和再次离场。核对最后一份文件完整读回。`CampaignDomainEngineTest` 与 `CampaignCombatHandoffIntegrationTest` 另覆盖倒地、返程和取回所需的余量。
 
 <a id="four-player-combat"></a>
 #### 一名 DM 和四名玩家完成同一场战斗

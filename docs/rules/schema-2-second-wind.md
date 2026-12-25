@@ -57,8 +57,8 @@
 
 ## 历史、完整文件与恢复
 
-资源和 HP 仍归 `characters_runtime_character` 的当前状态与完整角色历史；战斗命令、
-`SECOND_WIND_HEALING` 原骰、两项子后果及根事实归 `combat_scene` 的完整历史。
+资源和 HP 当前值归 `characters_runtime_character`，完整角色历史归 `characters_runtime_event`。战斗命令、
+`SECOND_WIND_HEALING` 原骰和两项子后果由场景历史（活动段 `combat_event`、封存段 `combat_archive`）与对应的 `history_runtime_root` 根记录关联，当前状态由 `combat_scene` 保存。
 回合预算随战斗状态持久化，回气职业资源沿用角色状态。重开文件时核对两项扣费。
 历史核验分别归因于回气或施法，不能借放宽治疗/资源的施法约束接受伪造结果。
 健康子事实使用父战斗操作派生的准确回气帧，并核对本人、实际授予及原骰加职业等级，

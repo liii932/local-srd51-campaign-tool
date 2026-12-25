@@ -47,7 +47,7 @@ SRD 5.1 的战士从职业 5 级起，在自己回合执行 Attack 动作时可�
 ## 存储与恢复
 
 SQLite 复用 `rules-runtime` 的 `rules_runtime_material` 保存完整声明及来源链，
-`characters-runtime` 的 `characters_runtime_character` 保存授予和角色事件，
+`characters-runtime` 的 `characters_runtime_character` 保存授予与当前状态，`characters_runtime_event` 保存角色事件，
 `combat` 的 `combat_scene` 保存序列身份、上限、已执行、已放弃及关闭状态。
 每次攻击、动作流及未决反应使用现有战斗历史与 `actions_frame` 投影，归入
 `history_runtime_root` 的业务根。额度由战斗序列拥有，无独立职业资源或存储分片。

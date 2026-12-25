@@ -12,7 +12,7 @@
 
 每个活动战役持有自己的 SQLite 权威事实、冻结材料和完整历史。本机规则库存准确原包与接受账本。业务请求须先预检，再由服务端取随机结果，同一事务写入事实、效果、版本、历史及幂等结果。文件打开创建新运行，同版残留恢复沿用原工作库及未决事实。DM loopback、默认关闭的玩家 HTTPS、独立会话及逐人裁剪随这条路径保留。具体接口与文件合同见[产品说明](../../product.md)和[存储运行合同](../../storage-vitality-loop.md)。
 
-规则验证分三处承担。SQLite 默认使用 WAR 的四包有序标准组合，也支持明确选择的本机准确已接受组合。format 3 文件打开重新核对规则，准确标准组合可由 WAR 提供，否则须有匹配的本机已接受原包。同版残留恢复核验战役内冻结材料。完整 SRD 作者目录仍是 DRAFT，原 MySQL 的内部 archive format 2 有独立资格门。当前应用消费可玩组合和 DRAFT 作者协议；历史片段由原制品解释。见[规则存储与版本](rule-storage-and-versioning.md)和[领域接合](domain-integration.md)。
+规则验证分三处承担。SQLite 默认使用 WAR 的四包有序标准组合，也支持明确选择的本机准确已接受组合。format 5 文件打开重新核对规则，准确标准组合可由 WAR 提供，否则须有匹配的本机已接受原包。同版残留恢复核验战役内冻结材料。完整 SRD 作者目录仍是 DRAFT，原 MySQL 的内部 archive format 2 有独立资格门。当前应用消费可玩组合和 DRAFT 作者协议；历史片段由原制品解释。见[规则存储与版本](rule-storage-and-versioning.md)和[领域接合](domain-integration.md)。
 
 ## 交付范围与验收
 
@@ -36,7 +36,7 @@ SQLite 默认装配已经切换。本版未设置环境变量和 Context 参数�
 | 正式作者材料及严格读取 | **目录已交付，内容校验继续需要。** 18 项语言、37 项工具逐项保留稳定键、显示名、说明、分类、来源页和显式排序。作者侧严格拒绝坏形状、整数、分类及 Unicode，存储读取拒绝坏行。正式 DRAFT 内容使用[独立字段矩阵及规范向量](../../rules/language-author-package.md#独立验证)，应用读取器另用固定夹具。不能将这份 DRAFT 目录直接当作可玩 ZIP。 |
 | 双分区安装、来源 V002/运行 V020、只读来源读取 | **原链路已交付，产品责任由当前路线替代。** #11 包含发布代次、永久安装事实、原接受重放、完整后像和事务失败判据，以及 `rule_tool`、`runtime_rule_tool` 和只读适配器。后续产品以本机规则库准确原包、导入/接受账本及冻结组合承担安装与读取；新写入无须经过跨库表。既有账本与所对应的读取材料独立保管。见[双分区链路](../../rules/language-partition-equivalence.md)。 |
 | UUIDv4 身份对、调用方事务和断源后的运行镜像 | **原链路已交付，产品责任由当前路线替代。** `JdbcRuntimeCharacterCatalogRepository` 写入后实际 SELECT 读回，调用方拥有事务。SQLite 改由本次运行的冻结材料和工作库承担执行；必须单独验证准确绑定、错配拒绝、晚写回滚、脱离来源后的当前运行及同版恢复。见[领域接合](domain-integration.md#sqlite-retained-capabilities)。 |
-| 跨边界的独立六字段与规范字节 | **原链路已交付，独立判据继续需要。** `CharacterCatalogChainTest` 及独立向量固定 55 条定义、110 条属性、零关系；行序、技术 ID/代次及两端同时漏字段分别有判据。DRAFT 作者向量与 SQLite 可玩包、组合和 format 3 文件的向量各按自己的协议保留。见[工具目录核验](../../rules/tool-catalog-partition.md)。 |
+| 跨边界的独立六字段与规范字节 | **原链路已交付，独立判据继续需要。** `CharacterCatalogChainTest` 及独立向量固定 55 条定义、110 条属性、零关系；行序、技术 ID/代次及两端同时漏字段分别有判据。DRAFT 作者向量与 SQLite 可玩包、组合和 format 5 文件的向量各按自己的协议保留。见[工具目录核验](../../rules/tool-catalog-partition.md)。 |
 | 脚本、候选 WAR、真实隔离 JDBC 重放和最小权限 | **#10 范围已有验收记录。** #11 分列静态检查、脚本测试、应用测试与 WAR 审计，并记录真实临时 MySQL 的 22 个迁移、有实际执行的双分区 JDBC 场景、权限拒绝及经新连接确认的整笔回滚。该记录对应 #11 的候选；SQLite 候选须按双环境流程取证。今后针对旧库的新实机核验仅在明确选择独立维护交付时安排。见[原始验收记录](https://github.com/liii932/local-srd51-campaign-tool/pull/11)。 |
 
 完整 SRD 的其余机制由 [#47](https://github.com/liii932/local-srd51-campaign-tool/issues/47) 跟踪，真实 LAN 设备接入由 [#62](https://github.com/liii932/local-srd51-campaign-tool/issues/62) 跟踪。周期 AUTO、全部未来 v2 机制和完整玩家交互均不作为当前退役的前置。保留业务中仍缺的证明按能力表和验收表补齐。议题状态的变更与本计划、候选验收及实际部署分别记录。

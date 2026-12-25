@@ -53,9 +53,9 @@ Shield 仍由真实命中开启候选窗口，反应只支付原有成本一次�
 伤害使用既有武器 profile，骰子数加倍而属性修正一次，健康、失能、掉落及专注后继
 仍由各自 owner 处理。五尺内失去意识目标的命中重击是独立规则，不借用本特性。
 
-冻结材料归 `rules_runtime_material`，实际授予和成长事件归
-`characters_runtime_character`；选骰、初步命中、最终 AC/命中/重击、伤害骰及
-未决窗口归 `combat_scene` 与 `actions_frame` 投影。根历史和这些后果在同一事务提交。
+冻结材料归 `rules_runtime_material`，实际授予归 `characters_runtime_character`，成长事件归
+`characters_runtime_event`。选骰、初步命中、最终 AC/命中/重击、伤害骰及未决窗口由
+场景历史（活动段 `combat_event`、封存段 `combat_archive`）和当前状态 `combat_scene` 保存，`actions_frame` 提供帧投影。根历史和这些后果在同一事务提交。
 无需新增用量、持久化字段、表或兼容 reader。各项成本、版本、结果和健康继续由原 owner 唯一持有。
 
 完整文件保留准确规则、授予、已付动作/反应/法术位、原攻击骰和当前叶子。

@@ -88,11 +88,7 @@ MySQL `FOR UPDATE`、行锁层级或隔离级别，不跨浏览器等待或文�
 相同键同意图返回原接受事实，不重掷、不扣费、不执行父继续；相同键不同意图冲突。
 旧 epoch 先拒绝，即使请求键曾被使用也不恢复当前写资格。调用方叶仓储无独立事务。
 
-检定的成功/失败分支效果都须在真实骰前完整预检。已接入的 check-effects 入口把健康规则、
-物品变化、节点位置、消息和检定子历史归同一根/事务；实现与验收入口见
-`CampaignDomainCommands`、`CampaignCheckEffectsTest` 及共享 SQLite 域测试。测试类存在
-不代表本次通过。DM-managed 自由卡/MANUAL 等旧能力的独立 typed 接合状态以接合表为准，
-不得用自由字段修改 schema-2 规则角色的权威状态。
+规则卡的 `check-effects` 与自由卡的 `manual-check` 都在取骰前验证成功和失败两个分支，只执行命中的分支。检定、健康、物品、位置、消息和相应历史在同一事务中提交。自由卡的手工字段与规则角色的派生值分别校验。见 `CampaignCheckEffectsTest`、`CampaignManualIntegrationTest` 和 `CampaignScenePlacementIntegrationTest`。
 
 ## 提交结果与持久查证
 
@@ -129,8 +125,8 @@ MySQL `FOR UPDATE`、行锁层级或隔离级别，不跨浏览器等待或文�
 窗口关闭但父阶段未继续时仍有义务，继续须在当前 epoch、焦点代次和完整版本下重新预检。
 保存、查询、END 或恢复不得隐含 PASS、继续、停止专注或结算剧情。
 
-当前空间命令与 `CampaignDomainEngine` 协调焦点空间秒和参与者实际经历；MySQL INTERNAL
-另保留同场景秒值一致的有限入口。目标[时间服务](time-and-calendar.md)分别维护空间秒、
+当前 `CampaignSpaceCommands` 与 `CampaignDomainEngine` 协调焦点空间与当地角色的经历时间。
+后续[时间与日历](time-and-calendar.md)设计分别维护空间秒、
 独立日历边界和个人经历资格。每次命令只推进焦点空间及其截止义务，后台不产生日界、
 黎明或个人经历进度。受限被动结算可改变后台状态，但不推进这些时钟。焦点切换
 原子记录当前焦点、代次、根历史及接受结果，消耗零游戏秒。普通命令和继续均核对焦点代次，

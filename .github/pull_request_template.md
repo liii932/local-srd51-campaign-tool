@@ -4,7 +4,7 @@
 
 ## Preserved contracts
 
-- Describe any effect on SQLite campaign rule bindings, format 3 saves, or the separate complete-SRD DRAFT release gate.
+- Describe any effect on SQLite campaign rule bindings, supported save formats, or the separate complete-SRD DRAFT release gate.
 - For changes affecting historical data custody, identify the matching release, original artifacts and required read access.
 - The single-DM entry remains loopback-only; optional player HTTPS access follows the documented security boundary.
 - No secrets, private campaign data, backups, logs or build outputs are included.

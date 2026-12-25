@@ -180,7 +180,7 @@ flowchart LR
 | 领域模型 | 角色事实和历史、战斗历史、准备身份由领域类型拥有。领域验证结构和规则语义，JDBC 与文件负责读写适配，共同事务由调用方协调。[角色事实](../../../src/main/java/com/dndtool/service/Schema2CharacterRuntime.java)、[战斗历史](../../../src/main/java/com/dndtool/service/Schema2CombatHistory.java)、[准备身份](../../../src/main/java/com/dndtool/service/Schema2PreparationIdentity.java)、[领域引擎](../../../src/main/java/com/dndtool/service/CampaignDomainEngine.java) | 按新机制扩展领域与适配边界，维持原子后果和完整恢复 |
 | 代表检定 | 家规组合用感知处理 Athletics，工匠授予侏儒语，直接伤害定额为 3。标准组合分别使用力量、矮人语与定额 6。两套共享检定机制和两分支预检，实际分支与根子后果随完整事实保存。[检定规则](../../../src/main/java/com/dndtool/service/Schema2CharacterCheckRules.java)、[两分支后果](../../../src/main/java/com/dndtool/service/storage/CampaignCheckEffects.java) | 其他机制各自依真实入口和机制清单验收 |
 | 核心协调 | `CampaignStorageService` 仍集中接纳、随机服务、视图和文件流程。[存储服务](../../../src/main/java/com/dndtool/service/storage/CampaignStorageService.java) | 共同保障继续与具体 D&D 语义分开，保持领域后果、仓储与生命周期闭合 |
-| 空间 | 已采用世界节点、局部 5 尺网格、多场景单焦点、后台冻结、源空间旅行与个人经历；format 3 保存全部空间和 pending。[空间合同的当前范围](world-and-scene-spaces.md#当前采用范围) | 接入真实体积、独立日历与受限跨空间被动后果；现有平面格位不证明这些机制已支持 |
+| 空间 | 已采用世界节点、局部 5 尺网格、多场景单焦点、后台冻结、源空间旅行与个人经历；format 5 保存全部空间和 pending。[空间合同的当前范围](world-and-scene-spaces.md#当前采用范围) | 接入真实体积、独立日历与受限跨空间被动后果；现有平面格位不证明这些机制已支持 |
 | 规则行为接口 | 原有限消费者的范围由[领域接合表](domain-integration.md)列证 | [行为复验](rule-behavior-interface-validation.md)分别记录原设计、修订设计和程序证据；动作/效果/施法/角色、日历/几何/物件各自拥有正式合同 |
 
 ## 可独立采用的顺序

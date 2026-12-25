@@ -78,14 +78,14 @@ Bless 保存唯一 effect key、完整法术身份、施法者、固定目标和
 `max(10, floor(damage / 2))` 的 CON 豁免。临时 HP 吸收的伤害仍需检查。效果在该次豁免是否贡献
 按当时压制与覆盖状态确定；失败后才结束。主动结束、替换、失能、失败和自然到期保留首次结束事实。
 
-## 战外场景与唯一时钟
+## 战外场景与时间推进
 
 `END_COMBAT` 收束当前轮的六秒并切换为 `EXPLORATION`，保留同一 scene/combat ID、角色、位置、
 效果、原因和历史。尚未结束的反应流以及 Shield／Ready 的回合期限须先处理，不能把回合期限猜成秒数。
 `REENTER_COMBAT` 在同一场景重新掷先攻，保留原效果与其原期限；最终 `CLOSE_SCENE` 要求所有存续
 来源和区域已关闭。结束战斗和关闭场景是两个不同操作。
 
-探索沿用角色的经历时钟。`EXPLORATION_ADVANCE_TIME` 一次推进场景及当地角色 1 至 28,800 秒，`EXPLORATION_MOVE`
+探索时场景钟与当地角色各自的经历时间增加相同的秒数。`EXPLORATION_ADVANCE_TIME` 一次推进 1 至 28,800 秒，`EXPLORATION_MOVE`
 在角色当前速度成本额度内逐个五尺格执行合法步行或爬行并推进六秒，姿态与爬行成本见[倒地合同](schema-2-prone.md)。
 探索根 CAST 终结时计一次六秒，反应子施法不另计时；新效果从真实
 完成时刻起计持续时间。`EXPLORATION_HEALTH` 只接受冻结 `adventure.vital_effect` 的真实伤害、

@@ -7,7 +7,9 @@
 “v2”是设计简称，不是所有版本字段都取数字 2。完整 SRD 族
 `dnd5e2014_srd51_se` release `"1"` 的 canonical/archive 目标仍为 `2/2`，状态仍 DRAFT。
 SQLite 是 Web 应用的唯一运行库。标准规则随应用直接加载，自定义组合核验本机原包与接受记录。
-SQLite 工作台保存和打开 `RULE_BOUND_CAMPAIGN` format 3。原 MySQL 存档的保管方式见[备份与恢复](../../backup-and-restore.md)。
+SQLite 工作台写出 `RULE_BOUND_CAMPAIGN` 格式 5，可读取同应用模型的格式 4。
+[操作与校验流程](../../campaign-operation-flows.md)说明各命令何时取骰、核验历史、提交和恢复。
+原 MySQL 存档的保管方式见[备份与恢复](../../backup-and-restore.md)。
 
 ## 模组分层目标
 
