@@ -72,6 +72,7 @@ class CampaignCheckEffectsTest {
         assertEquals(before.domains().positions(), result.state().positions());
         assertEquals("成功消息", result.audit().message());
         assertEquals(2, character(result.state(), f.a).history().events().size());
+        assertEquals(20, character(result.state(), f.a).history().events().getLast().checkResult().firstD20());
         assertEquals(2, character(result.state(), f.b).history().events().size());
         assertEquals(result.audit(), CampaignDomainCodec.decode(CampaignDomainCodec.encode(result.audit()), Audit.class));
 
@@ -122,10 +123,11 @@ class CampaignCheckEffectsTest {
         var history = character(result.state(), f.a).history();
         assertEquals(List.of("INITIALIZED", "CHECK_RESOLVED", "HEALTH_EFFECT_RESOLVED"), history.events().stream().map(Schema2CharacterRuntime.Event::kind).toList());
         assertEquals(history.events().get(1).after(), history.events().getLast().before());
+        assertEquals(20, history.events().get(1).checkResult().firstD20());
         State retained = f.accept(input, operation); Root root = retained.roots().getLast();
         Audit good = result.audit(); Audit forged = new Audit(good.input(), good.characterVersions(), good.checkOperationId(), good.healthOperationId(),
                 !good.success(), good.itemBefore(), good.itemAfter(), good.message());
-        Root altered = new Root(root.sequence(), root.operationId(), root.kind(), root.subjectId(), root.intent(), root.before(),
+        Root altered = new Root(root.sequence(), root.revision(), root.operationId(), root.kind(), root.subjectId(), root.intent(), root.before(),
                 CampaignDomainCodec.text(forged), root.characterOperations(), null, root.actor(), root.space(), root.rolls());
         List<Root> roots = new ArrayList<>(retained.roots()); roots.set(roots.size() - 1, altered);
         State bad = new State(retained.material(), retained.characters(), retained.combats(), retained.nodes(), retained.positions(),
@@ -175,15 +177,37 @@ class CampaignCheckEffectsTest {
         assertEquals(Set.of(f.a, f.b), audit(retained.roots().getLast()).characterVersions().keySet());
     }
 
+    @Test void standaloneCommandsRejectAFullHistoryBeforeReadingOperationsOrDrawingDice() {
+        var f = new Fixture();
+        var state = f.snapshot.domains();
+        // Only the size is meaningful. None of these entry points may reach the repeated placeholder.
+        var full = new State(state.material(), state.characters(), state.combats(), state.nodes(), state.positions(),
+                state.items(), Collections.nCopies(CampaignVolumes.MAX_ROOTS, state.roots().getFirst()),
+                state.manual(), state.participation(), state.space());
+        var snapshot = new CampaignData.Snapshot(f.snapshot.campaignId(), f.snapshot.name(), full);
+        var operation = UUID.randomUUID();
+        var input = f.input(0);
+        IntUnaryOperator dice = sides -> fail("Full history reached RNG");
+        for (var failure : List.of(
+                assertThrows(StorageException.class, () -> CampaignCheckEffects.resolve(snapshot, input, operation, dice)),
+                assertThrows(StorageException.class, () -> CampaignCheckEffects.resolveAdjudication(full,
+                        CampaignCheckEffects.read(input), operation, dice)),
+                assertThrows(StorageException.class, () -> CampaignAdjudicationCommands.resolve(snapshot, new JsonObject(), operation, dice)),
+                assertThrows(StorageException.class, () -> CampaignManualCommands.resolve(full, "manual-check", new JsonObject(), operation, dice)))) {
+            assertEquals("CAPACITY", failure.code());
+            assertEquals(new CampaignLimit.Excess(CampaignLimit.ROOTS, 100_001, 100_000), failure.excess());
+        }
+    }
+
     @Test void unselectedHealthBranchReservesItsTargetHistoryBeforeTheCheckDie() {
         Fixture f = new Fixture();
         Command check = new Command("CHECK_RESOLVED", null, 0, null, null, null, GrowthChoices.EMPTY, null,
                 new CheckInput(CampaignRuleFixtures.rules().rule("adventure.check", "check.srd2014"), "ABILITY", "ability.strength", null, 0, false, false, "DM确认有限检定。"));
-        for (int i = 1; i < Schema2CharacterRuntime.MAX_EVENTS; i++) {
-            JsonObject input = object("characterId", f.b.toString(), "characterVersion", Long.toString(character(f.snapshot.domains(), f.b).history().current().version()));
-            input.add("command", CampaignDomainCodec.toJson(check)); f.apply("character-command", input);
-        }
-        assertEquals(Schema2CharacterRuntime.MAX_EVENTS, character(f.snapshot.domains(), f.b).history().events().size());
+        var full = CampaignRuleFixtures.fillChecks(f.snapshot.domains(), f.b, check, 0, 0);
+        var history = character(full, f.b).history();
+        assertTrue(history.events().size() > 128);
+        assertTrue(history.remainingRows() < 2);
+        f.snapshot = new CampaignData.Snapshot(f.snapshot.campaignId(), f.snapshot.name(), full);
         JsonObject input = f.input(0);
         input.getAsJsonObject("success").add("healthEffect", JsonNull.INSTANCE);
         assertThrows(RuntimeException.class, () -> CampaignCheckEffects.resolve(f.snapshot, input, UUID.randomUUID(),
@@ -208,7 +232,7 @@ class CampaignCheckEffectsTest {
         }
         void apply(String action, JsonObject input) {
             State state = new CampaignDomainCommands().apply(snapshot, action, CampaignSpaceFixtures.focused(snapshot.domains(), input),
-                    UUID.randomUUID(), "0".repeat(64), sides -> 10);
+                    UUID.randomUUID(), sides -> 10);
             snapshot = snapshot(snapshot.campaignId(), state);
         }
         void place(UUID subject, UUID node) {
@@ -241,7 +265,7 @@ class CampaignCheckEffectsTest {
         }
         State accept(JsonObject input, UUID operation) {
             State state = new CampaignDomainCommands().apply(snapshot, "check-effects", CampaignSpaceFixtures.focused(snapshot.domains(), input),
-                    operation, "0".repeat(64), sides -> 20);
+                    operation, sides -> 20);
             return CampaignData.validate(snapshot(snapshot.campaignId(), state)).domains();
         }
     }

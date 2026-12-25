@@ -12,12 +12,13 @@ import static com.dndtool.module.composition.Schema2CompositionKernel.MIN_PASSIV
 import static com.dndtool.module.composition.Schema2CompositionKernel.STONECUNNING_HISTORY;
 import static com.dndtool.module.composition.Schema2CompositionKernel.STONECUNNING_MAX_MULTIPLIER;
 import static com.dndtool.module.composition.Schema2CompositionKernel.STONECUNNING_MIN_MULTIPLIER;
+import static com.dndtool.service.Schema2FactSyntax.identifier;
 
 /** Typed character state, commands and immutable execution history. */
 public final class Schema2CharacterRuntime {
     private Schema2CharacterRuntime() { }
 
-    public static final int MAX_EVENTS = 128, MAX_RESOURCES = 32;
+    public static final int MAX_RESOURCES = 32;
     public static final List<String> ABILITIES = List.of("ability.strength", "ability.dexterity", "ability.constitution", "ability.intelligence", "ability.wisdom", "ability.charisma");
     public static final String ROLLED_CHECK = "CHECK_RESOLVED", PASSIVE_CHECK = "PASSIVE_CHECK_RESOLVED";
     public static final String COMBAT_AMMUNITION_SPENT = "COMBAT_AMMUNITION_SPENT";
@@ -31,6 +32,7 @@ public final class Schema2CharacterRuntime {
     private static final Comparator<ResourceState> RESOURCE_ORDER = Comparator.comparing((ResourceState r) -> r.identity().moduleKey()).thenComparing(r -> r.identity().ruleType()).thenComparing(r -> r.identity().ruleKey());
 
     public static final int MAX_CLASSES = 20, MAX_HIT_DICE_POOLS = 4, MAX_FEATURES = 64, MAX_FEATS = 20, MAX_GRANTS = 64;
+    /** Capacity of one live history window. Version numbers continue across sealed windows. */
     public static final int MAX_HISTORY_CHILD_ROWS = 32768;
     public static final int MAX_EQUIPMENT = 32, MAX_HEALTH_DICE = 20;
     private static final int MAX_CANTRIP_CHOICES = 4, MAX_KNOWN_CANTRIPS = 20;
@@ -271,7 +273,7 @@ public final class Schema2CharacterRuntime {
                 && switch (kind) {
                     case "ABILITY" -> proficiency == null;
                     case "SKILL" -> validRule(proficiency, "character.proficiency");
-                    case "TOOL" -> validRule(proficiency, "character.tool") && validPrefix(proficiency.ruleKey(), "tool");
+                    case "TOOL" -> Schema2FactSyntax.prefixed(proficiency, "character.tool", "tool");
                     default -> false;
                 };
     }
@@ -468,35 +470,73 @@ public final class Schema2CharacterRuntime {
         }
         public String kind() { return command.kind(); }
     }
+    // This cost is derived only by appending a typed event. External lists and database reads
+    // always start without a supplied cost, and full validation independently sums the events.
+    static final class CharacterEvents extends HistorySequence<Event> {
+        private final long remaining;
+
+        CharacterEvents(History previous, Event event) {
+            super(previous == null ? List.of() : previous.events(), event);
+            remaining = (previous == null ? MAX_HISTORY_CHILD_ROWS : previous.remainingRows()) - retainedRows(event);
+        }
+    }
+
     public record History(State current, List<Event> events) {
-        public History { events = List.copyOf(events); }
+        public History { events = HistorySequence.snapshot(events); }
+        public long remainingRows() {
+            if (events instanceof CharacterEvents measured) return measured.remaining;
+            long rows = MAX_HISTORY_CHILD_ROWS;
+            for (Event event : HistorySequence.active(events)) rows -= retainedRows(event);
+            return rows;
+        }
+    }
+
+    // Each version has one entry in a Java List. The replay budget bounds actual work separately.
+    public static boolean versionFits(long version, int advances) {
+        return version >= 0 && advances >= 0 && version < Integer.MAX_VALUE - (long) advances;
+    }
+
+    private static long retainedRows(Event event) {
+        return stateRows(event.before(), event.after()) + eventRows(event);
     }
 
     public static void checkCandidateCapacity(History previous, State candidate) { checkCandidateCapacity(previous, candidate, null); }
     public static void checkCandidateCapacity(History previous, State candidate, Command command) {
         validateState(candidate);
-        long rows = stateRows(candidate) + (previous == null ? 0 : stateRows(previous.current()))
+        long rows = stateRows(previous == null ? null : previous.current(), candidate)
                 + (command == null ? MAX_GRANTS + MAX_CANTRIP_CHOICES + 6 : commandRows(command));
-        if (previous != null) {
-            require(previous.events().size() < MAX_EVENTS);
-            for (Event event : previous.events()) rows += stateRows(event.after()) + (event.before() == null ? 0 : stateRows(event.before())) + eventRows(event);
+        require(rows <= (previous == null ? MAX_HISTORY_CHILD_ROWS : previous.remainingRows()));
+    }
+
+    // State header plus combat and health inputs. Rest, HP and stability are scalar header facts.
+    public static final long CLOCK_ROWS = 3;
+    public static long pickupRows(State state) { return CLOCK_ROWS + state.equipment().size(); }
+
+    static void checkCombatCapacity(History history, int clocks, int pickups, int possibleRolls) {
+        require(clocks >= 0 && pickups >= 0 && possibleRolls >= 0);
+        State state = history.current();
+        long variable = pickupRows(state) + state.resources().size() + MAX_HEALTH_DICE;
+        require(CLOCK_ROWS * clocks + pickupRows(state) * pickups + variable * possibleRolls <= history.remainingRows());
+    }
+
+    /** The predecessor already owns every equal collection. A changed collection replaces the entire field. */
+    private static long stateRows(State prior, State state) {
+        long rows = 1;
+        if (prior == null || !state.classes().equals(prior.classes())) rows += state.classes().size();
+        if (prior == null || !state.hitDicePools().equals(prior.hitDicePools())) rows += state.hitDicePools().size();
+        if (prior == null || !state.subclasses().equals(prior.subclasses())) rows += state.subclasses().size();
+        if (prior == null || !state.features().equals(prior.features())) {
+            rows += state.features().size();
+            for (var feature : state.features()) rows += feature.expertise().size();
         }
-        require(rows <= MAX_HISTORY_CHILD_ROWS);
-    }
-    /** Combat changes health, slot values, clock and equipment location without adding state rows. */
-    public static void checkCombatCapacity(History history, int additionalEvents) {
-        require(additionalEvents >= 0 && history.events().size() + additionalEvents <= MAX_EVENTS);
-        long used = 0;
-        for (Event event : history.events()) used += stateRows(event.after())
-                + (event.before() == null ? 0 : stateRows(event.before())) + eventRows(event);
-        long perEvent = stateRows(history.current()) * 2 + 2 + MAX_HEALTH_DICE;
-        require(used + perEvent * additionalEvents <= MAX_HISTORY_CHILD_ROWS);
-    }
-    private static long stateRows(State state) {
-        return 1L + state.classes().size() + state.hitDicePools().size() + state.subclasses().size() + state.features().size()
-                + state.feats().size() + state.proficiencies().size() + state.resources().size() + state.equipment().size()
-                + state.knownCantrips().size() + state.features().stream().mapToInt(feature -> feature.expertise().size()).sum()
-                + (state.spellbook() == null ? 0 : state.spellbook().learned().size() + state.spellbook().prepared().size());
+        if (prior == null || !state.feats().equals(prior.feats())) rows += state.feats().size();
+        if (prior == null || !state.proficiencies().equals(prior.proficiencies())) rows += state.proficiencies().size();
+        if (prior == null || !state.resources().equals(prior.resources())) rows += state.resources().size();
+        if (prior == null || !state.equipment().equals(prior.equipment())) rows += state.equipment().size();
+        if (prior == null || !state.knownCantrips().equals(prior.knownCantrips())) rows += state.knownCantrips().size();
+        if (state.spellbook() != null && (prior == null || !state.spellbook().equals(prior.spellbook())))
+            rows += state.spellbook().learned().size() + state.spellbook().prepared().size();
+        return rows;
     }
     private static long commandRows(Command command) {
         return command.growthChoices().abilityIncreases().size() + command.growthChoices().cantrips().size()
@@ -509,14 +549,42 @@ public final class Schema2CharacterRuntime {
     }
     private static long eventRows(Event event) { return commandRows(event.command()) - (event.healthResult() == null ? 0 : MAX_HEALTH_DICE - event.healthResult().dice().size()); }
     public static void validate(History history) {
-        require(history != null && !history.events().isEmpty() && history.events().size() <= MAX_EVENTS);
-        Set<UUID> operations = new HashSet<>(), acquiredItems = new HashSet<>(); State previous = null; long rows = 0;
-        for (Event event : history.events()) {
-            validateEvent(event); require(operations.add(event.operationId()) && Objects.equals(previous, event.before())); previous = event.after();
-            if (event.kind().equals("ITEM_ACQUIRED")) require(event.operationId().equals(event.command().equipmentInput().itemId()) && acquiredItems.add(event.command().equipmentInput().itemId()));
-            rows += stateRows(event.after()) + (event.before() == null ? 0 : stateRows(event.before())) + eventRows(event);
+        validate(history, null, 0, new HashSet<>(), (event, profileUnchanged) -> { });
+    }
+
+    @FunctionalInterface
+    interface EventCheck {
+        void verify(Event event, boolean profileUnchanged);
+    }
+
+    static void validate(History history, History checked, int shared, Set<UUID> operations, EventCheck check) {
+        require(history != null && versionFits(history.events().size() - 1L, 0));
+        State previous = shared == 0 ? null : history.events().get(shared - 1).after();
+        int archived = HistorySequence.archivedSize(history.events());
+        // A cut preserves operation ownership but starts a fresh window. A sibling in the same
+        // window refunds only the discarded suffix.
+        long remaining = checked != null && HistorySequence.sameArchive(checked.events(), history.events())
+                ? checked.remainingRows() : MAX_HISTORY_CHILD_ROWS;
+        if (checked != null) {
+            for (int i = shared; i < checked.events().size(); i++) {
+                Event discarded = checked.events().get(i);
+                operations.remove(discarded.operationId());
+                remaining += retainedRows(discarded);
+            }
         }
-        require(previous.equals(history.current()) && rows <= MAX_HISTORY_CHILD_ROWS);
+        for (int i = shared; i < history.events().size(); i++) {
+            Event event = history.events().get(i);
+            require(event != null && Objects.equals(previous, event.before()));
+            boolean profileUnchanged = validateEvent(event, previous);
+            require(operations.add(event.operationId()));
+            previous = event.after();
+            // Acquisition IDs inherit operation uniqueness across the entire history.
+            if (event.kind().equals("ITEM_ACQUIRED")) require(event.operationId().equals(event.command().equipmentInput().itemId()));
+            if (i >= archived) remaining -= retainedRows(event);
+            require(remaining >= 0);
+            check.verify(event, profileUnchanged);
+        }
+        require(previous.equals(history.current()));
     }
     public static boolean spellbookKind(String kind) { return kind!=null && Set.of("SPELLBOOK_INITIALIZED","SPELLBOOK_ADVANCED","SPELLBOOK_PREPARED").contains(kind); }
     public static boolean checkKind(String kind) { return ROLLED_CHECK.equals(kind) || PASSIVE_CHECK.equals(kind); }
@@ -526,15 +594,21 @@ public final class Schema2CharacterRuntime {
     public static boolean healthKind(String kind) { return kind != null && Set.of("HEALTH_EFFECT_RESOLVED", "DEATH_SAVE_RESOLVED", "COMBAT_DAMAGE_APPLIED", "COMBAT_DEATH_SAVE_RESOLVED", "COMBAT_TIME_ADVANCED", "COMBAT_HEALING_APPLIED", "COMBAT_ENVIRONMENT_HEALTH").contains(kind); }
     private static boolean advancement(String kind) { return kind.equals("CHARACTER_ADVANCED") || kind.equals("STATISTICS_ADVANCED"); }
     public static void validateEvent(Event event) {
+        validateEvent(event, null);
+    }
+    private static boolean validateEvent(Event event, State verifiedPredecessor) {
         require(event != null && event.command() != null); uuid(event.operationId());
-        require(event.requestDigest() != null && event.requestDigest().matches("[0-9a-f]{64}") && KINDS.contains(event.kind()));
-        validateState(event.after()); State after = event.after(), before = event.before(); Command command = event.command();
+        require(Schema2FactSyntax.digest(event.requestDigest()) && KINDS.contains(event.kind()));
+        State after = event.after(), before = event.before();
+        Command command = event.command();
+        boolean profileUnchanged = validateState(after, verifiedPredecessor);
         require(checkKind(event.kind()) == (event.checkResult() != null));
         require(healthKind(event.kind()) == (event.healthResult() != null));
         require(!Set.of(after.identity().runId(), after.identity().snapshotId(), after.campaignId(), after.characterId(), after.preparationOperationId()).contains(event.operationId()));
         if (before == null) require(event.kind().equals("INITIALIZED") && after.version() == 0 && after.level() == 1 && event.hitDieRoll() == null && after.equipment().isEmpty() && after.health().equals(HealthState.INITIAL) && after.spellbook()==null);
         else {
-            validateState(before); require(!event.kind().equals("INITIALIZED") && sameRoot(before, after) && before.characterClass().equals(after.characterClass()) && after.version() == before.version() + 1);
+            if (before != verifiedPredecessor) validateState(before);
+            require(!event.kind().equals("INITIALIZED") && sameRoot(before, after) && before.characterClass().equals(after.characterClass()) && after.version() == before.version() + 1);
             if (!advancement(event.kind())) require(before.knownCantrips().equals(after.knownCantrips()));
             if (!equipmentKind(event.kind()) && !Set.of("COMBAT_DAMAGE_APPLIED","COMBAT_ENVIRONMENT_HEALTH",COMBAT_AMMUNITION_SPENT,SCENE_DROPPED_ITEM_RECOVERED).contains(event.kind())) require(before.equipment().equals(after.equipment()));
             if (!healthKind(event.kind()) && !Set.of("TIME_ADVANCED", "REST_COMPLETED", "HIT_DIE_SPENT").contains(event.kind())) require(before.health().equals(after.health()));
@@ -594,7 +668,7 @@ public final class Schema2CharacterRuntime {
                         && cause.frameKey().equals(input.itemId()) && input.item().equals(dropped.item())
                         && Schema2CombatEquipmentFacts.recoverDroppedItem(before, cause.combatId(), input.itemId()).equals(after));
             } else if (equipmentKind(event.kind()) || healthKind(event.kind())) {
-                require(event.hitDieRoll() == null && before.rest().active() == null && sameCore(before, after));
+                require(event.hitDieRoll() == null && before.rest().active() == null && (profileUnchanged || sameCore(before, after)));
                 if (equipmentKind(event.kind())) require(before.hitPoints() == after.hitPoints() && before.health().equals(after.health())
                         && after.rest().minute() >= before.rest().minute() && sameRestExceptMinute(before.rest(), after.rest()));
                 else {
@@ -629,6 +703,7 @@ public final class Schema2CharacterRuntime {
                     && before.hitPoints() == after.hitPoints() && before.maximumHitPoints() == after.maximumHitPoints() && before.classes().equals(after.classes()) && before.hitDicePools().equals(after.hitDicePools())
                     && before.subclasses().equals(after.subclasses()) && before.features().equals(after.features()) && before.feats().equals(after.feats()) && before.proficiencies().equals(after.proficiencies()) && event.hitDieRoll() == null);
         }
+        return profileUnchanged;
     }
     private static boolean sameCore(State before, State after) {
         return before.equals(new State(after.identity(), after.campaignId(), after.characterId(), after.preparationOperationId(), after.characterClass(),
@@ -657,9 +732,14 @@ public final class Schema2CharacterRuntime {
         return new State(s.identity(),s.campaignId(),s.characterId(),s.preparationOperationId(),s.characterClass(),s.abilities(),s.level(),s.proficiencyBonus(),s.hitPoints(),s.maximumHitPoints(),s.classes(),s.hitDicePools(),s.subclasses(),s.features(),s.feats(),s.proficiencies(),version,s.resources(),s.rest(),s.equipment(),s.health(),book,s.knownCantrips());
     }
     private static void validateState(State state) {
-        require(state != null && state.identity() != null); uuid(state.campaignId()); uuid(state.characterId()); uuid(state.preparationOperationId());
-        require(new HashSet<>(List.of(state.identity().runId(), state.identity().snapshotId(), state.campaignId(), state.characterId(), state.preparationOperationId())).size() == 5);
-        require(validRule(state.characterClass(), "character.class"));
+        validateState(state, null);
+    }
+
+    /** Only an already verified predecessor can carry its profile. Check every field except
+     * version, time and health for equality, regardless of the command's declared kind. */
+    private static boolean validateState(State state, State verifiedPredecessor) {
+        require(state != null && state.identity() != null);
+        require(versionFits(state.version(), 0) && state.hitPoints() >= 0 && state.hitPoints() <= state.maximumHitPoints());
         require(state.health() != null && state.equipment().size() <= MAX_EQUIPMENT);
         RestState rest = state.rest(); require(rest != null && rest.minute() >= 0 && rest.minute() <= 1000000000L && (rest.lastLongRestEndMinute() == null || rest.lastLongRestEndMinute() >= 0 && rest.lastLongRestEndMinute() <= rest.minute()));
         require(state.spellbook() == null || state.spellbook().lastArcaneRecoveryDay() == null
@@ -677,6 +757,11 @@ public final class Schema2CharacterRuntime {
         else if (state.hitPoints() > 0) require(health.deathSuccesses() == 0 && health.deathFailures() == 0 && !health.stable() && health.stableRecoveryMinute() == null);
         else if (health.stable()) require(health.deathSuccesses() == 0 && health.deathFailures() == 0 && health.stableRecoveryMinute() != null && (health.stableRecoveryMinute() > rest.minute() || health.stableRecoveryMinute()==rest.minute() && health.stableRecoverySecond()>rest.second()));
         else require(health.stableRecoveryMinute() == null);
+        if (verifiedPredecessor != null && verifiedPredecessor.equipment().equals(state.equipment())
+                && sameCore(verifiedPredecessor, state)) return true;
+        uuid(state.campaignId()); uuid(state.characterId()); uuid(state.preparationOperationId());
+        require(new HashSet<>(List.of(state.identity().runId(), state.identity().snapshotId(), state.campaignId(), state.characterId(), state.preparationOperationId())).size() == 5);
+        require(validRule(state.characterClass(), "character.class"));
         String previousItem = null; int worn = 0, mainHand = 0, offHand = 0;
         for (EquipmentItem item : state.equipment()) {
             require(item != null && (previousItem == null || previousItem.compareTo(item.itemId().toString()) < 0)); previousItem = item.itemId().toString();
@@ -686,8 +771,8 @@ public final class Schema2CharacterRuntime {
         }
         require(worn <= 1 && mainHand <= 1 && offHand <= 1);
         require(state.abilities().keySet().equals(Set.copyOf(ABILITIES)) && state.abilities().values().stream().allMatch(value -> value != null && value >= 1 && value <= 30));
-        require(state.level() >= 1 && state.level() <= 20 && state.proficiencyBonus() == 2 + (state.level() - 1) / 4 && state.maximumHitPoints() >= 1 && state.maximumHitPoints() <= 65535 && state.hitPoints() >= 0 && state.hitPoints() <= state.maximumHitPoints()
-                && state.version() >= 0 && state.version() < MAX_EVENTS && state.resources().size() <= MAX_RESOURCES && !state.classes().isEmpty() && state.classes().size() <= MAX_CLASSES
+        require(state.level() >= 1 && state.level() <= 20 && state.proficiencyBonus() == 2 + (state.level() - 1) / 4 && state.maximumHitPoints() >= 1 && state.maximumHitPoints() <= 65535
+                && state.resources().size() <= MAX_RESOURCES && !state.classes().isEmpty() && state.classes().size() <= MAX_CLASSES
                 && !state.hitDicePools().isEmpty() && state.hitDicePools().size() <= MAX_HIT_DICE_POOLS && state.subclasses().size() <= MAX_CLASSES && state.features().size() <= MAX_FEATURES && state.feats().size() <= MAX_FEATS && state.proficiencies().size() <= MAX_GRANTS);
         Map<RuleIdentity, Integer> levels = new HashMap<>(); RuleIdentity previousClass = null; int total = 0;
         for (ClassLevel value : state.classes()) { require(value != null && validRule(value.characterClass(), "character.class") && value.level() >= 1 && value.level() <= 20 && (previousClass == null || RULE_ORDER.compare(previousClass, value.characterClass()) < 0)); levels.put(value.characterClass(), value.level()); previousClass = value.characterClass(); total += value.level(); }
@@ -711,22 +796,36 @@ public final class Schema2CharacterRuntime {
         for (ProficiencyState value : state.proficiencies()) { require(value != null && validProficiencySourceSlot(value.sourceSlot()) && validProficiency(value.target()) && value.acquiredAtTotalLevel() >= 1 && value.acquiredAtTotalLevel() <= state.level()); if (previousGrant != null) { int compare = SLOT_ORDER.compare(previousGrant.sourceSlot(), value.sourceSlot()); require(compare < 0 || compare == 0 && RULE_ORDER.compare(previousGrant.target(), value.target()) < 0); } previousGrant = value; }
         ResourceState previousResource = null;
         for (ResourceState resource : state.resources()) { require(resource != null && validRule(resource.identity(), "character.resource") && resource.current() >= 0 && resource.maximum() >= 0 && resource.maximum() <= 1000000 && resource.current() <= resource.maximum() && (!resource.unlimited() || resource.current() == 0 && resource.maximum() == 0)); require(previousResource == null || RESOURCE_ORDER.compare(previousResource, resource) < 0); previousResource = resource; }
+        return false;
     }
     private static boolean validProficiency(RuleIdentity target) { return validRule(target, "character.proficiency") || validRule(target, "character.tool"); }
     private static boolean validProficiencySourceSlot(EntryIdentity slot) {
         if (validSlot(slot)) return true;
         return slot != null && slot.rule() != null && Set.of("character.race", "character.subrace", "character.background", "character.class").contains(slot.rule().ruleType())
                 && validRule(slot.rule(), slot.rule().ruleType()) && "proficiency_grants".equals(slot.collectionKey())
-                && slot.moduleKey() != null && slot.moduleKey().matches("[a-z][a-z0-9_]{0,63}") && slot.entryKey() != null && slot.entryKey().matches("[a-z][a-z0-9_]{0,63}");
+                && identifier(slot.moduleKey()) && identifier(slot.entryKey());
     }
     private static boolean validSlot(EntryIdentity slot) {
         return slot != null && validRule(slot.rule(), "character.class_progression") && Set.of("starting_proficiencies", "multiclass_proficiencies").contains(slot.collectionKey())
-                && slot.moduleKey() != null && slot.moduleKey().matches("[a-z][a-z0-9_]{0,63}") && slot.entryKey() != null && slot.entryKey().matches("[a-z][a-z0-9_]{0,63}");
+                && identifier(slot.moduleKey()) && identifier(slot.entryKey());
     }
     private static boolean validRule(RuleIdentity identity, String type) {
-        return identity != null && type.equals(identity.ruleType()) && identity.moduleKey() != null && identity.moduleKey().matches("[a-z][a-z0-9_]{0,63}")
-                && identity.ruleKey() != null && identity.ruleKey().length() <= 128 && identity.ruleKey().matches("[a-z][a-z0-9_.]{0,127}")
-                && (switch (type) { case "character.resource" -> validPrefix(identity.ruleKey(), "resource"); case "character.class_progression" -> validPrefix(identity.ruleKey(), "progression"); case "character.subclass" -> validPrefix(identity.ruleKey(), "subclass"); case "character.feature" -> validPrefix(identity.ruleKey(), "feature"); case "character.feat" -> validPrefix(identity.ruleKey(), "feat"); case "character.proficiency" -> validPrefix(identity.ruleKey(), "proficiency"); case "adventure.rest" -> validPrefix(identity.ruleKey(), "rest"); case "adventure.check" -> validPrefix(identity.ruleKey(), "check"); case "equipment.item" -> validPrefix(identity.ruleKey(), "item"); case "adventure.health" -> validPrefix(identity.ruleKey(), "health"); case "adventure.vital_effect" -> validPrefix(identity.ruleKey(), "vital_effect"); default -> true; });
+        String prefix = switch (type) {
+            case "character.resource" -> "resource";
+            case "character.class_progression" -> "progression";
+            case "character.subclass" -> "subclass";
+            case "character.feature" -> "feature";
+            case "character.feat" -> "feat";
+            case "character.proficiency" -> "proficiency";
+            case "adventure.rest" -> "rest";
+            case "adventure.check" -> "check";
+            case "equipment.item" -> "item";
+            case "adventure.health" -> "health";
+            case "adventure.vital_effect" -> "vital_effect";
+            default -> null;
+        };
+        return prefix == null ? Schema2FactSyntax.rule(identity, type)
+                : Schema2FactSyntax.prefixed(identity, type, prefix);
     }
     private static boolean validAdjudication(String value) {
         if (value == null || !Normalizer.isNormalized(value, Normalizer.Form.NFC)
@@ -741,7 +840,6 @@ public final class Schema2CharacterRuntime {
         }
         return true;
     }
-    private static boolean validPrefix(String key, String prefix) { return key.matches(prefix + "\\.[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*"); }
     public static boolean validUuid(UUID value) { return value != null && value.version() == 4 && value.variant() == 2; }
     private static void uuid(UUID value) { require(validUuid(value)); }
     private static void require(boolean valid) { if (!valid) throw new Schema2RuntimeFactsException("S2_CHARACTER_RUNTIME_CORRUPT"); }

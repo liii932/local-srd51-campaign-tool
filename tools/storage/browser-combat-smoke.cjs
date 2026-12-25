@@ -190,7 +190,7 @@ async function main() {
     assert.equal(card('持剑战士').hitPoints, healedHp); assert.equal(slot().current, remainingSlots);
     assert.equal(JSON.stringify(battle().flows.flatMap(flow => flow.casts).find(item => item.actorId === clericId && item.spell.ruleKey === 'spell.cure_wounds')), retainedCast);
     assert.equal(JSON.stringify(battle().flows), retainedFlows);
-    const history = current.campaign.domain.combats.at(-1);
+    const history = (await require('./browser-action.cjs').historyPage(page, current)).combats.at(-1);
     assert.ok(history.events.some(event => event.command.kind === 'PASS_REACTION'));
     assert.ok(history.events.some(event => event.command.kind === 'CONTINUE_MOVEMENT'));
     await action('end', () => form('storage-end').click()); owned = false;

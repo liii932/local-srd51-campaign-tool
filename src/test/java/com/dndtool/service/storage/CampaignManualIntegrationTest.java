@@ -92,6 +92,31 @@ class CampaignManualIntegrationTest {
         assertTrue(CampaignManualData.catalog().classes().stream().anyMatch(x->x.key().equals("class.warlock")&&x.name().equals("邪术师")));
     }
 
+    @Test void failedManualCheckKeepsOnlyItsOwnOrderedEffectsAndOneVersionIncrement() {
+        Fixture f = new Fixture();
+        UUID id = f.create("乙", "PC", "blank");
+        f.place(f.world("陷阱"), id);
+        long version = f.card(id).version();
+        var input = manualCheck(id, version, "MANUAL", null, "拆除", 0, "DISADVANTAGE", 15);
+        input.getAsJsonArray("targets").add(object("characterId", id.toString(), "version", Long.toString(version)));
+        input.getAsJsonArray("success").add(object("kind", "GRANT_MODULE_ITEM", "targetId", id.toString(),
+                "itemKey", "item.torch", "quantity", "3"));
+        input.getAsJsonArray("failure").add(object("kind", "HP", "targetId", id.toString(), "amount", "-999"));
+        input.getAsJsonArray("failure").add(object("kind", "HP", "targetId", id.toString(), "amount", "1"));
+        var dice = new ArrayDeque<>(List.of(19, 4));
+        f.apply("manual-check", input, sides -> dice.removeFirst());
+        assertTrue(dice.isEmpty());
+        assertEquals(1, f.card(id).fields().get("hp.current"));
+        assertEquals(version + 1, f.card(id).version());
+        var audit = f.audit();
+        assertFalse(audit.result().success());
+        assertEquals(List.of(19, 4), audit.result().dice());
+        assertEquals(1, audit.cards().size());
+        assertEquals(f.card(id), audit.cards().getFirst().after().current());
+        assertTrue(audit.items().isEmpty());
+        assertTrue(f.snapshot.domains().items().isEmpty());
+    }
+
     @Test void malformedUnknownDuplicateAndUnselectedEffectsFailBeforeDice() {
         Fixture f=new Fixture();UUID id=f.create("甲","NPC","guard");
         UUID world = f.world("城门");
@@ -191,7 +216,7 @@ class CampaignManualIntegrationTest {
     private static final class Fixture {
         CampaignData.Snapshot snapshot=snapshot(UUID.randomUUID().toString(),State.initial(BundledCampaignRules.projection()));
         void apply(String action,JsonObject input){apply(action,input,sides->10);}
-        void apply(String action,JsonObject input,IntUnaryOperator dice){State after=new CampaignDomainCommands().apply(snapshot,action,CampaignSpaceFixtures.focused(snapshot.domains(),input),UUID.randomUUID(),"0".repeat(64),dice);snapshot=CampaignData.validate(snapshot(snapshot.campaignId(),after));}
+        void apply(String action,JsonObject input,IntUnaryOperator dice){State after=new CampaignDomainCommands().apply(snapshot,action,CampaignSpaceFixtures.focused(snapshot.domains(),input),UUID.randomUUID(),dice);snapshot=CampaignData.validate(snapshot(snapshot.campaignId(),after));}
         UUID create(String name,String kind,String template){apply("manual-create",object("name",name,"kind",kind,"template",template));return snapshot.domains().manual().characters().stream().filter(c->c.current().name().equals(name)).findFirst().orElseThrow().id();}
         CampaignManualData.Card card(UUID id){return snapshot.domains().manual().characters().stream().filter(c->c.id().equals(id)).findFirst().orElseThrow().current();}
         JsonObject actor(UUID id){return object("characterId",id.toString(),"characterVersion",Long.toString(card(id).version()));}
@@ -236,7 +261,7 @@ class CampaignManualIntegrationTest {
         Collections.swap(roots, a, b);
         for (int index : List.of(a, b)) {
             Root root = roots.get(index);
-            roots.set(index, new Root(index + 1L, root.operationId(), root.kind(), root.subjectId(), root.intent(),
+            roots.set(index, new Root(index + 1L, index, root.operationId(), root.kind(), root.subjectId(), root.intent(),
                     root.before(), root.after(), root.characterOperations(), root.combatId(), root.actor(), root.space(), root.rolls()));
         }
         return snapshot(source.campaignId(), new State(state.material(), state.characters(), state.combats(), state.nodes(),

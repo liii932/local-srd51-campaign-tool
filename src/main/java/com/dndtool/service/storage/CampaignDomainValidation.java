@@ -2,7 +2,8 @@ package com.dndtool.service.storage;
 
 import com.dndtool.service.CampaignDomainEngine;
 import com.dndtool.service.Schema2CombatState;
-import java.nio.charset.StandardCharsets;
+import com.dndtool.service.HistorySequence;
+import com.dndtool.service.storage.CampaignReplay.Source;
 import java.util.*;
 import static com.dndtool.service.storage.CampaignDomainData.*;
 import static com.dndtool.service.storage.CampaignSpaceData.Ref;
@@ -10,42 +11,35 @@ import static com.dndtool.service.storage.CampaignSpaceData.Ref;
 /** Pure verification of retained prefixes and results. No live randomness, writes or resumed actions. */
 public final class CampaignDomainValidation {
     private CampaignDomainValidation() { }
-    // Keep the two most recently validated distinct snapshots, including a shorter save
-    // opened after a longer one. Only fully compared, immutable states enter the cache.
-    private static CampaignData.Snapshot latestVerified;
-    private static CampaignData.Snapshot previousVerified;
+    // Keep live tails and sealed snapshots separate. Uploaded state is never a checkpoint.
+    private static final Deque<CampaignData.Snapshot> recent = new ArrayDeque<>();
+    private static final CampaignCheckpointIndex checkpoints = new CampaignCheckpointIndex();
 
-    private static synchronized State verifiedPrefix(CampaignData.Snapshot snapshot) {
-        var best = latestVerified != null && matchesPrefix(latestVerified, snapshot) ? latestVerified : null;
-        if (previousVerified != null && (best == null || previousVerified.history().size() > best.history().size())
-                && matchesPrefix(previousVerified, snapshot)) return previousVerified.domains();
-        return best == null ? null : best.domains();
+    static State verifiedPrefix(CampaignData.Snapshot snapshot) {
+        return verifiedPrefix(new Source(snapshot));
     }
 
-    private static boolean matchesPrefix(CampaignData.Snapshot prefix, CampaignData.Snapshot snapshot) {
-        var history = snapshot.history();
-        var candidate = prefix.history();
-        if (candidate.size() > history.size() || !sameCampaign(prefix, snapshot)
-                || !prefix.domains().material().equals(snapshot.domains().material())) return false;
-        return candidate.size() == history.size() ? history.equals(candidate)
-                : history.subList(0, candidate.size()).equals(candidate);
+    private static State verifiedPrefix(Source source) {
+        List<CampaignData.Snapshot> candidates;
+        CampaignData.Snapshot boundary;
+        synchronized (CampaignDomainValidation.class) {
+            boundary = checkpoints.match(source);
+            candidates = List.copyOf(recent);
+        }
+        // Comparing a previous hot tail to a newly sealed volume can require decompression.
+        State best = boundary == null ? null : boundary.domains();
+        for (var candidate : candidates) {
+            if ((best == null || candidate.history().size() > best.roots().size()) && source.extendsPrefix(candidate))
+                best = candidate.domains();
+        }
+        return best;
     }
 
-    private static boolean sameCampaign(CampaignData.Snapshot left, CampaignData.Snapshot right) {
-        return left.campaignId().equals(right.campaignId()) && left.name().equals(right.name());
-    }
-
-    private static synchronized void remember(CampaignData.Snapshot snapshot, State verified) {
-        if (sameCheckpoint(latestVerified, snapshot, verified)) return;
-        if (sameCheckpoint(previousVerified, snapshot, verified)) snapshot = previousVerified;
-        previousVerified = latestVerified;
-        latestVerified = snapshot;
-    }
-
-    private static boolean sameCheckpoint(CampaignData.Snapshot cached, CampaignData.Snapshot snapshot, State verified) {
-        // Validation already compared the complete snapshot with this verified state.
-        return cached != null && cached.history().size() == snapshot.history().size()
-                && (cached.domains() == verified ? sameCampaign(cached, snapshot) : matchesPrefix(cached, snapshot));
+    private static synchronized void remember(CampaignData.Snapshot snapshot, CampaignReplay replay) {
+        checkpoints.publish(replay.cuts);
+        recent.removeIf(old -> old.domains() == snapshot.domains());
+        recent.addFirst(snapshot);
+        if (recent.size() > 2) recent.removeLast();
     }
 
     public static List<CampaignDomainEngine.CharacterRecord> records(State state) {
@@ -54,25 +48,25 @@ public final class CampaignDomainValidation {
 
     static Set<UUID> retainedEventOperations(State state) {
         Set<UUID> existing = new HashSet<>();
-        for (Root root : state.roots()) {
+        for (var root : HistorySequence.active(state.roots())) {
             existing.add(root.operationId());
             existing.addAll(root.characterOperations());
         }
-        for (var character : state.characters()) for (var event : character.history().events())
+        for (var character : state.characters()) for (var event : HistorySequence.active(character.history().events()))
             existing.add(event.operationId());
-        for (var history : state.combats()) for (var event : history.events()) {
+        for (var history : state.combats()) for (var event : HistorySequence.active(history.events())) {
             existing.add(event.operationId());
             existing.addAll(event.characterOperations());
         }
-        return existing;
+        return CampaignJournal.operations(state.roots(), existing);
     }
 
     /** Joins recorded ownership to actual histories before a cached or replayed prefix is used. */
-    private static void validateEventIdentities(State state) {
+    static void validateEventIdentities(State state) {
         Map<UUID, Root> roots = new HashMap<>();
         Map<UUID, Root> characterOwners = new HashMap<>();
         Set<UUID> missingScenes = new HashSet<>(), sceneOperations = new HashSet<>();
-        for (Root root : state.roots()) {
+        for (Root root : HistorySequence.active(state.roots())) {
             if (roots.putIfAbsent(root.operationId(), root) != null)
                 throw CampaignJson.bad("Duplicate campaign root operation");
             if (root.combatId() != null) missingScenes.add(root.operationId());
@@ -83,7 +77,7 @@ public final class CampaignDomainValidation {
             if (history.current() == null || history.current().combatId() == null)
                 throw CampaignJson.bad("Scene history has no identity");
             UUID scene = history.current().combatId();
-            for (var event : history.events()) {
+            for (var event : HistorySequence.active(history.events())) {
                 Root root = roots.get(event.operationId());
                 if (root == null || !scene.equals(root.combatId()) || !sceneOperations.add(event.operationId()))
                     throw CampaignJson.bad("Scene operation has no unique campaign root");
@@ -94,7 +88,7 @@ public final class CampaignDomainValidation {
             }
         }
         if (!missingScenes.isEmpty()) throw CampaignJson.bad("Campaign root has no scene operation");
-        for (var character : state.characters()) for (var event : character.history().events()) {
+        for (var character : state.characters()) for (var event : HistorySequence.active(character.history().events())) {
             UUID operation = event.operationId();
             Root owner = characterOwners.remove(operation), root = roots.get(operation);
             // An INITIALIZED or direct character event can carry its own root's ID.
@@ -115,41 +109,71 @@ public final class CampaignDomainValidation {
 
     /** Recovery can supply a fully verified checkpoint from the same operation. */
     static CampaignData.Snapshot validate(CampaignData.Snapshot snapshot, CampaignData.Snapshot verifiedBase) {
-        State retained = snapshot.domains();
-        if (retained.characters().size() > 16 || retained.combats().size() > 128 || retained.roots().size() > 100000
-                || retained.nodes().size() > 10000 || retained.items().size() > 10000 || retained.space().monsters().size() > 1024)
-            throw CampaignJson.bad("Campaign domain capacity exceeded");
-        validateEventIdentities(retained);
-        State prefix = verifiedPrefix(snapshot);
-        if (verifiedBase != null && (prefix == null || verifiedBase.history().size() > prefix.roots().size())
-                && matchesPrefix(verifiedBase, snapshot)) prefix = verifiedBase.domains();
-        boolean spaceVerified = prefix != null;
-        if (prefix == null) prefix = State.initial(retained.material().restore().projection());
-        var reducer = new CampaignDomainCommands();
-        for (Root root : retained.roots().subList(prefix.roots().size(), retained.roots().size())) {
-            if (root.sequence() != prefix.roots().size() + 1L || !root.space().before().equals(prefix.space())
-                    || !root.space().beforePositions().equals(prefix.positions())) throw CampaignJson.bad("Spatial history is not an exact contiguous prefix");
-            var input = CampaignJson.read(root.space().request().getBytes(StandardCharsets.UTF_8));
-            ArrayDeque<CampaignSpaceData.Die> original = new ArrayDeque<>(root.rolls());
-            try {
-                State checked = reducer.apply(new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), prefix), root.kind(), input,
-                        root.operationId(), root.intent(), sides -> {
-                            var die = original.pollFirst();
-                            if (die == null || die.sides() != sides) throw CampaignJson.bad("Retained root dice do not match this stage");
-                            return die.value();
-                        }, root.actor());
-                if (!original.isEmpty() || !checked.roots().getLast().equals(root)) throw CampaignJson.bad("Root result differs from its exact intent, prefix and original dice");
-                validateSpace(checked); prefix = checked; spaceVerified = true;
-            } catch (StorageException | IllegalArgumentException | ArithmeticException invalid) {
-                throw new StorageException("INVALID_FILE", "Retained campaign root is invalid", invalid);
-            }
-        }
-        if (!prefix.equals(retained)) throw CampaignJson.bad("Complete facts differ from retained root consequences");
-        if (!spaceVerified) validateSpace(retained);
-        remember(snapshot, prefix); return snapshot;
+        return validate(snapshot, verifiedBase, new CampaignDomainCommands());
     }
+
+    static CampaignData.Snapshot validate(CampaignData.Snapshot snapshot, CampaignData.Snapshot verifiedBase,
+            CampaignDomainCommands commands) {
+        return validate(snapshot, verifiedBase, commands, new CampaignResultProof(), null);
+    }
+
+    static CampaignData.Snapshot validate(CampaignData.Snapshot snapshot, CampaignData.Snapshot verifiedBase,
+            CampaignDomainCommands commands, CampaignResultProof proof, CampaignResultProof previous) {
+        var replay = session(new Source(snapshot), verifiedBase, commands, proof, previous);
+        var checked = replay.run();
+        if (!replay.matches(snapshot.domains()))
+            throw CampaignJson.bad("Complete facts differ from retained root consequences");
+        remember(checked, replay);
+        return checked;
+    }
+
+    /** Files omit derived projections. Verify their independent digest before publishing a new prefix. */
+    static CampaignData.Snapshot restore(String id, String name, Archive archive, boolean legacy,
+            CampaignData.Snapshot verifiedBase, CampaignResultProof proof, CampaignResultProof previous) {
+        var source = new Source(id, name, archive.material(), archive.volumes(), archive.roots(), !legacy);
+        var replay = session(source, verifiedBase, new CampaignDomainCommands(), proof, previous);
+        var checked = replay.run();
+        String digest = legacy ? proof.legacy(checked.domains()) : proof.finish(checked.domains(), previous);
+        if (!archive.resultDigest().equals(digest))
+            throw CampaignJson.bad("Complete facts differ from retained root consequences");
+        remember(checked, replay);
+        return checked;
+    }
+
+    @FunctionalInterface
+    public interface ProjectionCheck<T, E extends Exception> {
+        T verify(State replayed) throws E;
+    }
+
+    /** The local copy also has to match every physical projection before a checkpoint is reusable. */
+    public static <T, E extends Exception> T restoreLocal(String id, String name, Material material, List<Volume> volumes,
+            List<Root> tail, ProjectionCheck<T, E> check) throws E {
+        var source = new Source(id, name, material, volumes, tail, true);
+        var replay = session(source, null, new CampaignDomainCommands(), new CampaignResultProof(), null);
+        var checked = replay.run();
+        T verified = check.verify(checked.domains());
+        remember(checked, replay);
+        return verified;
+    }
+
+    private static CampaignReplay session(Source source, CampaignData.Snapshot verifiedBase, CampaignDomainCommands commands,
+            CampaignResultProof proof, CampaignResultProof previous) {
+        State prefix = verifiedPrefix(source);
+        if (verifiedBase != null && (prefix == null || verifiedBase.history().size() > prefix.roots().size())
+                && source.extendsPrefix(verifiedBase)) {
+            var candidate = validate(verifiedBase, null, commands);
+            if (source.extendsPrefix(candidate)) prefix = candidate.domains();
+        }
+        return new CampaignReplay(source, prefix, commands, proof, previous);
+    }
+
     /** Independent joins verify every current spatial projection, including inactive retained scenes. */
     public static void validateSpace(State state) {
+        validateSpatialFacts(state, null);
+        CampaignParticipationCommands.validateCurrent(state);
+    }
+
+    static void validateSpatialFacts(State state, State verified) {
         Set<UUID> nodes = new HashSet<>(), scenes = new HashSet<>(), subjects = new HashSet<>(), placed = new HashSet<>();
         Set<Ref> clocks = new HashSet<>(), expectedClocks = new HashSet<>();
         for (Node node : state.nodes()) { if (!nodes.add(node.id())) throw CampaignJson.bad("Duplicate world node"); expectedClocks.add(Ref.world(node.id())); }
@@ -181,7 +205,16 @@ public final class CampaignDomainValidation {
             var battle = history.current(); UUID id = battle.combatId();
             if (!actualScenes.add(id) || !scenes.contains(id)) throw CampaignJson.bad("Orphan rule scene");
             var scene = state.space().scene(id);
-            for (var event : history.events()) {
+            // The replay engine appends at most one scene event per root. Recheck all old
+            // cells on standalone reads or a changed grid. A mode change preserves the grid.
+            int start = 0;
+            if (verified != null) {
+                var prior = verified.space().scenes().stream().filter(s -> s.id().equals(id)).findFirst().orElse(null);
+                if (prior != null && prior.width() == scene.width() && prior.height() == scene.height())
+                    start = history.events().size() - (id.equals(state.roots().getLast().combatId()) ? 1 : 0);
+            }
+            for (int i = start; i < history.events().size(); i++) {
+                var event = history.events().get(i);
                 var cell = event.command().observationCell();
                 if (cell != null) CampaignSpaceCommands.checkCell(scene, cell.position());
                 if (event.command().kind() == Schema2CombatState.Kind.SET_SCENE_EXIT)
@@ -221,6 +254,5 @@ public final class CampaignDomainValidation {
             if (position == null || monster.stableRecoverySecond() <= state.space().clock(position.space()).second())
                 throw CampaignJson.bad("Invalid monster recovery deadline in its current space");
         }
-        CampaignParticipationCommands.validateCurrent(state);
     }
 }

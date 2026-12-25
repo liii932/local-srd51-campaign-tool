@@ -34,10 +34,7 @@ public record Schema2RulesBinding(String canonicalProfile, String compositionAlg
     }
 
     public static Schema2RulesBinding from(ProductionSchema2Projection projection) {
-        Objects.requireNonNull(projection);
-        return new Schema2RulesBinding(projection.canonicalProfile(),
-                ProductionSchema2Projection.COMPOSITION_ALGORITHM, projection.members(),
-                projection.compositionSha256(), projection.finalRulesSha256(), projection.chainSha256());
+        return Objects.requireNonNull(projection).binding();
     }
 
     /** Exact order and both member digests matter even when the final rule digest is identical. */

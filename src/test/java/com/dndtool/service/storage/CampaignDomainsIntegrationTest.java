@@ -39,7 +39,7 @@ class CampaignDomainsIntegrationTest {
             var state = service.current();
             assertEquals(2, state.domain().getAsJsonArray("characters").size()); assertEquals(7, state.history().size());
             try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + root.resolve("runs").resolve(service.status().runId()).resolve("run.db")); Statement s = c.createStatement()) {
-                for (String table : List.of("characters_runtime_character", "resources_character", "equipment_instance", "spellcasting_book", "combat_scene", "actions_frame", "effects_instance", "monsters_instance", "history_runtime_root"))
+                for (String table : List.of("characters_runtime_character", "characters_runtime_event", "resources_character", "equipment_instance", "spellcasting_book", "combat_scene", "combat_event", "actions_frame", "effects_instance", "monsters_instance", "history_runtime_root"))
                     assertDoesNotThrow(() -> { try (ResultSet ignored = s.executeQuery("SELECT COUNT(*) FROM " + table)) { assertTrue(ignored.next()); } });
             }
             file = service.end(uuid(), state.epoch(), state.revision()).fileKey();

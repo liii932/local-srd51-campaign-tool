@@ -4,6 +4,7 @@ import com.dndtool.persistence.storage.*;
 import com.dndtool.persistence.storage.CampaignRepository.*;
 import com.dndtool.module.composition.ProductionSchema2Projection;
 import com.dndtool.module.composition.ProductionSchema2Projection.StoredMember;
+import com.dndtool.service.HistorySequence;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CharacterEquipmentRules;
 import com.dndtool.service.Schema2CombatHistory;
@@ -44,7 +45,19 @@ public final class CampaignStorageService implements AutoCloseable {
     public record SaveProgress(String spaceName, String spaceKind, String sceneMode, long clockSecond) { }
     public record SavedCampaign(String fileKey, String name, long eventTail, boolean available,
                                 String savedAt, SaveProgress progress) { }
-    private record SummaryFile(String key, Path path, BasicFileAttributes attributes) { }
+    private record SummaryFile(String key, Path path, BasicFileAttributes attributes, String campaign, long tail) {
+        static SummaryFile pending(String key, Path path, BasicFileAttributes attributes) {
+            // Canonical files put the campaign header before domains. A missing or untrusted
+            // hint can only change inspection order. Full decoding still decides availability.
+            try (var input = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                var header = CampaignJson.peekObject(input.readNBytes(1024), "campaign");
+                return new SummaryFile(key, path, attributes, CampaignJson.uuid(CampaignJson.string(header, "campaignKey")),
+                        CampaignJson.integer(header, "eventTail"));
+            } catch (IOException | IllegalArgumentException | IllegalStateException | StorageException unavailable) {
+                return new SummaryFile(key, path, attributes, "", Long.MAX_VALUE);
+            }
+        }
+    }
     private record SaveEntry(Object fileId, FileTime modified, long size, String digest, SavedCampaign summary) {
         SaveEntry(BasicFileAttributes attrs, String digest, SavedCampaign summary) {
             this(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size(), digest, summary);
@@ -62,11 +75,17 @@ public final class CampaignStorageService implements AutoCloseable {
         InvalidRootException(String message) { super(message); }
     }
     private static final FaultInjector NO_FAULTS = boundary -> { };
+    private static final Gson VIEW_JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
     private static final Set<String> RUN_FILES = Set.of("run.db", "run.db-journal", "run.lock", "allocation.json", "input.json", "initialized.json", "database-started.json", "cleanup.json");
     private static final Set<String> DISCARD_FILES = Set.of("run.db", "run.db-journal", "run.lock", "allocation.json", "input.json", "initialized.json", "database-started.json", "cleanup.json", "discard.json");
     private static final Set<Path> JVM_ROOT_OWNERS = ConcurrentHashMap.newKeySet();
     private record OwnedLock(FileChannel channel, FileLock lock) { }
-    private record VerifiedState(Snapshot snapshot, long revision, CampaignDomainRepository.Projection projection) { }
+    private record VerifiedState(Snapshot snapshot, long revision, CampaignDomainRepository.Projection projection,
+                                 CampaignHistoryView.Pages pages) {
+        VerifiedState(Snapshot snapshot, long revision, CampaignDomainRepository.Projection projection) {
+            this(snapshot, revision, projection, new CampaignHistoryView.Pages(snapshot.domains()));
+        }
+    }
     private record VerifiedRun(Control control, List<SaveReceipt> saves) { }
     private record DomainCommit(CampaignView view, VerifiedState verified) { }
     private record SavePreparation(SaveReceipt receipt, Snapshot source, byte[] bytes) { }
@@ -85,6 +104,8 @@ public final class CampaignStorageService implements AutoCloseable {
     private boolean closed;
 
     private static final class Active implements AutoCloseable {
+        final CampaignDomainCommands commands = new CampaignDomainCommands();
+        final CampaignHistoryView.Feedback feedback = new CampaignHistoryView.Feedback();
         final String runId; final Path directory, database; final FileChannel lockChannel; final FileLock lock;
         StoragePlan plan; String blocked; String sourceFileKey; Snapshot initialInput; VerifiedState verified;
         Active(String id, Path directory, FileChannel channel, FileLock lock, StoragePlan plan) {
@@ -149,14 +170,14 @@ public final class CampaignStorageService implements AutoCloseable {
                 var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 SaveEntry cached = saveSummaries.get(key);
                 if (cached != null && cached.matches(attrs)) rows.add(cached.summary());
-                else pending.add(new SummaryFile(key, path, attrs));
+                else pending.add(SummaryFile.pending(key, path, attrs));
             } catch (IOException | StorageException unreadable) {
                 saveSummaries.remove(key);
                 rows.add(unavailableSummary(key));
             }
         }
-        // Smaller saves often contain earlier prefixes. Size only schedules independent validation.
-        pending.sort(Comparator.comparingLong(file -> file.attributes().size()));
+        // A freshly sealed volume can be smaller than the preceding hot tail.
+        pending.sort(Comparator.comparing(SummaryFile::campaign).thenComparingLong(SummaryFile::tail));
         for (SummaryFile file : pending) rows.add(saveSummary(file));
         return rows.stream()
                 .sorted(Comparator.comparing(SavedCampaign::available).reversed()
@@ -232,6 +253,20 @@ public final class CampaignStorageService implements AutoCloseable {
         catch (RuntimeException e) { active.blocked = "INTEGRITY"; throw e; }
     }
 
+    /** The exclusive cursor is only meaningful for this exact verified revision, including reopened files. */
+    public synchronized JsonObject historyPage(String runId, long epoch, long revision, long before, boolean notes) {
+        var access = accessSnapshot();
+        if (!access.runId().equals(runId)) throw new StorageException("STALE_RUN", "History belongs to another run");
+        if (access.epoch() != epoch) throw new StorageException("STALE_EPOCH", "History epoch changed");
+        if (access.revision() != revision) throw new StorageException("STALE_REVISION", "History changed");
+        var page = active.verified.pages().read(before, notes);
+        page.add("capacity", VIEW_JSON.toJsonTree(codec.capacity(access.snapshot())));
+        page.addProperty("runId", runId);
+        page.addProperty("epoch", Long.toString(epoch));
+        page.addProperty("revision", revision);
+        return page;
+    }
+
     public synchronized CampaignView create(String name) {
         ensureIdle();
         return createWithRules(CampaignJson.name(name), BundledCampaignRules.projection());
@@ -257,7 +292,11 @@ public final class CampaignStorageService implements AutoCloseable {
     }
 
     public synchronized CampaignRuleContext.Metadata previewRules(List<StoredMember> members) {
-        ensureOpen(); return prepareRules(members).metadata();
+        ensureOpen();
+        var context = prepareRules(members);
+        codec.validateFileBudget(new Snapshot("10000000-0000-4000-8000-000000000002", "Rule preview",
+                CampaignDomainData.State.initial(context.projection())));
+        return context.metadata();
     }
 
     private CampaignRuleContext prepareRules(List<StoredMember> members) {
@@ -270,9 +309,6 @@ public final class CampaignStorageService implements AutoCloseable {
             throw new LocalRuleLibraryException("RULE_COMPOSITION_UNSUPPORTED", unsupported.getMessage(),
                     new LocalRuleLibraryException.Issue("SUPPORT", null, null, null, null), unsupported);
         }
-        codec.encode(new Document("10000000-0000-4000-8000-000000000001",
-                new Snapshot("10000000-0000-4000-8000-000000000002", "Rule preview",
-                        CampaignDomainData.State.initial(context.projection()))));
         return context;
     }
 
@@ -661,7 +697,7 @@ public final class CampaignStorageService implements AutoCloseable {
             active.plan.verify(c);
             if (!verifiedControl(c).equals(initialControl)) throw new StorageException("STORAGE_INTEGRITY", "Initialized control differs");
             new CampaignDomainRepository().verify(c, projection);
-            repository.verifyReceipts(c, 0, input.history(), 0);
+            repository.verifyReceipts(c, 0, input);
             return null;
         }, true);
         try {
@@ -677,10 +713,10 @@ public final class CampaignStorageService implements AutoCloseable {
         catch (SQLException e) { active.blocked = "INTEGRITY"; throw database(e); }
     }
     private AccessSnapshot accessSnapshot(Connection c) throws SQLException {
-        return accessSnapshot(c, verifiedControl(c));
+        Control control = verifiedControl(c);
+        return accessSnapshot(c, control, verifiedSnapshot(c, control));
     }
-    private AccessSnapshot accessSnapshot(Connection c, Control control) throws SQLException {
-        Snapshot snapshot = verifiedSnapshot(c, control);
+    private AccessSnapshot accessSnapshot(Connection c, Control control, Snapshot snapshot) throws SQLException {
         if (control.sealed()) throw new StorageException("RUN_BLOCKED", "The run is sealed");
         return new AccessSnapshot(snapshot, active.runId, control.epoch(), control.revision(), localPlayerControl(c));
     }
@@ -721,30 +757,31 @@ public final class CampaignStorageService implements AutoCloseable {
         JsonObject input = supplied.deepCopy();
         DomainCommit accepted = transaction(c -> {
             Control control = verifiedControl(c);
-            AccessSnapshot access = accessSnapshot(c, control); Snapshot before = access.snapshot();
+            SnapshotRead read = verifiedRead(c, control);
+            Snapshot before = read.snapshot();
+            AccessSnapshot access = accessSnapshot(c, control, before);
             if (control.epoch() != epoch) throw new StorageException("STALE_EPOCH", "Refresh the current Host epoch");
             guard.validate(access);
-            CampaignParticipationData.Actor actor = requestedActor == null ? CampaignParticipationCommands.actualActor(before.domains(), action, input) : requestedActor;
-            CampaignParticipationCommands.validateActor(before.domains(), action, input, actor);
-            String intent = domainIntent(expectedRevision, action, input, actor);
-            CommandReceipt prior = replay(c, requestId, intent, "DOMAIN_COMMAND");
+            var submission = active.commands.bind(before, action, input, UUID.fromString(requestId), expectedRevision, dice, requestedActor);
+            String intent = submission.intent();
+            CommandReceipt prior = replay(c, requestId, intent, "DOMAIN_COMMAND", read.saves());
             if (prior != null) return new DomainCommit(view(before, control, result(prior, true)), active.verified);
-            requireGate(c, control, epoch, expectedRevision);
+            requireGate(control, expectedRevision, read.saves());
             CampaignDomainData.State domains;
             try {
-                domains = new CampaignDomainCommands().apply(before, action, input, UUID.fromString(requestId), intent,
-                        dice, actor);
+                domains = submission.execute();
             } catch (IllegalArgumentException invalid) {
                 throw new StorageException("DOMAIN_REJECTED", invalid.getMessage() == null ? "Invalid domain request" : invalid.getMessage(), invalid);
             }
             Snapshot after = new Snapshot(before.campaignId(), before.name(), domains);
-            codec.validateFileBudget(after);
             if (after.history().size() != before.history().size() + 1
-                    || !after.history().subList(0, before.history().size()).equals(before.history()))
+                    || !HistorySequence.startsWith(after.history(), before.history()))
                 throw new StorageException("STORAGE_INTEGRITY", "A command must append exactly one root to the verified history");
+            after = codec.prepare(after, before, active.commands).snapshot();
+            domains = after.domains();
             var repositoryDomains = new CampaignDomainRepository();
-            var projection = repositoryDomains.project(domains, active.verified.projection());
-            repositoryDomains.applyChanges(c, active.plan, active.verified.projection(), projection);
+            var projection = repositoryDomains.project(domains, read.projection());
+            repositoryDomains.applyChanges(c, active.plan, read.projection(), projection);
             faults.at(Boundary.AFTER_CHARACTER_UPDATE);
             var root = domains.roots().getLast();
             repository.acceptCommand(c, requestId, intent, "DOMAIN_COMMAND", expectedRevision, root);
@@ -752,9 +789,8 @@ public final class CampaignStorageService implements AutoCloseable {
             var expectedControl = new Control(control.runId(), control.campaignId(), control.name(), expectedRevision + 1,
                     control.epoch(), control.sealed(), control.firstSaved(), control.schemaDigest());
             if (!updated.equals(expectedControl)) throw new StorageException("STORAGE_INTEGRITY", "Domain transaction control differs");
-            verifyInitialBinding(updated, after, active.initialInput);
             repositoryDomains.verify(c, projection);
-            repository.verifyReceipts(c, updated.revision(), after.history(), expectedRevision);
+            repository.verifyReceipts(c, updated.revision(), after);
             var verified = new VerifiedState(after, updated.revision(), projection);
             return new DomainCommit(view(after, updated, new CommandResult(requestId, false, updated.revision(),
                     root.sequence(), root.subjectId().toString())), verified);
@@ -763,27 +799,39 @@ public final class CampaignStorageService implements AutoCloseable {
         active.verified = accepted.verified();
         return accepted.view();
     }
+    /** Keep the receipt and the authorized view together for the duration of one response. */
+    record ReceiptRead(AccessSnapshot access, CommandReceipt receipt) {
+        Optional<CampaignDomainData.Root> match(long originalRevision, String action, JsonObject input,
+                CampaignParticipationData.Actor actor) {
+            if (receipt == null) return Optional.empty();
+            String expected = CampaignDomainCommands.domainIntent(originalRevision, action, input, actor);
+            if (!receipt.kind().equals("DOMAIN_COMMAND") || !receipt.intent().equals(expected))
+                throw new StorageException("IDEMPOTENCY_CONFLICT", "Receipt does not match the exact original actor and intent");
+            // verifyReceipts has already joined every run-local receipt to its exact root sequence.
+            var root = access.snapshot().history().get(Math.toIntExact(receipt.sequence() - 1));
+            if (!root.operationId().toString().equals(receipt.requestId()) || !root.actor().equals(actor)
+                    || !root.kind().equals(action) || !root.intent().equals(expected))
+                throw new StorageException("STORAGE_INTEGRITY", "Receipt actor differs from root");
+            return Optional.of(root);
+        }
+    }
+
     /** Exact read-only result verification. An absent result never proves non-submission. */
     public synchronized Optional<CampaignDomainData.Root> exactDomainReceipt(String requestId, String runId, long originalRevision,
             String action, JsonObject supplied, CampaignParticipationData.Actor actor, CommandGuard guard) {
-        ensureActive(true); CampaignJson.uuid(requestId); CampaignJson.uuid(runId);
         if (supplied == null || actor == null || guard == null || action == null) throw CampaignJson.bad("Incomplete exact receipt identity");
         JsonObject input = supplied.deepCopy();
+        return readReceipt(requestId, runId, guard).match(originalRevision, action, input, actor);
+    }
+
+    synchronized ReceiptRead readReceipt(String requestId, String runId, CommandGuard guard) {
+        ensureActive(true); CampaignJson.uuid(requestId); CampaignJson.uuid(runId);
         try (Connection c = connect(active.database)) {
             c.setAutoCommit(false);
             AccessSnapshot access = accessSnapshot(c); if (!active.runId.equals(runId)) throw new StorageException("STALE_RUN", "Receipt belongs to a different run");
             guard.validate(access);
-            CommandReceipt receipt = repository.command(c, requestId);
-            if (receipt == null) return Optional.empty();
-            String expected = domainIntent(originalRevision, action, input, actor);
-            if (!receipt.kind().equals("DOMAIN_COMMAND") || !receipt.intent().equals(expected)) throw new StorageException("IDEMPOTENCY_CONFLICT", "Receipt does not match the exact original actor and intent");
-            var root = access.snapshot().domains().roots().stream().filter(r -> r.operationId().toString().equals(requestId)).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "Receipt root is missing"));
-            if (!root.actor().equals(actor) || !root.kind().equals(action) || !root.intent().equals(expected)) throw new StorageException("STORAGE_INTEGRITY", "Receipt actor differs from root");
-            return Optional.of(root);
+            return new ReceiptRead(access, repository.command(c, requestId));
         } catch (SQLException e) { throw database(e); }
-    }
-    static String domainIntent(long revision, String action, JsonObject input, CampaignParticipationData.Actor actor) {
-        return intent("DOMAIN_COMMAND", revision, action, new String(CampaignJson.canonical(input), java.nio.charset.StandardCharsets.UTF_8), CampaignDomainCodec.text(actor));
     }
 
     private void afterBusinessCommit(boolean changed) {
@@ -826,20 +874,23 @@ public final class CampaignStorageService implements AutoCloseable {
         Control control = verifiedControl(c);
         return view(verifiedSnapshot(c, control), control, null);
     }
-    private static CampaignView view(Snapshot snapshot, Control control, CommandResult command) {
+    private CampaignView view(Snapshot snapshot, Control control, CommandResult command) {
         return new CampaignView(snapshot.campaignId(), snapshot.name(), control.revision(), control.epoch(),
-                historyView(snapshot), command, domainView(snapshot.domains()));
+                historyView(snapshot), command, domainView(snapshot.domains(), command == null ? 0 : command.sequence(), active.feedback));
     }
 
     private static List<EventView> historyView(Snapshot snapshot) {
-        return snapshot.history().stream().map(r -> new EventView(r.sequence(), r.operationId().toString(), r.kind(), r.subjectId().toString())).toList();
+        return CampaignHistoryView.recent(CampaignJournal.headers(snapshot.history())).stream()
+                .map(r -> new EventView(r.sequence(), r.operationId().toString(), r.kind(), r.subjectId().toString())).toList();
     }
 
-    private static JsonObject domainView(CampaignDomainData.State state) {
+    private static JsonObject domainView(CampaignDomainData.State state, long receipt, CampaignHistoryView.Feedback feedback) {
         if (state == null) return null;
-        Gson json = new GsonBuilder().serializeNulls().disableHtmlEscaping().create(); JsonObject result = new JsonObject();
+        Gson json = VIEW_JSON;
+        JsonObject result = new JsonObject();
         var material = state.material().restore();
         var metadata = material.metadata();
+        var selected = CampaignHistoryView.workspace(state, result, receipt, feedback);
         var equipment = new Schema2CharacterEquipmentRules();
         JsonArray characters = new JsonArray();
         for (var c : state.characters()) {
@@ -854,15 +905,15 @@ public final class CampaignStorageService implements AutoCloseable {
                 if (current.classes().size() < 2 || !"S2_EQUIPMENT_EFFECT_UNSUPPORTED".equals(unsupported.getMessage())) throw unsupported;
                 card.add("armorClass", JsonNull.INSTANCE);
             }
-            card.add("state", json.toJsonTree(current)); card.add("initial", json.toJsonTree(c.initial())); card.add("history", json.toJsonTree(c.history()));
+            card.add("state", json.toJsonTree(current)); card.add("initial", json.toJsonTree(c.initial()));
+            card.add("history", selected.character(c.history()));
             characters.add(card);
         }
         JsonArray combats = new JsonArray();
         for (var history : state.combats()) {
-            JsonObject view = json.toJsonTree(history).getAsJsonObject();
+            JsonObject view = selected.scene(history);
             combats.add(view);
             var battle = history.current();
-            view.add("attackTotals", CampaignCombatView.attackTotals(history));
             boolean focused = CampaignSpaceData.Ref.scene(battle.combatId()).equals(state.space().focus().space());
             if (battle.status() == Schema2CombatState.Status.ENDED
                     || (!focused && battle.status() != Schema2CombatState.Status.ACTIVE)) continue;
@@ -892,7 +943,7 @@ public final class CampaignStorageService implements AutoCloseable {
             }
         }
         result.add("characters", characters); result.add("combats", combats); result.add("nodes", json.toJsonTree(state.nodes()));
-        result.add("positions", json.toJsonTree(state.positions())); result.add("items", json.toJsonTree(state.items())); result.add("roots", json.toJsonTree(state.roots()));
+        result.add("positions", json.toJsonTree(state.positions())); result.add("items", json.toJsonTree(state.items()));
         JsonObject manual = json.toJsonTree(state.manual()).getAsJsonObject();
         manual.add("catalog", json.toJsonTree(CampaignManualData.catalog())); result.add("manual", manual);
         result.add("space", json.toJsonTree(state.space()));
@@ -926,6 +977,10 @@ public final class CampaignStorageService implements AutoCloseable {
         return verifiedSnapshot(c, verifiedControl(c));
     }
     private Snapshot verifiedSnapshot(Connection c, Control control) throws SQLException {
+        return verifiedRead(c, control).snapshot();
+    }
+    /** The save list belongs to this database read only. Never retain it across a commit. */
+    private SnapshotRead verifiedRead(Connection c, Control control) throws SQLException {
         var retained = active.verified;
         var repositoryDomains = new CampaignDomainRepository();
         if (retained != null) {
@@ -934,44 +989,30 @@ public final class CampaignStorageService implements AutoCloseable {
                     || !snapshot.name().equals(control.name()))
                 throw new StorageException("STORAGE_INTEGRITY", "Current campaign identity or revision differs from its verified state");
             repositoryDomains.verify(c, retained.projection());
-            repository.verifyReceipts(c, control.revision(), snapshot.history(), retained.revision());
-            return snapshot;
+            return new SnapshotRead(snapshot, repository.verifyReceipts(c, control.revision(), snapshot), retained.projection());
         }
-        Snapshot snapshot = repository.snapshot(c);
+        SnapshotRead read = repository.readSnapshot(c, control);
+        Snapshot snapshot = read.snapshot();
         if (active.initialInput != null) verifyInitialBinding(control, snapshot, active.initialInput);
-        active.verified = new VerifiedState(snapshot, control.revision(), repositoryDomains.project(snapshot.domains(), null));
-        return snapshot;
+        active.verified = new VerifiedState(snapshot, control.revision(), read.projection());
+        return read;
     }
     private static void verifyInitialBinding(Control control, Snapshot snapshot, Snapshot initial) {
         int prefix = initial.history().size();
         if (!snapshot.campaignId().equals(initial.campaignId()) || !snapshot.name().equals(initial.name())
                 || snapshot.history().size() < prefix || control.revision() != snapshot.history().size() - (long) prefix
-                || !snapshot.history().subList(0, prefix).equals(initial.history())) throw new StorageException("STORAGE_INTEGRITY", "Current run differs from its exact initialization identity, baseline or history prefix");
-        {
-            var current = snapshot.domains(); var origin = initial.domains();
-            if (!current.material().equals(origin.material())) throw new StorageException("STORAGE_INTEGRITY", "Imported rule material changed");
-            for (var old : origin.characters()) {
-                var now = current.characters().stream().filter(c -> c.id().equals(old.id())).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "Imported character disappeared"));
-                if (!now.initial().equals(old.initial()) || now.history().events().size() < old.history().events().size()
-                        || !now.history().events().subList(0, old.history().events().size()).equals(old.history().events())) throw new StorageException("STORAGE_INTEGRITY", "Imported character facts changed");
-            }
-            for (var old : origin.combats()) {
-                var now = current.combats().stream().filter(c -> c.current().combatId().equals(old.current().combatId())).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "Imported scene disappeared"));
-                if (!now.members().containsAll(old.members()) || now.events().size() < old.events().size()
-                        || !now.events().subList(0, old.events().size()).equals(old.events())) throw new StorageException("STORAGE_INTEGRITY", "Imported scene facts changed");
-            }
-            for (var old : origin.manual().characters()) {
-                var now = current.manual().characters().stream().filter(c -> c.current().id().equals(old.current().id())).findFirst()
-                        .orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "Imported free character disappeared"));
-                if (!now.initial().equals(old.initial())) throw new StorageException("STORAGE_INTEGRITY", "Imported free character initial facts changed");
-            }
-        }
+                || !HistorySequence.startsWith(snapshot.history(), initial.history()))
+            throw new StorageException("STORAGE_INTEGRITY", "Current run differs from its exact initialization identity, baseline or history prefix");
+        // The exact frozen material and ordered roots determine every child and initial profile.
+        // Both snapshots have already passed full replay or an exact verified extension.
+        if (!snapshot.domains().material().equals(initial.domains().material()))
+            throw new StorageException("STORAGE_INTEGRITY", "Imported rule material changed");
     }
 
-    private CommandReceipt replay(Connection c, String requestId, String intent, String kind) throws SQLException {
+    private CommandReceipt replay(Connection c, String requestId, String intent, String kind, List<SaveReceipt> saves) throws SQLException {
         CommandReceipt receipt = repository.command(c, requestId);
         if (receipt == null) {
-            if (repository.saves(c).stream().anyMatch(s -> s.requestId().equals(requestId))) throw new StorageException("IDEMPOTENCY_CONFLICT", "Request UUID is already used by a save");
+            if (saves.stream().anyMatch(s -> s.requestId().equals(requestId))) throw new StorageException("IDEMPOTENCY_CONFLICT", "Request UUID is already used by a save");
             return null;
         }
         if (!receipt.intent().equals(intent) || !receipt.kind().equals(kind)) throw new StorageException("IDEMPOTENCY_CONFLICT", "Request UUID is already bound to another intent");
@@ -980,11 +1021,10 @@ public final class CampaignStorageService implements AutoCloseable {
     private static CommandResult result(CommandReceipt receipt, boolean replayed) {
         return new CommandResult(receipt.requestId(), replayed, receipt.resultRevision(), receipt.sequence(), receipt.subjectId());
     }
-    private void requireGate(Connection c, Control control, long epoch, long revision) throws SQLException {
+    private static void requireGate(Control control, long revision, List<SaveReceipt> saves) {
         if (control.sealed() || !control.firstSaved()) throw new StorageException("RUN_BLOCKED", "The run has no execution qualification");
-        if (control.epoch() != epoch) throw new StorageException("STALE_EPOCH", "Refresh the current Host epoch");
         if (control.revision() != revision) throw new StorageException("STALE_REVISION", "Refresh the campaign revision");
-        if (repository.saves(c).stream().anyMatch(s -> !s.accepted())) throw new StorageException("SAVE_PENDING", "Complete the exact pending save before changing game facts");
+        if (saves.stream().anyMatch(s -> !s.accepted())) throw new StorageException("SAVE_PENDING", "Complete the exact pending save before changing game facts");
     }
 
     private static String intent(String action, long revision, String... values) {
@@ -996,9 +1036,11 @@ public final class CampaignStorageService implements AutoCloseable {
     private SaveResult saveInternal(String requestId, long expectedRevision, String purpose) {
         String saveIntent = intent("SAVE_" + purpose, expectedRevision);
         SavePreparation prepared = transaction(c -> {
-            Control control = verifiedControl(c); Snapshot snapshot = verifiedSnapshot(c, control);
+            Control control = verifiedControl(c);
+            SnapshotRead read = verifiedRead(c, control);
+            Snapshot snapshot = read.snapshot();
             if (repository.command(c, requestId) != null) throw new StorageException("IDEMPOTENCY_CONFLICT", "Request UUID is already a business command");
-            List<SaveReceipt> receipts = repository.saves(c);
+            List<SaveReceipt> receipts = read.saves();
             SaveReceipt existing = receipts.stream().filter(s -> s.requestId().equals(requestId)).findFirst().orElse(null);
             if (existing != null) {
                 if (!existing.intent().equals(saveIntent) || !existing.purpose().equals(purpose)) throw new StorageException("IDEMPOTENCY_CONFLICT", "Save request UUID is bound to another intent");
@@ -1181,10 +1223,6 @@ public final class CampaignStorageService implements AutoCloseable {
         }
     }
 
-    private void verifyActive() {
-        verifyActive(null);
-    }
-
     private VerifiedRun verifyActive(Snapshot verifiedInput) {
         try {
             Snapshot snapshot;
@@ -1194,13 +1232,15 @@ public final class CampaignStorageService implements AutoCloseable {
                 c.setAutoCommit(false);
                 active.plan.verify(c);
                 control = verifiedControl(c);
-                snapshot = verifiedSnapshot(c, control);
-                receipts = repository.saves(c);
+                SnapshotRead read = verifiedRead(c, control);
+                snapshot = read.snapshot();
+                receipts = read.saves();
             }
             // Explicit recovery already verified the original input against its allocation before the cold database read.
             Snapshot original = verifiedInput == null ? codec.decode(readBounded(active.directory.resolve("input.json"))).snapshot()
                     : verifiedInput;
-            verifyInitialBinding(control, snapshot, original);
+            // The cold read and each committed extension already verified active.initialInput.
+            if (original != active.initialInput) verifyInitialBinding(control, snapshot, original);
             boolean acceptedInitial = false, acceptedFinal = false;
             Snapshot checkpoint = original;
             for (SaveReceipt receipt : receipts.stream().sorted(Comparator.comparingLong(SaveReceipt::revision)).toList()) {
@@ -1211,7 +1251,10 @@ public final class CampaignStorageService implements AutoCloseable {
                     if (bytes.length != receipt.byteSize() || !CampaignJson.sha256(bytes).equals(receipt.rawDigest())) throw new StorageException("STORAGE_INTEGRITY", "Accepted save bytes are missing or changed");
                     Document document = codec.decode(bytes, checkpoint); Snapshot saved = document.snapshot();
                     long expectedEvents = snapshot.history().size() - control.revision() + receipt.revision();
-                    if (!document.fileKey().equals(receipt.fileKey()) || !saved.campaignId().equals(snapshot.campaignId()) || !saved.domains().material().equals(snapshot.domains().material()) || !saved.name().equals(snapshot.name()) || saved.history().size() != expectedEvents || saved.history().size() > snapshot.history().size() || !snapshot.history().subList(0, saved.history().size()).equals(saved.history())) throw new StorageException("STORAGE_INTEGRITY", "Accepted checkpoint identity or history differs from its exact live-source revision");
+                    if (!document.fileKey().equals(receipt.fileKey()) || !saved.campaignId().equals(snapshot.campaignId())
+                            || !saved.domains().material().equals(snapshot.domains().material()) || !saved.name().equals(snapshot.name())
+                            || saved.history().size() != expectedEvents || !HistorySequence.startsWith(snapshot.history(), saved.history()))
+                        throw new StorageException("STORAGE_INTEGRITY", "Accepted checkpoint identity or history differs from its exact live-source revision");
                     cacheSummary(attrs, document, receipt.rawDigest());
                     checkpoint = saved;
                     if (receipt.purpose().equals("INITIAL")) acceptedInitial = true;
@@ -1229,11 +1272,14 @@ public final class CampaignStorageService implements AutoCloseable {
         try {
             SaveReceipt finalReceipt;
             try (Connection c = connect(sealed.database)) {
-                if (!repository.control(c).sealed()) throw new StorageException("RUN_BLOCKED", "Only a verified sealed run may be cleaned");
-                finalReceipt = repository.saves(c).stream().filter(s -> s.accepted() && s.purpose().equals("FINAL")).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "No accepted final save"));
+                c.setAutoCommit(false);
+                Control control = verifiedControl(c);
+                if (!control.sealed()) throw new StorageException("RUN_BLOCKED", "Only a verified sealed run may be cleaned");
+                SnapshotRead read = verifiedRead(c, control);
+                finalReceipt = read.saves().stream().filter(s -> s.accepted() && s.purpose().equals("FINAL")).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "No accepted final save"));
                 byte[] finalBytes = readBounded(checkedSavePath(finalReceipt.fileKey()));
                 Document finalDocument = codec.decode(finalBytes);
-                if (!CampaignJson.sha256(finalBytes).equals(finalReceipt.rawDigest()) || !finalDocument.fileKey().equals(finalReceipt.fileKey()) || !finalDocument.snapshot().equals(verifiedSnapshot(c))) throw new StorageException("STORAGE_INTEGRITY", "Accepted final save no longer equals the complete source");
+                if (!CampaignJson.sha256(finalBytes).equals(finalReceipt.rawDigest()) || !finalDocument.fileKey().equals(finalReceipt.fileKey()) || !finalDocument.snapshot().equals(read.snapshot())) throw new StorageException("STORAGE_INTEGRITY", "Accepted final save no longer equals the complete source");
             }
             JsonObject tombstone = new JsonObject(); tombstone.addProperty("runId", sealed.runId); tombstone.addProperty("fileKey", finalReceipt.fileKey()); tombstone.addProperty("rawDigest", finalReceipt.rawDigest()); tombstone.addProperty("revision", Long.toString(finalReceipt.revision()));
             Path cleanup = sealed.directory.resolve("cleanup.json");
@@ -1279,8 +1325,12 @@ public final class CampaignStorageService implements AutoCloseable {
         if (revision > finalDocument.snapshot().history().size()) throw new StorageException("STORAGE_INTEGRITY", "Cleanup revision exceeds its complete final history");
         if (Files.exists(active.database, LinkOption.NOFOLLOW_LINKS)) {
             try (Connection c = connect(active.database)) {
-                active.plan.verify(c); Snapshot current = verifiedSnapshot(c); Control control = repository.control(c);
-                SaveReceipt receipt = repository.saves(c).stream().filter(s -> s.accepted() && s.purpose().equals("FINAL") && s.fileKey().equals(fileKey)).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "Cleanup marker has no exact accepted FINAL receipt"));
+                c.setAutoCommit(false);
+                active.plan.verify(c);
+                Control control = verifiedControl(c);
+                SnapshotRead read = verifiedRead(c, control);
+                Snapshot current = read.snapshot();
+                SaveReceipt receipt = read.saves().stream().filter(s -> s.accepted() && s.purpose().equals("FINAL") && s.fileKey().equals(fileKey)).findFirst().orElseThrow(() -> new StorageException("STORAGE_INTEGRITY", "Cleanup marker has no exact accepted FINAL receipt"));
                 if (!control.sealed() || control.revision() != revision || receipt.revision() != revision || !receipt.rawDigest().equals(CampaignJson.string(marker, "rawDigest")) || !current.equals(finalDocument.snapshot())) throw new StorageException("STORAGE_INTEGRITY", "Existing database does not authorize this cleanup marker");
             }
         }
@@ -1304,7 +1354,8 @@ public final class CampaignStorageService implements AutoCloseable {
         }
         Files.delete(tombstoneDirectory.resolve("cleanup.json")); Files.delete(tombstoneDirectory); forceDirectory(runs);
         Snapshot s = finalDocument.snapshot();
-        return new CampaignView(s.campaignId(), s.name(), revision, 0, historyView(s), null, domainView(s.domains()));
+        return new CampaignView(s.campaignId(), s.name(), revision, 0, historyView(s), null,
+                domainView(s.domains(), 0, new CampaignHistoryView.Feedback()));
     }
 
     @FunctionalInterface private interface Work<T> { T run(Connection connection) throws SQLException; }

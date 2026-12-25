@@ -1,5 +1,6 @@
 package com.dndtool.service.storage;
 
+import com.dndtool.persistence.storage.CampaignDomainRepository;
 import com.dndtool.service.Schema2CharacterRuntime;
 import com.dndtool.service.Schema2CharacterRuntime.EquipmentInput;
 import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
@@ -13,11 +14,14 @@ import com.google.gson.JsonObject;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
@@ -140,6 +144,74 @@ class CampaignSpacesIntegrationTest {
         }
     }
 
+    @Test void aPendingReactionContinuesAcrossTheCutWithItsOriginalDiceAndWindow() throws Exception {
+        UUID actor, room;
+        Position destination;
+        CampaignData.Snapshot snapshot;
+        try (var service = new CampaignStorageService(temporary.resolve("window"), ignored -> {}, sides -> Math.min(10, sides))) {
+            CampaignRuleFixtures.create(service, "卷末反应");
+            UUID world = CampaignSpaceFixtures.world(service, "桥头");
+            actor = fighter(service, "甲");
+            UUID enemy = fighter(service, "乙");
+            for (UUID subject : List.of(actor, enemy)) {
+                place(service, subject, world);
+                equipSword(service, subject);
+            }
+            room = scene(service, world, "桥", "RULES");
+            enter(service, room, actor, enemy);
+            combat(service, room, Command.reenter(actor, List.of(actor, enemy)));
+            destination = openOpportunity(service, room, actor);
+            snapshot = service.accessSnapshot().snapshot();
+        }
+        var commands = new CampaignDomainCommands();
+        while (snapshot.history().size() < CampaignVolumes.ROOTS) {
+            var state = commands.apply(snapshot, "note", object("text", "等待决定"), UUID.randomUUID(),
+                    sides -> fail("Unexpected die"));
+            snapshot = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), state);
+        }
+        var volume = CampaignJournal.volumes(snapshot.history()).getFirst();
+        assertTrue(CampaignVolumes.open(volume).stream().anyMatch(root -> !root.rolls().isEmpty()));
+        var pending = CampaignSpaceCommands.currentBattle(snapshot.domains()).current();
+        var codec = new CampaignCodec();
+        var document = new CampaignData.Document(uuid(), snapshot);
+        var file = codec.encode(document);
+        var replay = new CampaignReplay(new CampaignReplay.Source(snapshot), null,
+                new CampaignDomainCommands(), new CampaignResultProof(), null);
+        assertEquals(snapshot, replay.run());
+
+        // Format 4 binds the entire derived event sequence. Its old result must survive the new cut.
+        var legacy = CampaignJson.read(file);
+        legacy.addProperty("formatVersion", 4);
+        var flat = CampaignArchiveFixture.archive(CampaignDomainCodec.toJson(snapshot.domains()).getAsJsonObject());
+        flat.remove("volumes");
+        legacy.add("domains", flat);
+        assertEquals(document, codec.decode(CampaignArchiveFixture.seal(legacy)));
+
+        try (var service = new CampaignStorageService(temporary.resolve("window-next"), ignored -> {},
+                sides -> fail("Restoring or continuing an accepted reaction must not reroll"))) {
+            service.importFile(file);
+            service.open(document.fileKey());
+            var before = state(service);
+            assertEquals(pending, sceneHistory(service, room).current());
+            var old = sceneHistory(service, room).events().getFirst().operationId();
+            var loads = CampaignJournal.pageLoads(before);
+            combat(service, room, pass(pending));
+            var closed = sceneHistory(service, room).current().activeFlow();
+            combat(service, room, Command.continuation(actor, closed.flowKey(), closed.leafFrameKey(),
+                    closed.windows().getLast().windowKey()));
+            assertNull(sceneHistory(service, room).current().activeFlow());
+            assertEquals(destination, CampaignSpaceCommands.position(state(service), actor).grid());
+            assertEquals(loads, CampaignJournal.pageLoads(before));
+            assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(StorageException.class,
+                    () -> send(service, old.toString(), "note", object("text", "旧卷操作"))).code());
+            var after = service.accessSnapshot();
+            var key = service.end(uuid(), after.epoch(), after.revision()).fileKey();
+            service.open(key);
+            assertEquals(after.snapshot(), service.accessSnapshot().snapshot());
+            assertEquals(volume, CampaignJournal.volumes(state(service).roots()).getFirst());
+        }
+    }
+
     @Test void dmTravelAdvancesSourceAndMixedCardsUseTheSameGrid() throws Exception {
         try (var service = new CampaignStorageService(temporary.resolve("dm-spaces"), ignored -> {},
                 sides -> { throw new AssertionError("DM adjudication drew a d" + sides); })) {
@@ -188,6 +260,537 @@ class CampaignSpacesIntegrationTest {
             assertEquals(780, experiencedSeconds(service, witness));
             send(service, "scene-mode", object("mode", "EXPLORATION"));
             assertEquals("EXPLORATION", state(service).space().scene(scene).mode());
+        }
+    }
+
+    @Test void departureRevisitAndFinalDepartureFitTheExactFileAndNodeMargin() throws Exception {
+        try (var service = new CampaignStorageService(temporary.resolve("margin"), ignored -> {},
+                sides -> { throw new AssertionError("A transfer requested a die"); })) {
+            CampaignRuleFixtures.create(service, "临界交接");
+            UUID world = node(service, "渡口");
+            focus(service, Ref.world(world));
+            UUID scene = scene(service, world, "河岸", "RULES");
+            UUID first = fighter(service, "甲"), second = fighter(service, "乙");
+            place(service, first, world);
+            place(service, second, world);
+            enter(service, scene, first, second);
+            combat(service, scene, Command.action(Kind.DROP_PRONE, first));
+            send(service, "note", object("text", "出发前"));
+            var start = service.accessSnapshot().snapshot();
+            combat(service, scene, Command.action(Kind.STAND_UP, first));
+            leavePair(service, first, second);
+            enter(service, scene, first, second);
+            leavePair(service, first, second);
+            var end = service.accessSnapshot().snapshot();
+
+            var codec = new CampaignCodec();
+            var key = uuid();
+            byte[] from = codec.encode(new CampaignData.Document(key, start));
+            byte[] to = codec.encode(new CampaignData.Document(key, end));
+            long bytes = to.length - from.length;
+            long nodes = CampaignJson.countNodes(CampaignJson.read(to), 0) - CampaignJson.countNodes(CampaignJson.read(from), 0);
+            var proof = new CampaignResultProof();
+            proof.finish(start.domains(), null);
+            var commands = new CampaignDomainCommands();
+            CampaignHandoff.check(start, commands, proof, bytes, nodes);
+            var shortBytes = assertThrows(StorageException.class,
+                    () -> CampaignHandoff.check(start, commands, proof, bytes - 1, nodes));
+            var shortNodes = assertThrows(StorageException.class,
+                    () -> CampaignHandoff.check(start, commands, proof, bytes, nodes - 1));
+            assertEquals(CampaignLimit.FILE_BYTES, shortBytes.excess().metric());
+            assertEquals(CampaignLimit.FILE_NODES, shortNodes.excess().metric());
+            for (var failure : List.of(shortBytes, shortNodes)) {
+                assertEquals("HANDOFF_CAPACITY", failure.code());
+                assertEquals(1, failure.excess().required() - failure.excess().limit());
+                assertEquals("SAVE_CAPACITY", assertInstanceOf(StorageException.class, failure.getCause()).code());
+            }
+            CampaignHandoff.check(end, commands, proof, 0, 0);
+            assertEquals(end, service.accessSnapshot().snapshot());
+        }
+    }
+
+    @Test void denseSceneHistoryCrossesTheRowBudgetAndSealsByBytesBeforeTheEventLimit() throws Exception {
+        UUID first, second, room;
+        CampaignData.Snapshot snapshot;
+        try (var service = new CampaignStorageService(temporary.resolve("terrain-start"))) {
+            CampaignRuleFixtures.create(service, "反复修订地形");
+            var world = CampaignSpaceFixtures.world(service, "起点");
+            first = fighter(service, "甲");
+            second = fighter(service, "乙");
+            place(service, first, world);
+            place(service, second, world);
+            room = send(service, "scene-create", object("nodeId", world, "name", "林地",
+                    "width", 16, "height", 8, "resolution", "RULES"));
+            enter(service, room, first, second);
+            snapshot = service.accessSnapshot().snapshot();
+        }
+        // Replacing the terrain list makes a dense legal event without thousands of movement commands.
+        var commands = new CampaignDomainCommands();
+        for (int pass = 0; pass < 5; pass++) for (int cell = 0; cell < 128; cell++) {
+            var state = snapshot.domains();
+            var position = new Position(cell % 16, cell / 16);
+            var edit = Command.setObservationCell(new ObservationCellInput(position, true, false,
+                    pass % 2 == 0 ? Cover.NONE : Cover.HALF));
+            var input = object("combatId", room, "combatVersion", CampaignSpaceCommands.currentBattle(state).current().version());
+            input.add("command", CampaignDomainCodec.toJson(edit));
+            var next = commands.apply(snapshot, "combat-command", CampaignSpaceFixtures.focused(state, input),
+                    UUID.randomUUID(), sides -> fail("Unexpected terrain die"));
+            snapshot = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), next);
+        }
+        var scene = CampaignSpaceCommands.currentBattle(snapshot.domains());
+        long total = scene.events().stream().mapToLong(Schema2CombatHistory::eventFactCount).sum();
+        assertTrue(total > Schema2CombatHistory.MAX_SEGMENT_ROWS);
+        var file = new CampaignData.Document(uuid(), snapshot);
+        var home = temporary.resolve("terrain-continued");
+        try (var service = new CampaignStorageService(home)) {
+            service.importFile(new CampaignCodec().encode(file));
+            service.open(file.fileKey());
+            assertEquals(snapshot, service.accessSnapshot().snapshot());
+            var db = home.resolve("runs").resolve(service.status().runId()).resolve("run.db");
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + db);
+                    var sql = connection.createStatement();
+                    var result = sql.executeQuery("""
+                            SELECT sum(child_rows), max(child_rows), max(last_version-first_version+1),
+                                   max(length(CAST(document AS BLOB))) FROM combat_archive
+                            """)) {
+                assertTrue(result.next());
+                assertTrue(result.getLong(1) > 0 && result.getLong(1) < total);
+                assertTrue(result.getLong(2) <= Schema2CombatHistory.MAX_SEGMENT_ROWS);
+                assertTrue(result.getInt(3) < 256);
+                assertTrue(result.getInt(4) <= 1024 * 1024);
+            }
+            var repository = new CampaignDomainRepository();
+            var expected = repository.project(snapshot.domains(), null);
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + db);
+                    var sql = connection.createStatement()) {
+                for (var mutation : List.of(
+                        "DELETE FROM combat_archive",
+                        "UPDATE combat_archive SET child_rows=child_rows-1",
+                        "UPDATE combat_archive SET last_version=last_version-1",
+                        "UPDATE combat_archive SET document=document||char(10)")) {
+                    sql.execute("BEGIN IMMEDIATE");
+                    try {
+                        assertTrue(sql.executeUpdate(mutation) > 0);
+                        assertThrows(SQLException.class, () -> repository.read(connection), mutation);
+                        assertEquals("STORAGE_INTEGRITY", assertThrows(StorageException.class,
+                                () -> repository.verify(connection, expected)).code(), mutation);
+                    } finally {
+                        sql.execute("ROLLBACK");
+                    }
+                }
+            }
+            combat(service, room, Command.exploreMove(first, List.of(new Position(1, 2))));
+            var continued = sceneHistory(service, room);
+            assertEquals(scene.current().version() + 1, continued.current().version());
+            assertEquals(scene.events(), continued.events().subList(0, scene.events().size()));
+            assertEquals(6, experiencedSeconds(service, second));
+        }
+    }
+
+    @Test void oneLargeSceneActionGetsOneAllowanceAcrossReplayResumeAndRollover() throws Exception {
+        CampaignData.Snapshot start;
+        UUID room;
+        UUID[] party = new UUID[10];
+        try (var service = new CampaignStorageService(temporary.resolve("many-clocks"))) {
+            CampaignRuleFixtures.create(service, "多人计时");
+            var world = CampaignSpaceFixtures.world(service, "出发点");
+            for (int i = 0; i < party.length; i++) {
+                party[i] = fighter(service, "同伴" + i);
+                place(service, party[i], world);
+            }
+            room = scene(service, world, "营地", "RULES");
+            var selection = subjects(service, party);
+            for (int i = 0; i < party.length; i++) {
+                var row = selection.get(i).getAsJsonObject();
+                row.addProperty("x", Integer.toString(i % 5));
+                row.addProperty("y", Integer.toString(i / 5));
+                row.addProperty("side", "0");
+            }
+            var enter = object("sceneId", room);
+            enter.add("subjects", selection);
+            send(service, "scene-enter", enter);
+            start = service.accessSnapshot().snapshot();
+        }
+        var commands = new CampaignDomainCommands();
+        while (start.history().size() < CampaignVolumes.ROOTS - 1) {
+            var next = commands.apply(start, "note", object("text", "准备"), UUID.randomUUID(), sides -> fail());
+            start = new CampaignData.Snapshot(start.campaignId(), start.name(), next);
+        }
+        var before = new CampaignResultProof();
+        before.finish(start.domains(), null);
+        var input = object("combatId", room, "combatVersion", CampaignSpaceCommands.currentBattle(start.domains()).current().version());
+        input.add("command", CampaignDomainCodec.toJson(Command.advanceTime(party[0], 6)));
+        var next = commands.bind(start, "combat-command", CampaignSpaceFixtures.focused(start.domains(), input),
+                UUID.randomUUID(), start.history().getLast().revision() + 1, sides -> fail(), null).execute();
+        var root = next.roots().getLast();
+        assertEquals(party.length, root.characterOperations().size());
+        long deltas = CampaignEventDocument.encode(CampaignSpaceCommands.currentBattle(next).events().getLast()).length;
+        for (var card : next.characters()) deltas += CampaignEventDocument.encode(card.history().events().getLast()).length;
+        assertTrue(deltas > CampaignReplayBudget.EVENTS_PER_ROOT);
+        var expected = before.usage().append(CampaignDomainCodec.encode(root).length + 1, deltas);
+        assertEquals(deltas - CampaignReplayBudget.EVENTS_PER_ROOT, expected.extraEvents() - before.usage().extraEvents());
+        var extended = before.continuation(next);
+        assertEquals(expected, extended.usage());
+        var hydrated = new CampaignResultProof();
+        assertEquals(extended.finish(next, null), hydrated.finish(next, null));
+        assertEquals(expected, hydrated.usage());
+
+        // The engine may carry its operation indexes through the exact cut it just produced.
+        var cut = CampaignJournal.seal(start.campaignId(), start.name(), next, extended, null);
+        var hotActor = next.characters().getFirst().history().events();
+        var hotScene = CampaignSpaceCommands.currentBattle(next).events();
+        var sealedActor = cut.characters().getFirst().history();
+        assertEquals(hotActor.size(), CampaignJournal.CHECKPOINTS.sharedPrefix(hotActor, sealedActor.events()));
+        assertEquals(hotScene.size(), CampaignJournal.CHECKPOINTS.sharedPrefix(hotScene,
+                CampaignSpaceCommands.currentBattle(cut).events()));
+        assertEquals(Schema2CharacterRuntime.MAX_HISTORY_CHILD_ROWS, sealedActor.remainingRows());
+        input.addProperty("combatVersion", Long.toString(CampaignSpaceCommands.currentBattle(cut).current().version()));
+        var tick = commands.apply(new CampaignData.Snapshot(start.campaignId(), start.name(), cut),
+                "combat-command", CampaignSpaceFixtures.focused(cut, input), UUID.randomUUID(), sides -> fail());
+        var advanced = tick.characters().getFirst().history();
+        assertEquals(hotActor.size(), CampaignJournal.CHECKPOINTS.sharedPrefix(hotActor, advanced.events()));
+        assertEquals(sealedActor.remainingRows() - Schema2CharacterRuntime.CLOCK_ROWS, advanced.remainingRows());
+        assertEquals(0, CampaignJournal.pageLoads(tick));
+
+        var source = new CampaignReplay.Source(new CampaignData.Snapshot(start.campaignId(), start.name(), next));
+        var replay = new CampaignReplay(source, null, new CampaignDomainCommands(), new CampaignResultProof(), null);
+        var sealed = replay.run();
+        // Identical root IDs and end states after a separate replay do not certify the cut.
+        assertEquals(0, CampaignJournal.CHECKPOINTS.sharedPrefix(hotActor,
+                sealed.domains().characters().getFirst().history().events()));
+        assertEquals(0, CampaignJournal.CHECKPOINTS.sharedPrefix(hotScene,
+                CampaignSpaceCommands.currentBattle(sealed.domains()).events()));
+        assertEquals(1, CampaignJournal.volumes(sealed.history()).size());
+        assertEquals(expected, replay.proof.usage());
+        var resumed = new CampaignResultProof();
+        resumed.finish(sealed.domains(), null);
+        assertEquals(expected, resumed.usage());
+        assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(StorageException.class,
+                () -> commands.apply(sealed, "note", object("text", "重复"),
+                        root.characterOperations().getFirst(), sides -> fail())).code());
+        assertEquals(0, CampaignJournal.pageLoads(sealed.domains()));
+    }
+
+    @Test void longExplorationRetainsEveryClockAndRouteWithoutFillingTheActionQueue() throws Exception {
+        UUID first, second, room;
+        CampaignData.Snapshot snapshot;
+        try (var service = new CampaignStorageService(temporary.resolve("route-start"))) {
+            CampaignRuleFixtures.create(service, "连续探索");
+            UUID world = CampaignSpaceFixtures.world(service, "起点");
+            first = fighter(service, "甲");
+            second = fighter(service, "乙");
+            place(service, first, world);
+            place(service, second, world);
+            room = scene(service, world, "石桥", "RULES");
+            enter(service, room, first, second);
+            snapshot = service.accessSnapshot().snapshot();
+        }
+        var commands = new CampaignDomainCommands();
+        // The next live command will seal the second campaign volume, cutting every history together.
+        int steps = 2 * CampaignVolumes.ROOTS - 1 - snapshot.history().size();
+        int sceneSize = steps + CampaignSpaceCommands.currentBattle(snapshot.domains()).events().size();
+        var codec = new CampaignCodec();
+        long baseline = codec.validateFileBudget(snapshot);
+        var initialProof = new CampaignResultProof();
+        initialProof.finish(snapshot.domains(), null);
+        for (int step = 1; step <= steps; step++) {
+            var previous = snapshot.domains();
+            var history = CampaignSpaceCommands.currentBattle(previous);
+            var input = object("combatId", room, "combatVersion", history.current().version());
+            var path = List.of(new Position(1, 1 + step % 2));
+            input.add("command", CampaignDomainCodec.toJson(Command.exploreMove(first, path)));
+            var next = commands.apply(snapshot, "combat-command", CampaignSpaceFixtures.focused(previous, input),
+                    UUID.randomUUID(), sides -> fail("Unexpected exploration die"));
+            snapshot = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), next);
+            var current = CampaignSpaceCommands.currentBattle(next);
+            assertTrue(current.current().flows().isEmpty());
+            assertEquals(path, current.events().getLast().resolution().explorationMovement().path());
+            assertEquals(2, current.events().getLast().characterOperations().size());
+            var audit = next.roots().getLast().space();
+            assertEquals(1, audit.beforePositions().size());
+            assertEquals(first, audit.afterPositions().getFirst().characterId());
+            assertEquals(1, audit.after().clocks().size());
+            assertTrue(audit.after().scenes().isEmpty());
+            assertTrue(audit.before().monsters().isEmpty());
+        }
+        var document = new CampaignData.Document(uuid(), snapshot);
+        byte[] file = codec.encode(document);
+        assertEquals(file.length, codec.validateFileBudget(snapshot));
+        assertTrue(file.length - baseline < steps * 3200L);
+        var proof = new CampaignResultProof();
+        proof.finish(snapshot.domains(), null);
+        assertTrue(proof.expandedBytes() - initialProof.expandedBytes() < steps * 16_384L);
+        // Leaving seals the hot tail. Re-entering and leaving again fit even without spare
+        // file bytes or JSON nodes, and simulation must not publish the speculative cut.
+        assertEquals(2 * CampaignVolumes.ROOTS - 1, snapshot.history().size());
+        CampaignHandoff.check(snapshot, commands, proof, 0, 0);
+        assertEquals(1, CampaignJournal.volumes(snapshot.history()).size());
+        var cardHistory = snapshot.domains().characters().getFirst().history();
+        assertEquals(steps + 1, cardHistory.events().size());
+        assertEquals((CampaignVolumes.ROOTS - 1) * Schema2CharacterRuntime.CLOCK_ROWS,
+                Schema2CharacterRuntime.MAX_HISTORY_CHILD_ROWS - cardHistory.remainingRows());
+        var forged = CampaignJson.read(file);
+        var delta = forged.getAsJsonObject("domains").getAsJsonArray("roots").asList().getLast()
+                .getAsJsonObject().getAsJsonObject("space");
+        delta.getAsJsonArray("beforePositions").remove(0);
+        assertEquals("INVALID_FILE", assertThrows(StorageException.class,
+                () -> codec.decode(CampaignArchiveFixture.seal(forged))).code());
+        var home = temporary.resolve("route-continued");
+        var afterWrite = new AtomicReference<Runnable>();
+        try (var service = new CampaignStorageService(home, boundary -> {
+            if (boundary == CampaignStorageService.Boundary.AFTER_CHARACTER_UPDATE) {
+                var check = afterWrite.getAndSet(null);
+                if (check != null) check.run();
+            }
+        })) {
+            service.importFile(file);
+            var opened = service.open(document.fileKey());
+            assertEquals(snapshot, service.accessSnapshot().snapshot());
+            var route = sceneHistory(service, room);
+            var openedState = service.accessSnapshot().snapshot().domains();
+            long initialLoads = CampaignJournal.pageLoads(openedState);
+            service.current();
+            assertEquals(initialLoads, CampaignJournal.pageLoads(openedState));
+            var host = opened.domain().getAsJsonArray("characters").get(0).getAsJsonObject()
+                    .getAsJsonObject("history").getAsJsonArray("events").asList().getLast().getAsJsonObject();
+            assertEquals(steps - 1, host.get("before").getAsInt());
+            assertEquals(Set.of("characterId", "rest", "version"), host.getAsJsonObject("after").keySet());
+            assertEquals(sceneSize, route.events().size());
+            assertEquals(8, opened.domain().getAsJsonArray("roots").size());
+            assertEquals(snapshot.history().size(), opened.domain().get("eventTail").getAsInt());
+            var run = service.status().runId();
+            var newer = service.historyPage(run, opened.epoch(), opened.revision(), 0, false);
+            assertEquals(100, newer.getAsJsonArray("roots").size());
+            var capacity = newer.getAsJsonObject("capacity");
+            assertEquals(1, capacity.get("volumes").getAsInt());
+            assertEquals(255, capacity.get("openRoots").getAsInt());
+            assertEquals(file.length, capacity.getAsJsonObject("fileBytes").get("used").getAsLong());
+            long replayBytes = snapshot.history().stream().mapToLong(root -> CampaignDomainCodec.encode(root).length + 1).sum();
+            assertEquals(replayBytes, capacity.getAsJsonObject("replayBytes").get("used").getAsLong());
+            assertEquals(proof.expandedBytes(), capacity.getAsJsonObject("expandedBytes").get("used").getAsLong());
+            long cursor = newer.get("olderBefore").getAsLong();
+            assertEquals(snapshot.history().size() - 99, cursor);
+            var page = service.historyPage(run, opened.epoch(), opened.revision(), cursor, false);
+            assertEquals(capacity, page.get("capacity"));
+            assertEquals(cursor - 1, page.getAsJsonArray("roots").asList().getLast().getAsJsonObject().get("sequence").getAsLong());
+            var scenePage = page.getAsJsonArray("combats").get(0).getAsJsonObject();
+            assertEquals(100, scenePage.getAsJsonArray("events").size());
+            for (var entry : scenePage.getAsJsonArray("events")) {
+                var event = entry.getAsJsonObject();
+                var resolution = event.getAsJsonObject("resolution");
+                assertFalse(resolution.getAsJsonObject("explorationMovement").has("path"));
+                assertEquals(1, event.getAsJsonObject("command").getAsJsonArray("path").size());
+                assertEquals(Set.of(first.toString()), resolution.getAsJsonObject("after").getAsJsonObject("combatants").keySet());
+            }
+            assertEquals(1, scenePage.getAsJsonObject("bases").size());
+            assertEquals(1, page.getAsJsonArray("characters").get(0).getAsJsonObject()
+                    .getAsJsonObject("history").getAsJsonObject("bases").size());
+            int visited = 100;
+            while (cursor != 0) {
+                var priorPage = service.historyPage(run, opened.epoch(), opened.revision(), cursor, false);
+                for (var root : priorPage.getAsJsonArray("roots").asList().reversed())
+                    assertEquals(snapshot.history().get(snapshot.history().size() - ++visited).operationId().toString(),
+                            root.getAsJsonObject().get("operationId").getAsString());
+                cursor = priorPage.get("olderBefore").getAsLong();
+            }
+            assertEquals(snapshot.history().size(), visited);
+            assertEquals(snapshot, service.accessSnapshot().snapshot());
+            assertStoredMovement(home, service, snapshot, room, steps);
+            assertEquals(steps, route.events().stream().filter(e -> e.resolution().explorationMovement() != null).count());
+            assertEquals(new Position(1, 2), route.events().stream().filter(e -> e.command().kind() == Kind.EXPLORATION_MOVE)
+                    .findFirst().orElseThrow().resolution().explorationMovement().path().getFirst());
+            for (UUID id : List.of(first, second)) {
+                var history = character(service, id).history();
+                assertEquals(steps, history.current().version());
+                assertEquals(steps * 6, experiencedSeconds(service, id));
+                assertEquals(steps, history.events().stream().filter(e -> e.kind().equals("COMBAT_TIME_ADVANCED")).count());
+            }
+            var destination = new Position(1, 1 + (steps + 1) % 2);
+            var stale = combatInput(service, room, Command.exploreMove(first, List.of(destination)));
+            var beforeMove = service.accessSnapshot().snapshot().domains();
+            long loads = CampaignJournal.pageLoads(beforeMove);
+            // The command and SQL cut need no cold pages. The response can then fetch recent feedback.
+            afterWrite.set(() -> assertEquals(loads, CampaignJournal.pageLoads(beforeMove)));
+            combat(service, room, Command.exploreMove(first, List.of(destination)));
+            var accepted = service.accessSnapshot();
+            assertNull(afterWrite.get());
+            assertEquals("STALE_REVISION", assertThrows(StorageException.class, () ->
+                    service.historyPage(run, opened.epoch(), opened.revision(), 0, false)).code());
+            var sealed = service.historyPage(run, accepted.epoch(), accepted.revision(), 0, true).getAsJsonObject("capacity");
+            assertEquals(2, sealed.get("volumes").getAsInt());
+            assertEquals(0, sealed.get("openRoots").getAsInt());
+            assertTrue(sealed.getAsJsonObject("fileBytes").get("used").getAsLong() < file.length);
+            assertTrue(sealed.getAsJsonObject("replayBytes").get("used").getAsLong() > replayBytes);
+            var postCut = new CampaignResultProof();
+            postCut.finish(accepted.snapshot().domains(), null);
+            assertTrue(postCut.usage().eventBytes() > proof.usage().eventBytes());
+            assertEquals(postCut.expandedBytes(), sealed.getAsJsonObject("expandedBytes").get("used").getAsLong());
+            assertTrue(sealed.getAsJsonObject("activeBytes").get("used").getAsLong()
+                    < capacity.getAsJsonObject("activeBytes").get("used").getAsLong());
+            // Browsing a distant page evicts the latest event pages. The visible feedback
+            // still belongs to this exact sealed history and must not reload those pages.
+            var feedback = service.current().domain();
+            long beforeBrowse = CampaignJournal.pageLoads(accepted.snapshot().domains());
+            service.historyPage(run, accepted.epoch(), accepted.revision(), 101, false);
+            long afterBrowse = CampaignJournal.pageLoads(accepted.snapshot().domains());
+            assertTrue(afterBrowse > beforeBrowse);
+            assertEquals(feedback, service.current().domain());
+            assertEquals(afterBrowse, CampaignJournal.pageLoads(accepted.snapshot().domains()));
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + home.resolve("runs").resolve(run).resolve("run.db"));
+                    var sql = connection.createStatement();
+                    var result = sql.executeQuery("""
+                            SELECT count(*), max(last_sequence), (SELECT count(*) FROM combat_event),
+                                   (SELECT count(*) FROM characters_runtime_event), (SELECT count(*) FROM history_runtime_root),
+                                   (SELECT count(*) FROM combat_archive) FROM history_runtime_volume
+                            """)) {
+                assertTrue(result.next());
+                assertEquals(2, result.getInt(1));
+                assertEquals(2 * CampaignVolumes.ROOTS, result.getLong(2));
+                assertEquals(0, result.getInt(3));
+                assertEquals(0, result.getInt(4));
+                assertEquals(0, result.getInt(5));
+                assertEquals(0, result.getInt(6));
+            }
+            assertEquals("STALE_COMBAT", assertThrows(StorageException.class,
+                    () -> send(service, "combat-command", stale)).code());
+            assertEquals(accepted, service.accessSnapshot());
+            snapshot = accepted.snapshot();
+        }
+        try (var service = new CampaignStorageService(home)) {
+            service.recover(service.status().residualRunIds().getFirst());
+            assertEquals(snapshot, service.accessSnapshot().snapshot());
+            leavePair(service, first, second);
+            enter(service, room, first, second);
+            combat(service, room, Command.advanceTime(second, 6));
+            assertEquals((steps + 2) * 6, experiencedSeconds(service, first));
+            var latest = service.accessSnapshot();
+            service.open(service.end(uuid(), latest.epoch(), latest.revision()).fileKey());
+            assertEquals(latest.snapshot(), service.accessSnapshot().snapshot());
+        }
+    }
+
+    private static void assertStoredMovement(Path home, CampaignStorageService service, CampaignData.Snapshot snapshot,
+            UUID scene, int steps) throws Exception {
+        var repository = new CampaignDomainRepository();
+        var expected = repository.project(snapshot.domains(), null);
+        var db = home.resolve("runs").resolve(service.status().runId()).resolve("run.db");
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + db);
+                var sql = connection.createStatement()) {
+            var readback = repository.read(connection);
+            assertEquals(snapshot.domains(), readback);
+            var input = object("combatId", scene, "combatVersion", CampaignSpaceCommands.currentBattle(readback).current().version());
+            input.add("command", CampaignDomainCodec.toJson(Command.exploreMove(
+                    CampaignSpaceCommands.currentBattle(readback).events().getLast().command().actorId(),
+                    List.of(new Position(1, 1 + (steps + 1) % 2)))));
+            var next = new CampaignDomainCommands().apply(snapshot, "combat-command",
+                    CampaignSpaceFixtures.focused(readback, input), UUID.randomUUID(), sides -> fail("Unexpected die"));
+            var candidate = repository.project(next, expected);
+            sql.execute("BEGIN IMMEDIATE");
+            try {
+                var plan = com.dndtool.persistence.storage.StorageSchemaCatalog.bundled().plan(Set.of("runtime"));
+                repository.applyChanges(connection, plan, expected, candidate);
+                repository.verify(connection, candidate);
+                assertEquals(next, repository.read(connection));
+            } finally {
+                sql.execute("ROLLBACK");
+            }
+            repository.verify(connection, expected);
+            var event = readback.combats().stream().filter(h -> h.current().combatId().equals(scene))
+                    .findFirst().orElseThrow().events().getLast();
+            var change = event.resolution().healthChanges().getFirst();
+            var events = readback.characters().stream().filter(c -> c.id().equals(change.characterId()))
+                    .findFirst().orElseThrow().history().events();
+            assertSame(events.get(steps - 1).after(), change.before());
+            assertSame(events.get(steps).after(), change.after());
+            var row = CampaignJson.read(CampaignEventDocument.encode(event));
+            var outcome = row.getAsJsonObject("resolution");
+            assertFalse(outcome.getAsJsonObject("explorationMovement").has("path"));
+            assertEquals(1, outcome.getAsJsonObject("after").getAsJsonObject("combatants").size());
+            assertSame(event.before().combatants().stream().filter(actor -> !actor.characterId().equals(event.command().actorId()))
+                    .findFirst().orElseThrow(), event.after().combatants().stream().filter(actor ->
+                    !actor.characterId().equals(event.command().actorId())).findFirst().orElseThrow());
+            assertEquals(10, Schema2CombatHistory.eventFactCount(event));
+            var ref = outcome.getAsJsonArray("healthChanges").get(0).getAsJsonObject();
+            assertEquals(Set.of("characterId", "version"), ref.getAsJsonObject("after").keySet());
+            var other = readback.characters().stream().map(c -> c.id()).filter(id -> !id.equals(change.characterId()))
+                    .findFirst().orElseThrow();
+            for (var mutation : List.of(
+                    "DELETE FROM history_runtime_volume",
+                    "UPDATE history_runtime_head SET event_tail=event_tail+1",
+                    "UPDATE history_runtime_volume SET last_sequence=last_sequence-1",
+                    "UPDATE history_runtime_volume SET document=document||char(10)",
+                    "UPDATE history_runtime_volume SET document=json_set(document,'$.checkpoint',lower(hex(zeroblob(32))))",
+                    "UPDATE characters_runtime_event SET document=json_set(document,'$.before','0') WHERE version=" + steps,
+                    "UPDATE combat_event SET document=json_set(document,'$.resolution.healthChanges[0].after.characterId','"
+                            + other + "') WHERE version=" + event.after().version(),
+                    "UPDATE combat_event SET document=json_set(document,'$.resolution.healthChanges[0].after.version','1')"
+                            + " WHERE version=" + event.after().version())) {
+                sql.execute("BEGIN IMMEDIATE");
+                try {
+                    assertTrue(sql.executeUpdate(mutation) > 0);
+                    assertThrows(SQLException.class, () -> repository.read(connection), mutation);
+                    assertEquals("STORAGE_INTEGRITY", assertThrows(StorageException.class,
+                            () -> repository.verify(connection, expected)).code());
+                } finally {
+                    sql.execute("ROLLBACK");
+                }
+            }
+        }
+    }
+
+    @Test void splitHistoriesRejectMissingReorderedAndCrossOwnerRowsOnHotAndColdReads() throws Exception {
+        Path home = temporary.resolve("scene-rows");
+        try (var service = new CampaignStorageService(home)) {
+            CampaignRuleFixtures.create(service, "场景核对");
+            UUID world = node(service, "港口");
+            focus(service, Ref.world(world));
+            UUID firstScene = scene(service, world, "栈桥", "RULES");
+            scene(service, world, "栈桥", "RULES");
+            UUID first = fighter(service, "甲"), second = fighter(service, "乙");
+            place(service, first, world);
+            place(service, second, world);
+            enter(service, firstScene, first, second);
+            leavePair(service, first, second);
+            equipSword(service, first);
+            var expected = state(service);
+            var repository = new CampaignDomainRepository();
+            var projection = repository.project(expected, null);
+            Path database = home.resolve("runs").resolve(service.status().runId()).resolve("run.db");
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                    var sql = connection.createStatement()) {
+                assertEquals(expected, repository.read(connection));
+                sql.execute("PRAGMA foreign_keys=ON");
+                for (var mutation : List.of(
+                        "DELETE FROM characters_runtime_event WHERE version=1",
+                        "UPDATE characters_runtime_event SET version=3 WHERE version=2",
+                        "UPDATE characters_runtime_event SET operation_id=X'00000000000040008000000000000001' WHERE version=1",
+                        "UPDATE characters_runtime_event SET document=(SELECT document FROM characters_runtime_event WHERE version=2) WHERE version=1",
+                        "UPDATE characters_runtime_event SET character_id=(SELECT character_id FROM characters_runtime_character WHERE version=0) WHERE version=2",
+                        "UPDATE characters_runtime_character SET version=1 WHERE version=2",
+                        "DELETE FROM combat_event WHERE version=1",
+                        "UPDATE combat_event SET version=3 WHERE version=2",
+                        "UPDATE combat_event SET operation_id=X'00000000000040008000000000000001' WHERE version=1",
+                        "UPDATE combat_event SET document=(SELECT document FROM combat_event WHERE version=2) WHERE version=1",
+                        "UPDATE combat_event SET combat_id=(SELECT combat_id FROM combat_scene WHERE version=0) WHERE version=2",
+                        "UPDATE combat_scene SET version=1 WHERE version=2",
+                        "UPDATE combat_scene SET document=(SELECT document FROM combat_scene WHERE version=0) WHERE version=2")) {
+                    sql.execute("BEGIN IMMEDIATE");
+                    try {
+                        assertEquals(1, sql.executeUpdate(mutation), mutation);
+                        assertThrows(SQLException.class, () -> repository.read(connection), mutation);
+                        assertEquals("STORAGE_INTEGRITY", assertThrows(StorageException.class,
+                                () -> repository.verify(connection, projection), mutation).code());
+                    } finally {
+                        sql.execute("ROLLBACK");
+                    }
+                }
+                assertThrows(SQLException.class, () -> sql.execute(
+                        "UPDATE combat_event SET operation_id=(SELECT operation_id FROM combat_event WHERE version=2) WHERE version=1"));
+                assertThrows(SQLException.class, () -> sql.execute(
+                        "UPDATE characters_runtime_event SET operation_id=(SELECT operation_id FROM characters_runtime_event WHERE version=2) WHERE version=1"));
+                assertEquals(expected, repository.read(connection));
+            }
+            assertEquals(expected, state(service));
         }
     }
 
@@ -354,7 +957,7 @@ class CampaignSpacesIntegrationTest {
             var original = service.current();
             String key = service.end(uuid(), original.epoch(), original.revision()).fileKey();
             byte[] complete = Files.readAllBytes(service.savedFile(key));
-            assertEquals(3, CampaignJson.read(complete).get("formatVersion").getAsInt());
+            assertEquals(5, CampaignJson.read(complete).get("formatVersion").getAsInt());
             assertPortableOperationOwnership(complete, key, original, advance, sceneA, retainedChild);
         }
     }
@@ -372,7 +975,7 @@ class CampaignSpacesIntegrationTest {
             fileRoots(conflict).asList().getLast().getAsJsonObject().addProperty("operationId", retainedChild.toString());
             assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> target.importFile(resign(conflict))).code());
 
-            JsonObject orphan = CampaignJson.read(complete);
+            JsonObject orphan = CampaignArchiveFixture.expand(complete);
             var rootChildren = fileRoot(orphan, advance).getAsJsonArray("characterOperations");
             var sceneEvents = orphan.getAsJsonObject("domains").getAsJsonArray("combats").asList().stream()
                     .map(JsonElement::getAsJsonObject)
@@ -429,10 +1032,7 @@ class CampaignSpacesIntegrationTest {
     }
 
     private static byte[] resign(JsonObject file) {
-        var integrity = file.remove("integrity").getAsJsonObject();
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
-        return CampaignJson.canonical(file);
+        return CampaignArchiveFixture.seal(file);
     }
 
     private static UUID node(CampaignStorageService service, String name) {

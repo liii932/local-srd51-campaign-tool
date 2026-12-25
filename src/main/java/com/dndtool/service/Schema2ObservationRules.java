@@ -17,6 +17,7 @@ public final class Schema2ObservationRules {
     private Schema2ObservationRules() { }
 
     private static final int MAX_CELLS = 128;
+    static final int MAX_CHECKS = 128;
     private static final Comparator<UUID> UUID_ORDER = Schema2CombatHistory.UUID_ORDER;
     private static final Comparator<Position> POSITION_ORDER = Comparator.comparingInt(Position::x).thenComparingInt(Position::y);
     private static final Comparator<PairKey> PAIR_ORDER = Comparator.comparing(PairKey::observer, UUID_ORDER)
@@ -273,7 +274,7 @@ public final class Schema2ObservationRules {
         if (paysBonusAction(kind)) {
             if (actor.bonusActionsRemaining() == 0) throw invalid("S2_COMBAT_BONUS_ACTION_UNAVAILABLE");
         } else if (!actor.actionAvailable()) throw invalid("S2_COMBAT_ACTION_UNAVAILABLE");
-        if (battle.observation().checks().size() >= Schema2CombatHistory.MAX_EVENTS) throw invalid("S2_OBSERVATION_LIMIT");
+        if (battle.observation().checks().size() >= MAX_CHECKS) throw invalid("S2_OBSERVATION_LIMIT");
         if (kind == Kind.NIMBLE_DISENGAGE) return new Plan(null, nimbleSource, List.of());
         boolean hide = hiding(kind);
         if (hide && !hideAvailable(battle, id)) throw invalid("S2_HIDE_UNAVAILABLE");
@@ -380,7 +381,7 @@ public final class Schema2ObservationRules {
     static void validate(Battle battle) {
         ObservationState state = battle.observation();
         require(state.cells().size() <= MAX_CELLS && state.pairs().size() <= battle.combatants().size() * (battle.combatants().size() - 1)
-                && state.checks().size() <= Schema2CombatHistory.MAX_EVENTS);
+                && state.checks().size() <= MAX_CHECKS);
         Position previousCell = null;
         for (ObservationCellInput cell : state.cells()) {
             Position at = cell.position();

@@ -65,7 +65,7 @@ public final class Schema2CharacterHealthRules {
     public Resolution applyHealing(State before, int amount) {
         validateState(before);
         if (before.health().dead()) throw invalid("S2_HEALTH_DEAD");
-        if (before.rest().active()!=null || before.version()>=Schema2CharacterRuntime.MAX_EVENTS-1) throw invalid("S2_HEALTH_COMMAND");
+        if (before.rest().active()!=null || !Schema2CharacterRuntime.versionFits(before.version(), 1)) throw invalid("S2_HEALTH_COMMAND");
         var healing=heal(before.hitPoints(),before.maximumHitPoints(),amount);
         HealthState next=healing.applied()>0?living(before.health().temporaryHitPoints()):before.health();
         State after=copy(before,healing.after(),next,before.rest(),before.version()+1); validateState(after);
@@ -85,7 +85,7 @@ public final class Schema2CharacterHealthRules {
         validateState(before);
         if (before.health().dead()) throw invalid("S2_HEALTH_DEAD");
         if (before.rest().active() != null) throw invalid("S2_HEALTH_REST_ACTIVE");
-        if (before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1) throw invalid("S2_HEALTH_COMMAND");
+        if (!Schema2CharacterRuntime.versionFits(before.version(), 1)) throw invalid("S2_HEALTH_COMMAND");
     }
 
     public State verifyDamage(State before, int amount, boolean critical, DamageResolution saved) {
@@ -102,6 +102,10 @@ public final class Schema2CharacterHealthRules {
         }
         public State capacityState() { return capacityState; }
         public boolean deathSave() { return effect == null; }
+        VitalEffectKind effectKind() {
+            if (deathSave()) throw new IllegalStateException("Death saves have no direct effect");
+            return effect.kind();
+        }
         public int diceCount() { return effect == null ? 0 : effect.diceCount(); }
         public int diceSides() { return effect == null ? 0 : effect.diceSides(); }
         public boolean needsRecoveryD4(Integer deathD20) {
@@ -115,7 +119,7 @@ public final class Schema2CharacterHealthRules {
     public PreparedHealth prepare(ProductionSchema2Projection material, State before, Command command) {
         growth.validateState(material, before); rests.validateState(material, before); validateState(before);
         Schema2CharacterEquipmentRules.requireCompleteScope(material, before, "S2_HEALTH_GROWTH_SCOPE");
-        if (!handles(command) || before.version() >= Schema2CharacterRuntime.MAX_EVENTS - 1) throw invalid("S2_HEALTH_COMMAND");
+        if (!handles(command) || !Schema2CharacterRuntime.versionFits(before.version(), 1)) throw invalid("S2_HEALTH_COMMAND");
         if (before.health().dead()) throw invalid("S2_HEALTH_DEAD");
         if (before.rest().active() != null) throw invalid("S2_HEALTH_REST_ACTIVE");
         Schema2FeatureSupport.requireSupportedFeatures(material, before, "S2_HEALTH_EFFECT_UNSUPPORTED");

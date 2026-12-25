@@ -90,7 +90,7 @@ async function exercise(browser) {
   const opened = await click('open', '#storage-open button[type=submit]');
   assert.equal(opened.storage.sourceFileKey, a.fileKey);
   assert.equal(opened.storage.sourceEventTail, a.eventTail);
-  assert.equal(opened.campaign.history.length, a.eventTail);
+  assert.equal(opened.campaign.domain.eventTail, a.eventTail);
   assert.match(await page.locator('#storage-source-file').innerText(), new RegExp(`打开来源.*${shortKey(a.fileKey)}.*${a.eventTail} 条记录`));
   assert.equal(await page.locator('#storage-last-download').isVisible(), false);
   assert.equal(await page.locator('#storage-last-download').getAttribute('href'), null);

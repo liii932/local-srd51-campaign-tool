@@ -94,7 +94,7 @@ python3 rule-packages/srd51-runtime/build-bundles.py --check
 ```bash
 candidates="$(mktemp -d)"
 python3 rule-packages/srd51-runtime/build-bundles.py --output-dir "$candidates" dm-runtime-check-variant
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.20.0.war \
   --module @srd51-runtime --module @srd51-characters --module @srd51-magic \
   --module "$candidates/dm-runtime-check-variant.zip" --case fixed-damage --case skill-check \
   rule-packages/srd51-runtime/scenarios/check-variant.json
@@ -257,7 +257,7 @@ Python、Node.js、Playwright/Chromium 等工具版本。固定干净的 Maven �
    源的一致性及 DRAFT 作者向量。以下为 Bash 示例，Windows 使用对应候选路径及本机 Python。
 
    ```bash
-   war=target/dnd-tool-se-0.19.0.war
+   war=target/dnd-tool-se-0.20.0.war
    scenarios=rule-packages/srd51-runtime/scenarios
    python3 rule-packages/srd51-runtime/build-bundles.py --check
    python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" "$scenarios/standard.json"
@@ -418,7 +418,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 生产代码或打包资源变化后，从候选对应源码的根目录运行。使用 Python 3.11+ 和环境中的 JDK 21+（`java`、`javac`、`jdeps`）。
 
 ```bash
-python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.19.0.war
+python3 -B tools/storage/audit-war.py target/dnd-tool-se-0.20.0.war
 ```
 
 保存命令、退出码及 JSON 输出，记录字节数、SHA-256、全部 ZIP 条目数、应用类和嵌套 JAR 数。
@@ -813,7 +813,7 @@ mvn '-Dtest=CampaignAmbushHandoffIntegrationTest,CampaignCombatHandoffIntegratio
 mvn '-Dtest=PlayerProjectionAndCandidatesTest,PlayerParticipationAcceptanceTest#readyAttackRequiresCurrentSharingOfBothTriggerAndTarget+readySpellDropsTheReleaseWhenItsCharacterTargetIsUnshared+anUnsharedNpcCannotBeTargetedByAPlayerOpportunityAttack+allAudienceIncludesLaterApprovedMembersAndPreviouslyAuthorizedLogsUntilWithdrawal' test
 mvn '-Dtest=CampaignSpacesIntegrationTest,CampaignMonsterSpaceIntegrationTest,CampaignJourneyIntegrationTest,CampaignPassiveCheckIntegrationTest,PlayerGatewayServiceTest#proposalCanLinkOneLaterOwnedCheckAndKeepItsResultWhenTheFileReopens,PlayerParticipationAcceptanceTest#preplacedFutureScenesStayPrivateThroughTravelAndPortableReopen+departureObservationsAndRetellingsRespectEachMomentAndSave' test
 mvn -DskipTests package
-war=target/dnd-tool-se-0.19.0.war
+war=target/dnd-tool-se-0.20.0.war
 python3 -B tools/storage/audit-war.py "$war"
 python3 -B tools/rule-packages/verify-module-scenario.py --war "$war" \
   --case surprise-initiative --case observer-hiding --case melee-knockout \
@@ -841,7 +841,7 @@ node tools/storage/browser-journey.cjs --fresh-root "$store" --pack docs/example
 
 ```bash
 mvn -DskipTests package
-war=target/dnd-tool-se-0.19.0.war
+war=target/dnd-tool-se-0.20.0.war
 python3 -B tools/storage/audit-war.py "$war"
 python3 -B rule-packages/srd51-runtime/scenarios/verify-four-player-combat.py --war "$war"
 mvn '-Dtest=CampaignParticipationIntegrationTest,CampaignCombatHandoffIntegrationTest,CampaignChannelDivinityIntegrationTest,CampaignSculptSpellsIntegrationTest,CampaignRogueCombatIntegrationTest,Schema2CompositionRejectionTest,CampaignRuleBindingIntegrationTest#variantRejectsBadUnselectedBranchAndStaleVersionsThenRecoversOneCommit+standardOpenRejectsDifferentOriginalsAndForgedProjectionEvenUnderTheSameModuleVersions' test
@@ -954,7 +954,7 @@ node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable
 
 ```bash
 mvn '-Dtest=CampaignSculptSpellsIntegrationTest,CampaignImprovedCriticalIntegrationTest,Schema2KnownCantripCombatTest,Schema2ReactionSpellRulesTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.20.0.war \
   --case wizard-evocation --case wizard-sculpt-spells --case wizard-shield-reaction \
   --case burning-hands --case known-combat-cantrips rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/wizard-store --sculpt-spells
@@ -1010,7 +1010,7 @@ WAR 须额外包含玩家与主持参与界面、局部 QR 编码器、玩家边
 
 ```bash
 mvn '-Dtest=CampaignChannelDivinityIntegrationTest,Schema2TurnUndeadRulesTest,Schema2SpellSaveDamageRequestDigestTest' test
-python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.19.0.war \
+python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-se-0.20.0.war \
   --case cleric-preserve-life --case cleric-turn-undead rule-packages/srd51-runtime/scenarios/standard.json
 node tools/storage/browser-player-monsters.cjs --fresh-root /absolute/disposable/cleric-store --channel-divinity
 ```

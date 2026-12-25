@@ -19,8 +19,6 @@ public final class CampaignData {
     }
 
     static Snapshot validate(Snapshot snapshot, Snapshot verifiedBase) {
-        CampaignJson.uuid(snapshot.campaignId());
-        CampaignJson.name(snapshot.name());
         return CampaignDomainValidation.validate(snapshot, verifiedBase);
     }
 }

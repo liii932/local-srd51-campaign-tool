@@ -82,15 +82,16 @@ public final class PlayerGatewayService {
             }
             session.reads.take(now());
             String newToken = null, device = null;
+            AccessSnapshot authorized = null;
             if (session.status.equals("APPROVED_READY")) {
                 session.status="APPROVED";
-                try { authorize(session, false); } catch(RuntimeException invalid) { session.status="APPROVED_READY";throw invalid; }
+                try { authorized = authorize(session, false); } catch(RuntimeException invalid) { session.status="APPROVED_READY";throw invalid; }
                 sessions.remove(session.token);
                 session.token = token(); session.csrf = token(); session.status = "APPROVED";
                 sessions.put(session.token, session); newToken = session.token;
                 device = session.deviceToken; session.deviceToken = null;
             }
-            JsonObject body = envelope(session, connection);
+            JsonObject body = envelope(session, connection, authorized);
             if (newToken == null && (credential == null || !session.token.equals(credential))) newToken = session.token;
             return new Reply(body, newToken, device);
         });
@@ -103,7 +104,6 @@ public final class PlayerGatewayService {
             if(Set.of("join","resume").contains(action))session.identityAttempts.take(now());
             if (action.equals("receipt") || action.equals("receipt-close")) session.receipts.take(now());
             if (!same(session.csrf, csrf)) throw denied(403, "PLAYER_CSRF_REQUIRED");
-            String device = null;
             switch (action) {
                 case "join" -> {
                     fields(input, "invitation", "nickname");
@@ -125,12 +125,12 @@ public final class PlayerGatewayService {
                     session.status = "APPROVED"; session.csrf = token();
                     sessions.remove(session.token); session.token = token(); sessions.put(session.token, session);
                     // Restoring identity never assigns the active write connection.
-                    return new Reply(envelope(session, null), session.token, null);
+                    return new Reply(envelope(session, null, access), session.token, null);
                 }
                 case "takeover" -> {
-                    fields(input); authorize(session, true);
+                    fields(input); AccessSnapshot access = authorize(session, true);
                     String writer = token(); writers.put(session.member, new Writer(session.token,writer));
-                    JsonObject body = envelope(session, writer); body.addProperty("connectionId", writer);
+                    JsonObject body = envelope(session, writer, access); body.addProperty("connectionId", writer);
                     return new Reply(body, null, null);
                 }
                 case "command" -> {
@@ -166,7 +166,7 @@ public final class PlayerGatewayService {
                         if (Set.of("COMMIT_UNKNOWN", "RUN_BLOCKED").contains(rejected.code())) throw denied(503, "PLAYER_RESULT_UNVERIFIED");
                         throw denied(409, "PLAYER_COMMAND_REJECTED");
                     }
-                    return receipt(session, attempt, writer);
+                    return receipt(session, writer, requestId, candidateId, precondition, null);
                 }
                 case "receipt", "receipt-close" -> {
                     return checkReceipt(session, connection, input, action.equals("receipt-close"));
@@ -185,10 +185,11 @@ public final class PlayerGatewayService {
                     }
                     proposals.add(new Proposal(UUID.randomUUID(), session.member, character, message,
                             access.snapshot().history().size(), control.version(), "WAITING_DM", null));
+                    return new Reply(envelope(session, connection, access), null, null);
                 }
                 default -> throw denied(404, "PLAYER_REQUEST_DENIED");
             }
-            return new Reply(envelope(session, connection), null, device);
+            return new Reply(envelope(session, connection, null), null, null);
         });
     }
 
@@ -277,26 +278,36 @@ public final class PlayerGatewayService {
     private Reply checkReceipt(Session session, String connection, JsonObject input, boolean close) {
         if (close) fields(input, "requestId", "candidateId", "precondition", "receiptKey");
         else fields(input, "requestId", "candidateId", "precondition");
-        AccessSnapshot access = authorize(session, false);
-        String requestId = uuid(input, "requestId"), candidateId = text(input, "candidateId"), precondition = text(input, "precondition");
-        if (close && !same(receiptKey(session, candidateId, precondition), text(input, "receiptKey"))) return unverified(session, connection);
+        return receipt(session, connection, uuid(input, "requestId"), text(input, "candidateId"),
+                text(input, "precondition"), close ? text(input, "receiptKey") : null);
+    }
+
+    private Reply receipt(Session session, String connection, String requestId, String candidateId,
+            String precondition, String closeKey) {
+        if (!"ACTIVE".equals(storage.status().state())) throw denied(409, "PLAYER_RUN_UNAVAILABLE");
+        var read = storage.readReceipt(requestId, run, current -> authorizeCurrent(session, false, current));
+        AccessSnapshot access = read.access();
+        if (closeKey != null && !same(receiptKey(session, candidateId, precondition), closeKey))
+            return unverified(session, connection, access);
         for (JsonElement element : array(access.localControl(), "attempts")) {
             JsonObject attempt = element.getAsJsonObject();
             if (!text(attempt, "requestId").equals(requestId)) continue;
             if (!text(attempt, "bindingId").equals(session.bindingId)
                     || !same(text(attempt, "candidateId"), candidateId) || !same(text(attempt, "precondition"), precondition))
-                return unverified(session, connection);
+                return unverified(session, connection, access);
             try {
-                var found = exactReceipt(session, attempt);
+                UUID character = UUID.fromString(text(attempt, "characterId"));
+                var found = read.match(Long.parseLong(text(attempt, "revision")), text(attempt, "action"),
+                        attempt.getAsJsonObject("input"), Actor.player(session.member, character));
                 if (found.isPresent()) return accepted(session, access, found.get(), requestId, connection);
             } catch (StorageException unavailable) {
-                if (unavailable.code().equals("IDEMPOTENCY_CONFLICT")) return unverified(session, connection);
+                if (unavailable.code().equals("IDEMPOTENCY_CONFLICT")) return unverified(session, connection, access);
                 throw unavailable;
             }
             break;
         }
-        if (!close || access.snapshot().domains().roots().stream().anyMatch(root -> root.operationId().toString().equals(requestId)))
-            return unverified(session, connection);
+        if (closeKey == null || CampaignJournal.headers(access.snapshot().history()).stream().anyMatch(root -> root.operationId().toString().equals(requestId)))
+            return unverified(session, connection, access);
         // The healthy run has no acceptance for this attempt. The storage monitor also
         // serializes command delivery. Invalidate the original view before confirming absence.
         for (Session original : sessions.values()) {
@@ -306,7 +317,7 @@ public final class PlayerGatewayService {
         JsonObject result = new JsonObject();
         result.addProperty("state", "NOT_EXECUTED");
         result.addProperty("requestId", requestId);
-        return receiptReply(session, connection, result);
+        return receiptReply(session, connection, result, access);
     }
 
     private static void invalidateCandidates(Session session) {
@@ -314,32 +325,20 @@ public final class PlayerGatewayService {
         session.candidates = Map.of();
     }
 
-    private Optional<CampaignDomainData.Root> exactReceipt(Session session, JsonObject attempt) {
-        UUID character = UUID.fromString(text(attempt, "characterId"));
-        return storage.exactDomainReceipt(text(attempt, "requestId"), run, Long.parseLong(text(attempt, "revision")), text(attempt, "action"),
-                attempt.getAsJsonObject("input"), Actor.player(session.member, character), next -> authorize(session, false));
-    }
-
-    private Reply receipt(Session session, JsonObject attempt, String connection) {
-        AccessSnapshot current = authorize(session, false);
-        var found = exactReceipt(session, attempt);
-        return found.isPresent() ? accepted(session, current, found.get(), text(attempt, "requestId"), connection) : unverified(session, connection);
-    }
-
     private Reply accepted(Session session, AccessSnapshot current, CampaignDomainData.Root root, String requestId, String connection) {
         JsonObject result = PlayerCampaignProjection.receipt(current, session.member, root);
         result.addProperty("requestId", requestId);
-        return receiptReply(session, connection, result);
+        return receiptReply(session, connection, result, current);
     }
 
-    private Reply unverified(Session session, String connection) {
+    private Reply unverified(Session session, String connection, AccessSnapshot access) {
         JsonObject result = new JsonObject();
         result.addProperty("state", "UNVERIFIED");
-        return receiptReply(session, connection, result);
+        return receiptReply(session, connection, result, access);
     }
 
-    private Reply receiptReply(Session session, String connection, JsonObject result) {
-        JsonObject body = envelope(session, connection);
+    private Reply receiptReply(Session session, String connection, JsonObject result, AccessSnapshot access) {
+        JsonObject body = envelope(session, connection, access);
         body.add("receipt", result);
         return new Reply(body, null, null);
     }
@@ -356,12 +355,12 @@ public final class PlayerGatewayService {
         }
     }
 
-    private JsonObject envelope(Session session, String connection) {
+    private JsonObject envelope(Session session, String connection, AccessSnapshot authorizedView) {
         JsonObject body = new JsonObject(), identity = new JsonObject(); body.addProperty("status", "OK");
         identity.addProperty("status", session.status); identity.addProperty("csrf", session.csrf);
         if (session.nickname != null) identity.addProperty("displayName", session.nickname);
         if (session.status.equals("APPROVED")) {
-            AccessSnapshot access = authorize(session, false);
+            AccessSnapshot access = authorizedView == null ? authorize(session, false) : authorizedView;
             identity.addProperty("playerKey", session.member.toString());
             Writer writer = writers.get(session.member);
             identity.addProperty("writeEnabled", opened && !paused(access.localControl()) && writer != null && same(writer.sessionToken(),session.token) && same(writer.connection(),connection));
@@ -533,7 +532,7 @@ public final class PlayerGatewayService {
         String reason = CampaignManualData.text(text(input, "reason"), 1, 500);
         String domainAction = linking ? CampaignAdjudicationCommands.LINK : CampaignAdjudicationCommands.EXECUTE;
         var state = access.snapshot().domains();
-        var prior = state.roots().stream().filter(root -> root.operationId().equals(operationId)).findFirst().orElse(null);
+        var prior = CampaignJournal.newestRoots(state.roots(), h -> h.operationId().equals(operationId)).findFirst().orElse(null);
         if (prior != null) {
             // The history loaded from a file precedes revision zero of the current run.
             long originalRevision = access.revision() - (state.roots().size() - prior.sequence()) - 1;
@@ -704,7 +703,7 @@ public final class PlayerGatewayService {
         return row;
     }
     private void validateCurrent(Session session, String writer, String precondition, AccessSnapshot current) {
-        authorize(session, true); requireWriter(session, writer);
+        authorizeCurrent(session, true, current); requireWriter(session, writer);
         if (!same(session.precondition, precondition) || session.candidateRevision != current.revision()) throw denied(409, "PLAYER_VIEW_EXPIRED");
     }
     private static void requireCandidateFocus(AccessSnapshot current, PlayerCandidateFactory.Candidate candidate) {
@@ -720,7 +719,16 @@ public final class PlayerGatewayService {
     }
     private AccessSnapshot authorize(Session session, boolean writing) {
         AccessSnapshot access = access();
-        if (session.member == null || !run.equals(session.run) || session.epoch != epoch || !session.status.equals("APPROVED")) throw denied(401, "PLAYER_SESSION_EXPIRED");
+        requireAuthorization(session, writing, access);
+        return access;
+    }
+    private void authorizeCurrent(Session session, boolean writing, AccessSnapshot current) {
+        validateLocal(current);
+        requireAuthorization(session, writing, current);
+    }
+    private void requireAuthorization(Session session, boolean writing, AccessSnapshot access) {
+        if (session.member == null || !run.equals(session.run) || session.epoch != epoch || !session.status.equals("APPROVED")
+                || !run.equals(access.runId()) || epoch != access.epoch()) throw denied(401, "PLAYER_SESSION_EXPIRED");
         requireMember(access, session.member);
         boolean binding = false;
         for (JsonElement e : array(access.localControl(), "bindings")) if (text(e.getAsJsonObject(), "id").equals(session.bindingId) && text(e.getAsJsonObject(),"memberId").equals(session.member.toString()) && Long.parseLong(text(e.getAsJsonObject(), "expires")) > now()) {
@@ -728,7 +736,6 @@ public final class PlayerGatewayService {
         }
         if (!binding) throw denied(401, "PLAYER_SESSION_EXPIRED");
         if (writing && (!opened || paused(access.localControl()))) throw denied(409, "PLAYER_OPERATIONS_PAUSED");
-        return access;
     }
     private static void requireMember(AccessSnapshot access, UUID member) {
         if (access.snapshot().domains() == null || access.snapshot().domains().participation().members().stream().noneMatch(m -> m.id().equals(member) && m.active())) throw denied(403, "PLAYER_MEMBERSHIP_REVOKED");

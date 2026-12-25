@@ -1,7 +1,14 @@
 package com.dndtool.service.storage;
 
 import com.dndtool.module.composition.ProductionSchema2Projection.StoredMember;
+import com.dndtool.module.composition.ProductionSchema2Projection;
+import com.dndtool.module.composition.Schema2RulesBinding;
+import com.dndtool.service.Schema2CharacterCheckRules;
+import com.dndtool.service.Schema2CharacterRequest;
+import com.dndtool.service.Schema2InitialCharacterPlanService.InitialPlan;
 import com.dndtool.module.composition.ProductionRuleArtifact;
+import com.dndtool.service.CampaignDomainEngine;
+import com.dndtool.service.Schema2CharacterRuntime;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import java.io.IOException;
@@ -21,6 +28,37 @@ public final class CampaignRuleFixtures {
     private static final CampaignRuleContext RULES = CampaignDomainData.Material.of(BundledCampaignRules.projection()).restore();
     private CampaignRuleFixtures() { }
     public static CampaignRuleContext rules() { return RULES; }
+
+    /** Fill a real card up to a specified number of clocks and checks. */
+    static CampaignDomainData.State fillChecks(CampaignDomainData.State state, UUID id,
+            Schema2CharacterRuntime.Command command, int clocks, int checks) {
+        var card = state.characters().stream().filter(character -> id.equals(character.id())).findFirst().orElseThrow();
+        var material = state.material().restore().projection();
+        var history = fillCheckHistory(material, card.initial(), card.history(), command,
+                clocks * Schema2CharacterRuntime.CLOCK_ROWS + checks * 2L);
+        var characters = CampaignSpaceCommands.merge(state.characters(), List.of(new CampaignDomainEngine.CharacterRecord(
+                card.name(), card.kind(), card.initial(), history)));
+        return new CampaignDomainData.State(state.material(), characters, state.combats(), state.nodes(), state.positions(),
+                state.items(), state.roots(), state.manual(), state.participation(), state.space());
+    }
+
+    /** Build the prefix linearly. The operation under test still verifies each request and result. */
+    public static Schema2CharacterRuntime.History fillCheckHistory(ProductionSchema2Projection material, InitialPlan plan,
+            Schema2CharacterRuntime.History history, Schema2CharacterRuntime.Command command, long reserve) {
+        var events = new ArrayList<>(history.events());
+        var rules = new Schema2CharacterCheckRules();
+        var binding = Schema2RulesBinding.from(material);
+        var state = history.current();
+        for (long left = history.remainingRows(); left >= reserve + 2; left -= 2) {
+            var prepared = rules.prepare(material, plan, state, command);
+            var request = new Schema2CharacterRequest(UUID.randomUUID(), state.identity(), state.campaignId(),
+                    state.characterId(), state.preparationOperationId(), binding, state.version(), command, Map.of());
+            events.add(new Schema2CharacterRuntime.Event(request.operationId(), request.digest(), command, null,
+                    state, prepared.capacityState(), rules.resolve(prepared, 10, null)));
+            state = prepared.capacityState();
+        }
+        return new Schema2CharacterRuntime.History(state, events);
+    }
     static JsonObject chooseTemplateStyle(CampaignRuleContext rules, String classKey, JsonObject input) {
         var style = rules.initialChoices(classKey).fightingStyle();
         if (style != null) input.addProperty("fightingStyleKey", style.ruleKey());

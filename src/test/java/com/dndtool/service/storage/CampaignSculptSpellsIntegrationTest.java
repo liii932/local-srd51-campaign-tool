@@ -105,7 +105,7 @@ class CampaignSculptSpellsIntegrationTest {
             assertEquals(rolled.snapshot(), new CampaignCodec().decode(Files.readAllBytes(game.service.savedFile(save))).snapshot());
             String ended = game.end();
             byte[] file = Files.readAllBytes(game.service.savedFile(ended));
-            var forged = CampaignJson.read(file);
+            var forged = CampaignArchiveFixture.expand(file);
             var battle = forged.getAsJsonObject("domains").getAsJsonArray("combats").asList().getLast().getAsJsonObject();
             var event = battle.getAsJsonArray("events").asList().getLast().getAsJsonObject();
             for (var state : List.of(battle.getAsJsonObject("current"), event.getAsJsonObject("resolution").getAsJsonObject("after"))) {

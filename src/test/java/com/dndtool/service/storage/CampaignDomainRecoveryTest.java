@@ -65,7 +65,7 @@ class CampaignDomainRecoveryTest {
             var input = character();
             input.addProperty("name", "改写过去");
             var empty = new CampaignData.Snapshot(original.campaignId(), original.name(), State.initial(state.material().restore().projection()));
-            var changed = new CampaignDomainCommands().apply(empty, first.kind(), input, first.operationId(), first.intent(),
+            var changed = new CampaignDomainCommands().apply(empty, first.kind(), input, first.operationId(),
                     sides -> { throw new AssertionError("Character creation requested a die"); });
             assertDoesNotThrow(() -> CampaignData.validate(new CampaignData.Snapshot(original.campaignId(), original.name(), changed)));
             sql.execute("PRAGMA foreign_keys=ON"); sql.execute("BEGIN IMMEDIATE"); new CampaignDomainRepository().write(connection, changed); sql.execute("COMMIT");
@@ -94,14 +94,12 @@ class CampaignDomainRecoveryTest {
         }
 
         Path path = root.resolve("saves").resolve(checkpoint + ".json");
-        JsonObject file = CampaignJson.read(Files.readAllBytes(path));
+        JsonObject file = CampaignArchiveFixture.expand(Files.readAllBytes(path));
         var fields = file.getAsJsonObject("domains").getAsJsonObject("manual").getAsJsonArray("characters")
                 .get(0).getAsJsonObject().getAsJsonObject("current").getAsJsonArray("fields");
         fields.asList().stream().filter(field -> field.getAsJsonArray().get(0).getAsString().equals("hp.current"))
                 .findFirst().orElseThrow().getAsJsonArray().set(1, new JsonPrimitive("9"));
-        JsonObject integrity = file.remove("integrity").getAsJsonObject();
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
+        CampaignArchiveFixture.seal(file);
         byte[] forged = CampaignJson.canonical(file);
         Files.write(path, forged);
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + root.resolve("runs").resolve(run).resolve("run.db"));

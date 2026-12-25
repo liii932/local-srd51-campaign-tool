@@ -16,6 +16,7 @@ public final class CampaignRepository {
                                  long sequence, String subjectId) { }
     public record SaveReceipt(String requestId, String intent, String fileKey, long revision, String rawDigest,
                               long byteSize, String purpose, boolean accepted) { }
+    public record SnapshotRead(Snapshot snapshot, List<SaveReceipt> saves, CampaignDomainRepository.Projection projection) { }
 
     public CampaignDomainRepository.Projection initialize(Connection c, Control control, List<String> modules, Snapshot snapshot) throws SQLException {
         update(c, "INSERT INTO core_player_control VALUES (1,?)", "{}");
@@ -40,37 +41,37 @@ public final class CampaignRepository {
         return List.copyOf(result);
     }
     public Snapshot snapshot(Connection c) throws SQLException {
-        Control control = control(c);
-        var domains = new CampaignDomainRepository().read(c);
-        Snapshot snapshot = CampaignData.validate(new Snapshot(control.campaignId(), control.name(), domains));
-        verifyReceipts(c, control.revision(), domains.roots(), 0);
-        return snapshot;
+        return readSnapshot(c, control(c)).snapshot();
+    }
+    /** The caller reads control in this same transaction. */
+    public SnapshotRead readSnapshot(Connection c, Control control) throws SQLException {
+        var domains = new CampaignDomainRepository().read(c, control);
+        Snapshot snapshot = new Snapshot(control.campaignId(), control.name(), domains.state());
+        return new SnapshotRead(snapshot, verifyReceipts(c, control.revision(), snapshot), domains.projection());
     }
 
-    /** All stored receipt fields are checked. Only unchanged roots already verified at the
-     * same run-local revisions can reuse their independently checked intent hashes. */
-    public void verifyReceipts(Connection c, long revision, List<CampaignDomainData.Root> roots, long verifiedRevision) throws SQLException {
+    /** Replay binds requests to their original intents. Join every physical receipt to that verified history. */
+    public List<SaveReceipt> verifyReceipts(Connection c, long revision, Snapshot verified) throws SQLException {
+        var roots = verified.history();
         long imported = roots.size() - revision, count = 0;
-        if (imported < 0 || verifiedRevision < 0 || verifiedRevision > revision) throw integrity("Revision exceeds complete domain history");
+        if (imported < 0 || revision < 0) throw integrity("Revision exceeds complete domain history");
         try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT * FROM core_command ORDER BY result_revision")) {
             while (r.next()) {
                 if (r.getLong("result_revision") != ++count || count > revision || !text(r, "kind").equals("DOMAIN_COMMAND")) throw integrity("Domain receipt sequence differs");
-                var root = roots.get(Math.toIntExact(imported + count - 1));
-                if (count > verifiedRevision) {
-                    String exactIntent = CampaignJson.commandIntent("DOMAIN_COMMAND", count - 1, root.kind(),
-                            root.space().request(), CampaignDomainCodec.text(root.actor()));
-                    if (!root.intent().equals(exactIntent)) throw integrity("Domain request differs from its exact accepted intent");
-                }
+                var root = CampaignJournal.header(roots, Math.toIntExact(imported + count - 1));
+                if (root.revision() != count - 1) throw integrity("Root revision differs from its local receipt");
                 if (!root.operationId().toString().equals(uuid(r.getBytes("request_id"))) || !root.intent().equals(digest(r.getBytes("intent")))
                         || root.sequence() != r.getLong("event_sequence") || !root.subjectId().toString().equals(uuid(r.getBytes("subject_id")))) throw integrity("Domain receipt differs from accepted root");
             }
         }
         if (count != revision) throw integrity("Domain revision differs from receipts");
-        verifySaveReceipts(c, revision);
+        List<SaveReceipt> receipts = saves(c);
+        verifySaveReceipts(receipts, revision);
+        return receipts;
     }
-    private void verifySaveReceipts(Connection c, long revision) throws SQLException {
+    private static void verifySaveReceipts(List<SaveReceipt> receipts, long revision) {
         int pending = 0, initial = 0, finals = 0;
-        for (SaveReceipt save : saves(c)) {
+        for (SaveReceipt save : receipts) {
             if (save.revision() > revision || save.byteSize() < 1 || save.byteSize() > CampaignJson.MAX_BYTES || !Set.of("INITIAL", "MANUAL", "FINAL").contains(save.purpose())) throw integrity("Invalid save receipt");
             if (save.purpose().equals("INITIAL") && (save.revision() != 0 || ++initial > 1)) throw integrity("Initialization checkpoint identity differs");
             if (save.purpose().equals("FINAL") && (save.revision() != revision || ++finals > 1)) throw integrity("Final checkpoint does not seal the exact current revision");

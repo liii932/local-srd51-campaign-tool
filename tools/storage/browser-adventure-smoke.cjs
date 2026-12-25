@@ -342,12 +342,12 @@ async function main() {
       report.checks.push('A new browser context selected the exact END file and reopened all initial/current/domain/history facts without rerolling or replaying');
     });
     await stage('continue one real action and end the owned fixture', async () => {
-      const oldHistory = current.campaign.history.length, oldRoots = current.campaign.domain.roots.length;
-      const oldCombatEvents = current.campaign.domain.combats.at(-1).events.length;
+      const oldRoots = current.campaign.domain.eventTail;
+      const oldCombatEvents = current.campaign.domain.combats.at(-1).eventCount;
       await combatAction('END_TURN'); await settle();
-      assert.equal(current.campaign.revision, 1); assert.equal(current.campaign.history.length, oldHistory + 1);
-      assert.equal(current.campaign.domain.roots.length, oldRoots + 1);
-      assert.equal(current.campaign.domain.combats.at(-1).events.length, oldCombatEvents + 1);
+      assert.equal(current.campaign.revision, 1);
+      assert.equal(current.campaign.domain.eventTail, oldRoots + 1);
+      assert.equal(current.campaign.domain.combats.at(-1).eventCount, oldCombatEvents + 1);
       assert.deepEqual(current.campaign.domain.combats.at(-1).current.flows, retained.domain.combats.at(-1).current.flows,
         'Continuing a turn must retain the existing original action/dice');
       await action('end', () => form('storage-end').click());

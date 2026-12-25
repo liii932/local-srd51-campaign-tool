@@ -902,7 +902,11 @@ public final class Schema2CombatState {
     public record AmmunitionUse(UUID characterId, State before, State after, UUID frameKey, UUID itemId) { }
     public record CombatFact(String kind, UUID subjectId, UUID referenceKey, String reason) { }
     public record Resolution(Battle after, List<HealthChange> healthChanges, List<Roll> rolls, List<CombatFact> facts,
-            List<AmmunitionUse> ammunitionUses, List<TurnUndeadSave> turnUndeadSaves) {
+            List<AmmunitionUse> ammunitionUses, List<TurnUndeadSave> turnUndeadSaves, Movement explorationMovement) {
+        public Resolution(Battle after, List<HealthChange> healthChanges, List<Roll> rolls, List<CombatFact> facts,
+                List<AmmunitionUse> ammunitionUses, List<TurnUndeadSave> turnUndeadSaves) {
+            this(after, healthChanges, rolls, facts, ammunitionUses, turnUndeadSaves, null);
+        }
         public Resolution(Battle after, List<HealthChange> healthChanges, List<Roll> rolls, List<CombatFact> facts) {
             this(after, healthChanges, rolls, facts, List.of());
         }
@@ -919,12 +923,11 @@ public final class Schema2CombatState {
         }
     }
     private static boolean validMonsterIdentity(RuleIdentity rule) {
-        return rule!=null&&"adventure.monster".equals(rule.ruleType())&&rule.moduleKey()!=null&&rule.moduleKey().matches("[a-z][a-z0-9_]{0,63}")
-                &&rule.ruleKey()!=null&&rule.ruleKey().matches("[a-z][a-z0-9_.]{0,127}")&&rule.ruleKey().matches("monster[.][a-z][a-z0-9_]*(?:[.][a-z0-9_]+)*");
+        return Schema2FactSyntax.prefixed(rule, "adventure.monster", "monster");
     }
     private static boolean validMonsterActionIdentity(EntryIdentity entry) {
-        return entry!=null&&validMonsterIdentity(entry.rule())&&"actions".equals(entry.collectionKey())&&entry.moduleKey()!=null&&entry.moduleKey().matches("[a-z][a-z0-9_]{0,63}")
-                &&entry.entryKey()!=null&&entry.entryKey().matches("[a-z][a-z0-9_]{0,63}");
+        return entry != null && validMonsterIdentity(entry.rule()) && "actions".equals(entry.collectionKey())
+                && Schema2FactSyntax.identifier(entry.moduleKey()) && Schema2FactSyntax.identifier(entry.entryKey());
     }
     static void uuid(UUID id) { if (id == null || id.version() != 4 || id.variant() != 2) throw invalid("S2_COMBAT_IDENTITY"); }
     static IllegalArgumentException invalid(String code) { return new IllegalArgumentException(code); }

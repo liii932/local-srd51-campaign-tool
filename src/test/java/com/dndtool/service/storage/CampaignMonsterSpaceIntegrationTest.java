@@ -131,7 +131,7 @@ class CampaignMonsterSpaceIntegrationTest {
     private UUID apply(String action, JsonObject request) { return apply(action, request, UUID.randomUUID(), NO_DICE); }
 
     private UUID apply(String action, JsonObject request, UUID operation, IntUnaryOperator dice) {
-        var after = commands.apply(snapshot, action, CampaignSpaceFixtures.focused(state(), request), operation, "0".repeat(64), dice);
+        var after = commands.apply(snapshot, action, CampaignSpaceFixtures.focused(state(), request), operation, dice);
         snapshot = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), after);
         return after.roots().getLast().subjectId();
     }

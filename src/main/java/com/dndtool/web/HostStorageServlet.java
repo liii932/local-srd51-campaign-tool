@@ -8,6 +8,7 @@ import com.dndtool.module.composition.Schema2CompositionKernel.Role;
 import com.dndtool.module.composition.Schema2CompositionKernel.Schema2Exception;
 import com.dndtool.security.HostRequestSecurityFilter;
 import com.dndtool.service.storage.CampaignAdjudicationCommands;
+import com.dndtool.service.storage.CampaignLimit;
 import com.dndtool.service.storage.CampaignPack;
 import com.dndtool.service.storage.CampaignStorageService;
 import com.dndtool.service.storage.BundledCampaignRules;
@@ -47,6 +48,7 @@ public final class HostStorageServlet extends HttpServlet {
     private static final Set<String> CAMPAIGN_COMMANDS = Set.of("/create", "/open", "/recover", "/save", "/end", "/import",
             "/delete", "/discard", "/domain", "/pack-load", "/pack-upload");
     private static final Set<String> IDENTITY_FIELDS = Set.of("moduleKey", "releaseVersion");
+    private static final Set<String> CAPACITY_REASONS = Set.of("S2_CHARACTER_CAPACITY", "S2_COMBAT_CAPACITY", "S2_COMBAT_TIME_CAPACITY");
     private static final Set<String> WEAPON_ATTACK_REJECTION_REASONS = Set.of(
             "ACTION_FLOW_BUSY", "ACTION_FLOW_LIMIT_EXCEEDED", "ACTION_FLOW_RESERVATION_INSUFFICIENT",
             "S2_COMBAT_ACTION_UNAVAILABLE", "S2_COMBAT_ACTOR_INACTIVE", "S2_COMBAT_AMMUNITION_UNAVAILABLE",
@@ -67,12 +69,23 @@ public final class HostStorageServlet extends HttpServlet {
             return;
         }
         if ("/readiness".equals(action)) { readiness(request, response); return; }
-        if (action == null || !Set.of("/state", "/download").contains(action) && !RULE_READS.contains(action)) {
+        if (action == null || !Set.of("/state", "/download", "/history").contains(action) && !RULE_READS.contains(action)) {
             response.sendError(404); return;
         }
         try {
             if ("/download".equals(action)) { download(request, response); return; }
             CampaignStorageService service = service(request);
+            if ("/history".equals(action)) {
+                requireQuery(request, Set.of("runId", "epoch", "revision", "before", "filter"));
+                String filter = request.getParameter("filter");
+                if (!Set.of("all", "notes").contains(filter)) throw new IllegalArgumentException("INVALID_REQUEST");
+                var page = service.historyPage(CampaignJson.uuid(request.getParameter("runId")),
+                        number(request.getParameter("epoch")), number(request.getParameter("revision")),
+                        number(request.getParameter("before")), filter.equals("notes"));
+                response.setContentType("application/json; charset=UTF-8");
+                response.getWriter().write(JSON.toJson(page));
+                return;
+            }
             if (RULE_READS.contains(action)) ruleRead(request, response, service.ruleLibrary(), action);
             else writeState(request, response, captureState(service, null));
         }
@@ -167,9 +180,10 @@ public final class HostStorageServlet extends HttpServlet {
             ruleError(response, failure);
         } catch (StorageException failure) {
             String code = failure.code(), message = failure.getMessage();
-            String reason = weaponAttack && "DOMAIN_REJECTED".equals(code) && message != null
-                    && WEAPON_ATTACK_REJECTION_REASONS.contains(message) ? message : null;
-            error(response, "INVALID_CAMPAIGN_PACK".equals(code) ? 400 : 409, code, reason);
+            String reason = "DOMAIN_REJECTED".equals(code) && message != null
+                    && (CAPACITY_REASONS.contains(message) || weaponAttack && WEAPON_ATTACK_REJECTION_REASONS.contains(message))
+                    ? message : null;
+            error(response, "INVALID_CAMPAIGN_PACK".equals(code) ? 400 : 409, code, reason, failure.excess());
         } catch (Schema2Exception failure) {
             compositionError(response, failure);
         } catch (IllegalArgumentException failure) {
@@ -400,14 +414,16 @@ public final class HostStorageServlet extends HttpServlet {
     }
 
     private static void error(HttpServletResponse response, int status, String code) throws IOException {
-        error(response, status, code, null);
+        error(response, status, code, null, null);
     }
 
-    private static void error(HttpServletResponse response, int status, String code, String reason) throws IOException {
+    private static void error(HttpServletResponse response, int status, String code, String reason,
+            CampaignLimit.Excess excess) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("status", "ERROR");
         body.addProperty("code", code);
         if (reason != null) body.addProperty("reason", reason);
+        if (excess != null) body.add("capacityExceeded", JSON.toJsonTree(excess));
         response.setStatus(status);
         response.setContentType("application/json; charset=UTF-8");
         response.getWriter().write(JSON.toJson(body));

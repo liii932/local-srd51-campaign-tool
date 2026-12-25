@@ -76,7 +76,11 @@ public final class CampaignDomainCodec {
     public static String text(Object value) { return new String(encode(value), StandardCharsets.UTF_8); }
     public static <T> T decode(byte[] bytes, Class<T> expected) { return fromJson(CampaignJson.read(bytes), expected); }
     public static <T> T fromJson(JsonElement json, Class<T> expected) {
-        try { return expected.cast(read(json, expected, 0)); }
+        return fromJson(json, expected, Map.of());
+    }
+    /** Event rows can bind exact JSON nodes to already decoded, immutable predecessor states. */
+    static <T> T fromJson(JsonElement json, Class<T> expected, Map<JsonElement, Object> bindings) {
+        try { return expected.cast(read(json, expected, 0, bindings)); }
         catch (ReflectiveOperationException | IllegalArgumentException failure) {
             throw new StorageException("INVALID_DOMAIN_DOCUMENT", "Typed campaign document does not match the supported model", failure);
         }
@@ -92,8 +96,12 @@ public final class CampaignDomainCodec {
             JsonElement replacement = substitute.apply(value);
             if (replacement != null) return replacement;
         }
+        return body(value, substitute);
+    }
+
+    private static JsonElement body(Object value, Function<Object, JsonElement> substitute) {
         if (value instanceof String s) { validText(s); return new JsonPrimitive(s); }
-        if (value instanceof UUID id) return new JsonPrimitive(CampaignJson.uuid(id.toString()));
+        if (value instanceof UUID id) return new JsonPrimitive(CampaignJson.requireUuid(id).toString());
         if (value instanceof Integer || value instanceof Long) return new JsonPrimitive(value.toString());
         if (value instanceof Boolean b) return new JsonPrimitive(b);
         if (value instanceof Enum<?> e) return new JsonPrimitive(e.name());
@@ -120,8 +128,80 @@ public final class CampaignDomainCodec {
         } catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
         return object;
     }
-    private static Object read(JsonElement value, Type expected, int depth) throws ReflectiveOperationException {
+
+    /** Event facts share immutable state objects between consecutive versions and across owners.
+     * The same typed writer and canonical JSON still cover every field of every occurrence. */
+    static final class EventEncoder {
+        private final IdentityHashMap<Object, JsonElement> trees = new IdentityHashMap<>();
+        private final CampaignJson.Fragments fragments = new CampaignJson.Fragments();
+
+        byte[] encode(Object event) {
+            if (!(event instanceof Schema2CharacterRuntime.Event || event instanceof Schema2CombatHistory.Event))
+                throw new IllegalArgumentException("Expected a character or scene event");
+            if (fragments.full()) clear();
+            return fragments.encode(toJson(event, this::shared));
+        }
+
+        private JsonElement shared(Object value) {
+            if (!(value instanceof Schema2CharacterRuntime.State || value instanceof Schema2CombatState.Battle
+                    || value instanceof Collection<?> rows && !rows.isEmpty()
+                    || value instanceof Map<?, ?> map && !map.isEmpty())) return null;
+            var previous = trees.get(value);
+            if (previous != null) return previous;
+            var tree = body(value, this::shared);
+            if (!fragments.full()) {
+                trees.put(value, tree);
+                fragments.retain(tree);
+            }
+            return tree;
+        }
+
+        void clear() {
+            trees.clear();
+            fragments.clear();
+        }
+    }
+
+    static JsonObject changedFields(Object before, Object after, Function<Object, JsonElement> encode) {
+        var type = RECORDS.get(after.getClass());
+        var changes = new JsonObject();
+        try {
+            for (var field : type.components()) {
+                Object value = field.getAccessor().invoke(after);
+                if (before == null || field.getName().equals("version") || field.getName().equals("characterId")
+                        || field.getName().equals("combatId") || !Objects.equals(value, field.getAccessor().invoke(before)))
+                    changes.add(field.getName(), encode.apply(value));
+            }
+        } catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
+        return changes;
+    }
+
+    /** Complete the closed record with the predecessor's fields, preserving explicit nulls. */
+    static Object applyChanges(JsonObject changes, Class<?> target, Object before, Map<JsonElement, Object> bindings) {
+        var type = RECORDS.get(target);
+        if (changes.has("type") || !type.keys().containsAll(changes.keySet())) throw CampaignJson.bad("Unknown change field");
+        Object[] values = new Object[type.components().length];
+        try {
+            for (int i = 0; i < values.length; i++) {
+                var field = type.components()[i];
+                values[i] = before != null && !changes.has(field.getName()) ? field.getAccessor().invoke(before)
+                        : read(changes.get(field.getName()), field.getGenericType(), 0, bindings);
+            }
+            return type.constructor().newInstance(values);
+        } catch (ReflectiveOperationException | IllegalArgumentException failure) {
+            throw new StorageException("INVALID_DOMAIN_DOCUMENT", "Invalid event changes", failure);
+        }
+    }
+
+    private static Object read(JsonElement value, Type expected, int depth, Map<JsonElement, Object> bindings) throws ReflectiveOperationException {
         if (depth > 32 || value == null) throw CampaignJson.bad("Domain nesting budget or missing field");
+        if (!bindings.isEmpty()) {
+            Object bound = bindings.get(value);
+            if (bound != null) {
+                if (bound.getClass() != expected) throw CampaignJson.bad("Mismatched event reference");
+                return bound;
+            }
+        }
         if (value.isJsonNull()) {
             if (expected instanceof Class<?> c && c.isPrimitive()) throw CampaignJson.bad("Null primitive");
             return null;
@@ -132,7 +212,7 @@ public final class CampaignDomainCodec {
             if (!value.isJsonArray() || value.getAsJsonArray().size() > 100000) throw CampaignJson.bad("Expected bounded typed collection");
             if (raw == List.class || raw == Set.class) {
                 List<Object> items = new ArrayList<>();
-                for (JsonElement item : value.getAsJsonArray()) items.add(read(item, args[0], depth + 1));
+                for (JsonElement item : value.getAsJsonArray()) items.add(read(item, args[0], depth + 1, bindings));
                 if (items.contains(null)) throw CampaignJson.bad("Null collection member");
                 if (raw == Set.class) {
                     Set<Object> unique = new LinkedHashSet<>(items);
@@ -149,7 +229,7 @@ public final class CampaignDomainCodec {
                     String keyText = new String(CampaignJson.canonical(pair.get(0)), StandardCharsets.UTF_8);
                     if (previous != null && previous.compareTo(keyText) >= 0) throw CampaignJson.bad("Map keys must be unique and canonical");
                     previous = keyText;
-                    Object key = read(pair.get(0), args[0], depth + 1), entry = read(pair.get(1), args[1], depth + 1);
+                    Object key = read(pair.get(0), args[0], depth + 1, bindings), entry = read(pair.get(1), args[1], depth + 1, bindings);
                     if (key == null || entry == null || map.putIfAbsent(key, entry) != null) throw CampaignJson.bad("Invalid map member");
                 }
                 return Collections.unmodifiableMap(map);
@@ -181,7 +261,7 @@ public final class CampaignDomainCodec {
         RecordComponent[] components = actual.components();
         Object[] arguments = new Object[components.length];
         for (int i = 0; i < components.length; i++) {
-            arguments[i] = read(object.get(components[i].getName()), components[i].getGenericType(), depth + 1);
+            arguments[i] = read(object.get(components[i].getName()), components[i].getGenericType(), depth + 1, bindings);
         }
         return actual.constructor().newInstance(arguments);
     }

@@ -347,12 +347,10 @@ public final class CampaignPack {
         private UUID apply(String action, JsonObject input) {
             var before = snapshot.domains();
             input.add("focus", CampaignSpaceCommands.focusPayload(before));
-            var actor = CampaignParticipationCommands.actualActor(before, action, input);
             UUID operation = UUID.randomUUID();
-            String intent = CampaignStorageService.domainIntent(snapshot.history().size(), action, input, actor);
-            var after = commands.apply(snapshot, action, input, operation, intent, sides -> {
+            var after = commands.bind(snapshot, action, input, operation, snapshot.history().size(), sides -> {
                 throw new IllegalStateException("Campaign pack preparation asked for a roll");
-            }, actor);
+            }, null).execute();
             snapshot = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), after);
             return after.roots().getLast().subjectId();
         }

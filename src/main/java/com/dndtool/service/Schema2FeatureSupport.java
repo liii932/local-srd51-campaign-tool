@@ -118,8 +118,8 @@ public final class Schema2FeatureSupport {
     }
 
     private static RuleIdentity classFeature(ProductionSchema2Projection material, RuleIdentity owner, String algorithm, String code) {
-        var options = material.projection().rules().stream().filter(FinalFeature.class::isInstance)
-                .map(FinalFeature.class::cast).filter(row -> row.enabled() && row.definition().owner().equals(owner)
+        var options = material.index().enabled(FinalFeature.class)
+                .filter(row -> row.definition().owner().equals(owner)
                         && algorithm.equals(row.definition().executionAlgorithm())).map(FinalFeature::identity).toList();
         if (options.size() > 1) throw new IllegalArgumentException(code);
         return options.isEmpty() ? null : options.getFirst();
@@ -153,11 +153,9 @@ public final class Schema2FeatureSupport {
         Set<String> channelAlgorithms = new HashSet<>();
         for (var acquired : state.features()) {
             if (!seen.add(acquired.feature())) throw new IllegalArgumentException(code);
-            var definitions = material.projection().rules().stream()
-                    .filter(FinalFeature.class::isInstance).map(FinalFeature.class::cast)
-                    .filter(row -> row.enabled() && row.identity().equals(acquired.feature())).toList();
-            if (definitions.size() != 1) throw new IllegalArgumentException(code);
-            var feature = definitions.getFirst().definition();
+            if (!(material.index().rulesByIdentity().get(acquired.feature()) instanceof FinalFeature row) || !row.enabled())
+                throw new IllegalArgumentException(code);
+            var feature = row.definition();
             if (feature.kind() != FeatureKind.FEATURE || !feature.owner().equals(acquired.owner())
                     || feature.level() != acquired.acquiredAtClassLevel()
                     || !ROGUE_EXPERTISE_ALGORITHM.equals(feature.executionAlgorithm()) && !acquired.expertise().isEmpty())
@@ -216,10 +214,9 @@ public final class Schema2FeatureSupport {
                     extraAttack = true;
                 }
                 case CHAMPION_IMPROVED_CRITICAL_ALGORITHM -> {
-                    var subclass = material.projection().rules().stream()
-                            .filter(FinalSubclass.class::isInstance).map(FinalSubclass.class::cast)
-                            .filter(row -> row.enabled() && row.identity().equals(feature.owner()))
-                            .findFirst().orElseThrow(() -> new IllegalArgumentException(code)).definition();
+                    if (!(material.index().rulesByIdentity().get(feature.owner()) instanceof FinalSubclass owner) || !owner.enabled())
+                        throw new IllegalArgumentException(code);
+                    var subclass = owner.definition();
                     if (improvedCritical || !subclass.ownerClass().equals(state.characterClass())
                             || !state.classes().equals(List.of(new ClassLevel(subclass.ownerClass(), state.level())))
                             || !state.subclasses().equals(List.of(new SubclassState(subclass.ownerClass(), subclass.identity(), feature.level())))

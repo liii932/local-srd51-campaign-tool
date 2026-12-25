@@ -265,7 +265,7 @@ class CampaignImprovedCriticalIntegrationTest {
         feature.addProperty("executionAlgorithm", "UNKNOWN_WEAPON_CRITICAL_ALGORITHM");
         assertCode("INVALID_FILE", () -> service.importFile(resign(material)));
 
-        var missingFeature = CampaignJson.read(complete);
+        var missingFeature = CampaignArchiveFixture.expand(complete);
         var championHistory = missingFeature.getAsJsonObject("domains").getAsJsonArray("characters").asList().stream()
                 .map(JsonElement::getAsJsonObject).filter(character -> character.get("kind").getAsString().equals("PC"))
                 .findFirst().orElseThrow().getAsJsonObject("history");
@@ -277,7 +277,7 @@ class CampaignImprovedCriticalIntegrationTest {
         }
         assertCode("INVALID_FILE", () -> service.importFile(resign(missingFeature)));
 
-        var audit = CampaignJson.read(complete);
+        var audit = CampaignArchiveFixture.expand(complete);
         var history = audit.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
         var current = history.getAsJsonObject("current");
         var strike = current.getAsJsonArray("flows").asList().getLast().getAsJsonObject()
@@ -296,11 +296,8 @@ class CampaignImprovedCriticalIntegrationTest {
     }
 
     private static byte[] resign(JsonObject file) {
-        var integrity = file.remove("integrity").getAsJsonObject();
         file.addProperty("fileKey", id());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
-        return CampaignJson.canonical(file);
+        return CampaignArchiveFixture.seal(file);
     }
 
     private static Opportunity pendingReaction(Window window, UUID actor) {

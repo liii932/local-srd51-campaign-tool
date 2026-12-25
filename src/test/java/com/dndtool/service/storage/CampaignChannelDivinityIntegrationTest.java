@@ -162,7 +162,7 @@ class CampaignChannelDivinityIntegrationTest {
             var beforeSave = game.access();
             String file = game.end();
             byte[] bytes = Files.readAllBytes(game.service.savedFile(file));
-            var forged = CampaignJson.read(bytes);
+            var forged = CampaignArchiveFixture.expand(bytes);
             var history = forged.getAsJsonObject("domains").getAsJsonArray("combats").asList().getLast().getAsJsonObject();
             var record = history.getAsJsonArray("events").asList().getLast().getAsJsonObject().getAsJsonObject("resolution");
             record.getAsJsonArray("turnUndeadSaves").get(0).getAsJsonObject().addProperty("heardCaster",false);

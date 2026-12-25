@@ -64,8 +64,8 @@ async function main() {
     const latestFeedback = form('dm-command-feedback').locator(':scope > :last-child');
     const command = await combat('ATTACK', target, weapon);
     assert.deepEqual([command.actorId, command.targetId, command.itemId], [fighter, target, weapon]);
-    assert.equal(domain().roots.length, before.roots.length + 1);
-    assert.equal(domain().combats[0].events.length, before.combats[0].events.length + 1);
+    assert.equal(domain().eventTail, before.eventTail + 1);
+    assert.equal(domain().combats[0].eventCount, before.combats[0].eventCount + 1);
     const event = domain().combats[0].events.at(-1);
     assert.equal(event.command.kind, 'ATTACK');
     assert.equal(event.operationId, domain().roots.at(-1).operationId);

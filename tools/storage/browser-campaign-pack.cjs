@@ -127,9 +127,9 @@ async function exercise(page) {
   const history = current.combats[0];
   const root = current.roots.at(-1);
   const attackEvent = history.events.at(-1);
-  const attackRoots = current.roots.length - before.roots.length;
+  const attackRoots = current.eventTail - before.eventTail;
   assert.equal(attackRoots, 1);
-  assert.equal(history.events.length, beforeHistory.events.length + 1);
+  assert.equal(history.eventCount, beforeHistory.eventCount + 1);
   assert.equal(root.operationId, timing.requestId);
   assert.equal(attackEvent.operationId, root.operationId);
   assert.equal(root.kind, 'combat-command');
@@ -229,7 +229,7 @@ async function exercise(page) {
   const moved = movement.body.campaign.domain;
   assert.equal(domainPosts, postsBeforeMove + 1);
   assert.deepEqual(moved.positions.find(row => row.characterId === wolf.id).grid, destination);
-  assert.equal(moved.roots.length, current.roots.length + 1);
+  assert.equal(moved.eventTail, current.eventTail + 1);
   assert.equal(wolfBudget(moved.combats[0].current).actionsRemaining, 0);
   assert.equal(await combatKind.inputValue(), 'MOVE');
   assert.equal(await combatForm.locator('[name=x]').inputValue(), '');
@@ -314,10 +314,10 @@ async function exercise(page) {
     ['ATTACK', swordsman.id, target.id, longSword]);
   current = strike.body.campaign.domain;
   assert.equal(domainPosts, postsBeforeStrike + 2);
-  assert.equal(current.roots.length, beforeStrike.roots.length + 1);
+  assert.equal(current.eventTail, beforeStrike.eventTail + 1);
   assert.equal(current.roots.at(-1).operationId, strikeTiming.requestId);
   const weaponEvent = current.combats[0].events.at(-1);
-  assert.equal(current.combats[0].events.length, beforeStrike.combats[0].events.length + 1);
+  assert.equal(current.combats[0].eventCount, beforeStrike.combats[0].eventCount + 1);
   assert.equal(weaponEvent.command.kind, 'ATTACK');
   assert.equal(weaponEvent.operationId, strikeTiming.requestId);
   assert.equal(fighterBudget().actionsRemaining, 0);

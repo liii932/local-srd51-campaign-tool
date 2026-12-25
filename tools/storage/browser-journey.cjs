@@ -8,7 +8,7 @@ const {runAmbush, battleFor, activeActor} = require('./browser-ambush.cjs');
 const {resolveJourneyReaction} = require('./browser-journey-reaction.cjs');
 const {grantExplorationMovement} = require('./browser-four-player-setup.cjs');
 const {focusSpace} = require('./browser-spaces.cjs');
-const {waitForHistoryCount} = require('./browser-action.cjs');
+const {characterFacts, historyPage, waitForHistoryCount, waitForLogPage} = require('./browser-action.cjs');
 
 const field = (host, id, key) => host.locator(`#${id} [name="${key}"]`);
 const pane = (host, name) => host.locator(`[data-pane="${name}"]`).click();
@@ -59,10 +59,10 @@ async function investigate(table, fixture) {
   await proposal.getByLabel('给玩家的裁定说明（最多 500 个字符）').last().fill('脚印细节按本次检定裁定。');
   await table.governance('proposal-link', () => proposal.getByRole('button', {name: '关联检定结果'}).click());
   const linked = await current(table);
-  assert.equal(linked.roots.length, rolled.roots.length + 1);
+  assert.equal(linked.eventTail, rolled.eventTail + 1);
   assert.equal(linked.roots.at(-1).kind, 'proposal-link-check');
   assert.deepEqual(linked.roots.at(-1).rolls, []);
-  assert.deepEqual(linked.characters, rolled.characters);
+  assert.deepEqual(characterFacts(linked.characters), characterFacts(rolled.characters));
   await reply.getByText('DM 已关联检定', {exact: true}).waitFor();
   const receipt = (await table.playerState('rogue')).view.proposals.find(row => row.text === intent).adjudication;
   assert.equal(receipt.sourceOperationId, original.operationId);
@@ -326,16 +326,24 @@ async function explore(table, fixture, scene) {
 async function readNotes(table, first, origin, scene) {
   let domain = await current(table);
   const places = domain.positions;
-  while (domain.roots.filter(r => r.sequence > first.sequence && r.kind !== 'note').length <= 100) {
+  while (domain.eventTail - first.sequence <= 100) {
     await focusSpace(table.host, table.hostAction, 'WORLD', origin);
     domain = (await focusSpace(table.host, table.hostAction, 'SCENE', scene)).campaign.domain;
   }
   assert.deepEqual(domain.positions, places);
-  await waitForHistoryCount(table.host, domain.roots.length);
+  await waitForHistoryCount(table.host, domain.eventTail);
   await table.host.locator('#campaign-log-toggle').click();
+  await waitForLogPage(table.host);
   assert.ok(!(await table.host.locator('#storage-history').innerText()).includes(first.after));
+  await table.host.locator('#campaign-log-older').click();
+  await waitForLogPage(table.host);
+  assert.ok((await table.host.locator('#storage-history li').count()) > 0);
+  await table.host.locator('#campaign-log-newer').click();
+  await waitForLogPage(table.host);
   await table.host.locator('#campaign-notes-toggle').click();
-  const notes = domain.roots.filter(row => row.kind === 'note');
+  await waitForLogPage(table.host);
+  const notes = (await historyPage(table.host, await table.hostState(), 0, 'notes')).roots;
+  assert.ok(notes.some(row => row.sequence === first.sequence && row.after === first.after));
   assert.deepEqual(await table.host.locator('#storage-notes li').allTextContents(), notes.map(row => row.sequence + '. ' + row.after));
   await table.host.locator('#campaign-log-close').click();
   assert.ok(isDeepStrictEqual(await current(table), domain), 'Reading notes must have no game effects');
@@ -408,18 +416,29 @@ async function main() {
         assert.deepEqual(position(returned, id), position(initial, id));
         assert.deepEqual(returned.space.monsters.find(row => row.id === id), initial.space.monsters.find(row => row.id === id));
       }
-      const previous = sceneHistory(initial, opening.id).events;
-      assert.deepEqual(sceneHistory(returned, opening.id).events.slice(0, previous.length), previous);
+      const previous = sceneHistory(initial, opening.id);
+      const state = await table.hostState();
+      let cursor = 0;
+      const retained = [];
+      do {
+        const page = await historyPage(table.host, state, cursor);
+        const scene = page.combats.find(c => c.events[0].resolution.after.combatId === opening.id);
+        if (scene) retained.unshift(...scene.events);
+        cursor = page.olderBefore;
+      } while (cursor);
+      assert.equal(retained.length, sceneHistory(returned, opening.id).eventCount);
+      for (const event of previous.events) assert.deepEqual(retained[event.resolution.after.version], event);
       await check(table, fixture.characters.wizard, 'investigation', 12);
       const notes = await readNotes(table, first, opening.nodeId, opening.id);
       const again = await checkpoint(table, fixture, store, false);
       const domain = again.campaign.domain;
       const cards = fixture.roles.map(role => domain.characters.find(c => c.id === fixture.characters[role]));
       assert.ok(cards.every(card => card.level === 1));
-      const characters = cards.map(card => card.history.events.length);
-      const battles = scenes.map(scene => sceneHistory(domain, scene.id).events.length);
-      assert.ok([...characters, ...battles].every(n => n < 128));
-      return {reaction, tracks, initiative, receiptRecovery: table.receiptRecovery, notes, roots: domain.roots.length,
+      const characters = cards.map(card => card.history.eventCount);
+      const battles = scenes.map(scene => sceneHistory(domain, scene.id).eventCount);
+      assert.ok(cards.every(card => card.history.eventCount === Number(card.history.current.version) + 1));
+      assert.ok(battles.every(n => n > 0 && n <= domain.eventTail));
+      return {reaction, tracks, initiative, receiptRecovery: table.receiptRecovery, notes, roots: domain.eventTail,
         bytes: {pack: (await fs.stat(pack)).size, halfway: halfway.bytes, final: last.bytes, revisit: again.bytes},
         events: {characters, battles}};
     }});

@@ -10,6 +10,7 @@
   let characterBrowserKey = null;
   let characterBrowserIndex = 0;
   let campaignLogScroll = null;
+  let logRequest = null, logCursors = [0], logOlder = 0;
   let combatMapDraft = null;
   let library = null;
   let libraryBusy = false;
@@ -85,6 +86,13 @@
     SPACE_OBLIGATION_PENDING: '请先结清本次转移涉及的场景、行动或持续义务。',
     S2_SCENE_OBLIGATIONS_PENDING: '请核对转场表单列出的场景义务。',
     WORLD_ROUTE_INVALID: '目的节点须从出发节点沿有效有向路线到达。',
+    S2_CHARACTER_CAPACITY: '角色历史余量不足。请先取回掉落物并保存，避免继续增加个人事件。',
+    S2_COMBAT_CAPACITY: '角色或场景历史余量不足。请先处理待决行动、停战或离场，并保存当前进度。',
+    S2_COMBAT_TIME_CAPACITY: '场景或个人时钟余量不足。请缩短时间跨度，或先保存当前进度。',
+    CAPACITY: '相关记录已达容量上限。请先保存当前进度。',
+    SAVE_CAPACITY: '此操作会超出完整存档的字节或 JSON 节点上限。可在战役记录中查看用量。',
+    REPLAY_CAPACITY: '本卷派生量或大记录的额外用量将超出上限。保存与重开会保留全部历史和用量。',
+    HANDOFF_CAPACITY: '此操作会占用停战、取物、离场或回访所需的余量。当前进度已保留，可在战役记录中查看用量。',
     DOMAIN_REJECTED: '此操作不满足当前规则或状态，请检查角色、装备、轮次与待处理行动。',
     SCENE_ACTIVE: '请通过当前战斗或探索场景处理这项操作，关闭场景后再修改队伍与位置。',
     STALE_COMBAT: '战斗已更新，本次行动没有提交。',
@@ -140,7 +148,7 @@
     byId('domain-combat-map').inert = true;
     overlay.hidden = false;
     byId('campaign-log-toggle').setAttribute('aria-expanded', 'true');
-    scrollToLatestHistory();
+    loadHistory();
     byId('campaign-log-close').focus({preventScroll: true});
   }
   function closeCampaignLog(restoreFocus = true) {
@@ -148,6 +156,7 @@
     if (overlay.hidden) return;
     const center = byId('workspace-center-scroll');
     overlay.hidden = true;
+    clearHistory();
     byId('campaign-log-toggle').setAttribute('aria-expanded', 'false');
     center.inert = false;
     byId('campaign-operations').inert = false;
@@ -198,7 +207,8 @@
     byId('storage-discard').disabled = recoverable.length === 0;
     if (!active) {
       byId('domain-combat-controls').hidden = true;
-      byId('storage-history').replaceChildren();
+      clearHistory();
+      delete byId('storage-history').dataset.eventTail;
       renderCharacterBrowser();
       return;
     }
@@ -255,10 +265,7 @@
   }
   function refreshDisplayNames() {
     const state = domain();
-    const creationKinds = new Set(['character-create', 'manual-create', 'monster-create', 'node-create', 'scene-create']);
-    // Committed creation sequence survives sorting, filtering, moving and reopening.
-    const creationNumbers = new Map((state?.roots || []).filter(root => creationKinds.has(root.kind))
-      .map(root => [root.subjectId, root.sequence]));
+    const creationNumbers = new Map(Object.entries(state?.creationNumbers || {}));
     namedSubjects = displayNames([...allPeople(), ...(state?.space.monsters || [])], creationNumbers);
     namedSpaces = displayNames([...(state?.nodes || []), ...(state?.space.scenes || [])], creationNumbers);
   }
@@ -1184,13 +1191,13 @@
     updateSubmit();
     const result = byId('group-check-result');
     result.replaceChildren();
-    const latest = world && state.roots.findLast(root => root.kind === 'group-check' && root.subjectId === focus.id);
+    const latest = world && state.latestChecks['group-check'];
     if (latest) renderGroupCheckResult(result, latest);
   }
-  function renderGroupCheckResult(parent, root, showSequence = false) {
+  function renderGroupCheckResult(parent, root, showSequence = false, state = domain()) {
     const audit = JSON.parse(root.after);
     const participants = audit.participants.map(participant => {
-      const character = roster().find(character => character.id === participant.characterId);
+      const character = state.characters.find(character => character.id === participant.characterId);
       const event = character.history.events.find(event => event.operationId === participant.checkOperationId);
       return {character, event, result: event.checkResult};
     });
@@ -1226,7 +1233,7 @@
     updateContestCheckAvailability();
     const result = byId('contest-check-result');
     result.replaceChildren();
-    const latest = focus.space?.kind === 'WORLD' && state.roots.findLast(root => root.kind === 'contest-check' && root.subjectId === focus.space.id);
+    const latest = focus.space?.kind === 'WORLD' && state.latestChecks['contest-check'];
     if (latest) renderContestCheckResult(result, latest);
   }
   function renderContestCheckResult(parent, root, showSequence = false) {
@@ -1390,7 +1397,7 @@
   }
   function attackRoll(event, attack) {
     const dice = [attack.firstD20, attack.secondD20].filter(die => die != null).join(' / ');
-    const total = battleHistory(event.resolution.after.combatId).attackTotals[attack.frameKey];
+    const total = event.attackTotals[attack.frameKey];
     const modifier = attack.monsterAttack ? `命中修正 ${attack.monsterAttack.hitBonus}`
       : `属性修正 ${attack.abilityModifier}，熟练 ${attack.proficiencyBonus}`
         + (attack.blessingD4 != null ? `，祝福术 d4=${attack.blessingD4}` : '');
@@ -1406,7 +1413,7 @@
   }
   function sneakAttackResult(event, attack) {
     const sneak = attack.sneakAttack;
-    const total = battleHistory(event.resolution.after.combatId).attackTotals[attack.frameKey];
+    const total = event.attackTotals[attack.frameKey];
     const cause = sneak.nearbyEnemyId ? `目标身旁有 ${personName(sneak.nearbyEnemyId)}` : '本次攻击有优势';
     const hit = `${personName(attack.actorId)} → ${personName(attack.targetId)} · 第 ${sneak.turnNumber} 回合 · 攻击总值 ${total} · ${attack.critical ? '重击' : '命中'} · ${cause}`;
     if (sneak.status === 'PENDING') return `${hit} · 等待偷袭决定`;
@@ -1458,27 +1465,14 @@
       : condition.stableRecoverySecond != null ? ` · 恢复期限为所在空间第 ${condition.stableRecoverySecond} 秒` : '';
     return `${hp}${maximum == null ? '' : ' / ' + maximum} · ${status}${temporaryHitPoints ? ' · 临时生命值 ' + temporaryHitPoints : ''}${deadline}`;
   }
-  function encounterWithdrawals(history, event = null) {
-    const events = event ? history.events.slice(0, history.events.indexOf(event) + 1) : history.events;
-    const opening = events.findLastIndex(entry => ['START', 'REENTER_COMBAT'].includes(entry.command.kind));
-    const operations = new Set(events.slice(opening + 1).filter(entry => entry.command.kind === 'WITHDRAW').map(entry => entry.operationId));
-    return (event?.resolution.after || history.current).handoff.withdrawals.filter(entry => operations.has(entry.operationId));
-  }
-  function ceasefireRows(event, state) {
-    const rootIndex = state.roots.findIndex(root => root.operationId === event.operationId);
-    const root = state.roots[rootIndex];
-    const characterOperations = new Set(state.roots.slice(0, rootIndex + 1).flatMap(entry => entry.characterOperations));
+  function ceasefireRows(event) {
+    const facts = event.ceasefire;
     const battle = event.resolution.after;
-    const history = state.combats.find(entry => entry.current.combatId === battle.combatId);
-    const withdrawals = new Map(encounterWithdrawals(history, event).map(entry => [entry.actorId, entry]));
+    const withdrawals = new Map(facts.withdrawals.map(entry => [entry.actorId, entry]));
     const participants = new Set([...battle.combatants.map(actor => actor.characterId), ...withdrawals.keys()]);
-    const placed = new Map(root.space.afterPositions.map(placement => [placement.characterId, placement]));
     return [...participants].map(id => {
-      const withdrawal = withdrawals.get(id), placement = placed.get(id);
-      const monster = root.space.after.monsters.find(entry => entry.id === id);
-      const character = state.characters.find(entry => entry.id === id);
-      const events = character?.history.events;
-      const health = events?.findLast(entry => characterOperations.has(entry.operationId))?.after || events?.[0]?.before || character?.state;
+      const withdrawal = withdrawals.get(id), placement = facts.positions[id];
+      const monster = facts.monsters[id], health = facts.characters[id];
       const location = placement?.grid ? cellLabel(placement.grid) : placement ? spaceName(placement.space) : '未定位';
       const equipment = health?.equipment.map(item => {
         const ground = item.location === 'GROUND' ? ' ' + cellLabel({x: item.groundX, y: item.groundY}) : '';
@@ -1510,7 +1504,7 @@
     const after = change?.after.hitPoints ?? monsterHp(event.resolution.after) ?? current;
     return `${result} · 目标生命值 ${before} → ${after}`;
   }
-  function combatAudit(event) {
+  function combatAudit(event, state = domain()) {
     const before = event.before, after = event.resolution.after;
     const previous = before?.meleeControl, current = after.meleeControl;
     const details = [];
@@ -1533,7 +1527,7 @@
     }
     if (event.command.kind === 'RECOVER_DROPPED_ITEM') {
       const {actorId, itemId} = event.command;
-      const recovery = roster().find(character => character.id === actorId)?.history.events.find(child =>
+      const recovery = state.characters.find(character => character.id === actorId)?.history.events.find(child =>
         child.command.kind === 'SCENE_DROPPED_ITEM_RECOVERED' && child.command.combatInput?.combatOperationId === event.operationId);
       const item = recovery?.before.equipment.find(entry => entry.itemId === itemId);
       if (item) details.push(`${personName(actorId)} 从 ${spaceName({kind: 'SCENE', id: item.groundCombatId})} ${cellLabel({x: item.groundX, y: item.groundY})} 取回${ruleName(item.item)}`);
@@ -1543,7 +1537,7 @@
     if (event.command.kind === 'SET_SCENE_EXIT') details.push(`指定场景撤出格 ${cellLabel(after.handoff.exit)}`);
     if (event.command.kind === 'CONFIRM_CEASEFIRE') {
       details.push('确认停战，恢复探索');
-      for (const row of ceasefireRows(event, domain())) details.push(row.join(' · '));
+      for (const row of ceasefireRows(event)) details.push(row.join(' · '));
     }
     for (const withdrawal of after.handoff?.withdrawals || []) {
       if (withdrawal.operationId === event.operationId)
@@ -1601,40 +1595,111 @@
     }
     return details;
   }
-  function scrollToLatestHistory() {
-    const history = byId('storage-history');
-    if (!history.hidden) history.scrollTop = history.scrollHeight;
-  }
-  function renderCampaignNotes() {
-    const notes = byId('storage-notes');
-    notes.replaceChildren();
-    for (const root of domain()?.roots || []) {
-      if (root.kind === 'note') text(notes, 'li', `${root.sequence}. ${root.after}`);
-    }
-    if (!notes.childElementCount) text(notes, 'li', '尚未提交战役便笺。');
-  }
   function showCampaignNotes(enabled) {
     const toggle = byId('campaign-notes-toggle');
     toggle.setAttribute('aria-pressed', String(enabled));
     toggle.textContent = enabled ? '最近记录' : '只看便笺';
     byId('storage-history').hidden = enabled;
-    const notes = byId('storage-notes');
-    notes.hidden = !enabled;
-    if (enabled) { renderCampaignNotes(); notes.scrollTop = 0; }
-    else { notes.replaceChildren(); scrollToLatestHistory(); }
+    byId('storage-notes').hidden = !enabled;
+    if (!byId('campaign-log-overlay').hidden) loadHistory();
   }
-  function renderDomain(state) {
-    refreshRuleChoices();
-    renderSpaces(state);
-    renderCharacterBrowser();
-    renderGroupCheckForm(state);
-    renderContestCheckForm(state);
-    const history = byId('storage-history'); history.replaceChildren();
-    const historyLimit = 100;
-    const recent = (state.roots || []).slice(-historyLimit);
-    const combatEvents = new Map((state.combats || []).flatMap(battle =>
-      battle.events.slice(-historyLimit).map(event => [event.operationId, event])));
-    for (const root of recent) {
+  function clearHistory() {
+    logRequest?.abort();
+    logRequest = null;
+    logCursors = [0];
+    byId('storage-history').replaceChildren();
+    byId('storage-notes').replaceChildren();
+    byId('campaign-log-overlay').setAttribute('aria-busy', 'false');
+    byId('campaign-log-position').textContent = '';
+    byId('campaign-capacity').hidden = true;
+  }
+  function renderCapacity(capacity) {
+    if (!capacity) return;
+    const panel = byId('campaign-capacity'), list = panel.querySelector('dl');
+    const input = capacity.replayBytes, results = capacity.expandedBytes;
+    const rows = [
+      ['存档文件', capacity.fileBytes, true],
+      ['战役记录', capacity.roots, false],
+      ['大记录额外原文', input.extra, true],
+      ['大记录额外事件', results.extra, true],
+      ['本卷派生量', capacity.activeBytes, true],
+      ['文件 JSON 节点', capacity.fileNodes, false]
+    ];
+    const mib = value => (value / 1048576).toFixed(2);
+    const amount = ({used, limit}, bytes) => bytes
+      ? `${mib(used)} / ${limit / 1048576} MiB`
+      : `${used.toLocaleString('zh-CN')} / ${limit.toLocaleString('zh-CN')}`;
+    panel.querySelector('summary').textContent =
+      `存档 ${amount(capacity.fileBytes, true)} · 已归档 ${capacity.volumes} 卷 · 待归档 ${capacity.openRoots} 条`;
+    panel.querySelector('p').textContent =
+      `重演原文 ${mib(input.used)} MiB，累计派生量 ${mib(results.used)} MiB。每条记录的原文超过 ${input.perRoot / 1024} KiB、`
+      + `事件合计超过 ${results.perRoot / 1024} KiB 的部分才计入额外用量。封卷后文件可能变小，离场和回访也需要余量。`;
+    list.replaceChildren();
+    for (const [name, meter, bytes] of rows) {
+      const row = document.createElement('div');
+      text(row, 'dt', name);
+      const value = text(row, 'dd', amount(meter, bytes));
+      if (bytes) {
+        const remaining = meter.limit - meter.used;
+        value.title = `剩余 ${remaining.toLocaleString('zh-CN')} 字节`;
+        if (remaining < 1048576) text(row, 'small', value.title);
+      }
+      list.append(row);
+    }
+    panel.hidden = false;
+  }
+  async function loadHistory(cursors = [0]) {
+    const current = view.campaign, overlay = byId('campaign-log-overlay');
+    if (!current || overlay.hidden) return;
+    clearHistory();
+    const request = logRequest = new AbortController();
+    const notes = !byId('storage-notes').hidden;
+    const earlier = byId('campaign-log-older'), later = byId('campaign-log-newer');
+    const position = byId('campaign-log-position');
+    earlier.disabled = later.disabled = true;
+    overlay.setAttribute('aria-busy', 'true');
+    position.textContent = '正在读取记录…';
+    const query = new URLSearchParams({runId: view.storage.runId, epoch: current.epoch,
+      revision: current.revision, before: cursors.at(-1), filter: notes ? 'notes' : 'all'});
+    try {
+      const response = await fetch(endpoint + 'history?' + query,
+        {credentials: 'same-origin', cache: 'no-store', signal: request.signal});
+      const page = await response.json();
+      if (logRequest !== request || view.campaign !== current || overlay.hidden) return;
+      if (!response.ok || page.runId !== view.storage.runId || page.epoch !== current.epoch
+          || page.revision !== current.revision || page.eventTail !== current.domain.eventTail)
+        throw new Error('记录版本已变化');
+      renderCapacity(page.capacity);
+      if (notes) {
+        for (const root of page.roots) text(byId('storage-notes'), 'li', `${root.sequence}. ${root.after}`);
+        byId('storage-notes').scrollTop = 0;
+      } else {
+        renderHistory(restoreEventViews(page));
+        const list = byId('storage-history');
+        list.scrollTop = list.scrollHeight;
+      }
+      logCursors = cursors;
+      logOlder = page.olderBefore;
+      earlier.disabled = !logOlder;
+      later.disabled = cursors.length === 1;
+      position.textContent = page.roots.length
+        ? `第 ${page.roots[0].sequence}–${page.roots.at(-1).sequence} 条 · 共 ${page.eventTail} 条战役记录`
+        : notes ? '尚未提交战役便笺。' : '暂无战役记录。';
+    } catch (error) {
+      if (logRequest !== request || request.signal.aborted) return;
+      byId('storage-history').replaceChildren();
+      byId('storage-notes').replaceChildren();
+      byId('campaign-capacity').hidden = true;
+      position.textContent = '无法读取这一页，请刷新工作台后重试。';
+    } finally {
+      if (logRequest === request) overlay.setAttribute('aria-busy', 'false');
+    }
+  }
+  function renderHistory(state) {
+    const history = byId('storage-history');
+    const combatEvents = new Map(state.combats.flatMap(battle =>
+      battle.events.map(event => [event.operationId, event])));
+    for (const root of state.roots) {
       if (['scene-enter', 'scene-leave', 'travel', 'space-time'].includes(root.kind)) {
         text(history, 'li', `${root.sequence}. ${spaceAudit(root)}`);
       } else if (root.kind === 'manual-check') {
@@ -1655,16 +1720,16 @@
         for (const effect of chosen || []) if (typeof effect.text === 'string' && effect.text) details.push(effect.text);
         text(history, 'li', details.join('；'));
       } else if (root.kind === 'group-check') {
-        renderGroupCheckResult(text(history, 'li', ''), root, true);
+        renderGroupCheckResult(text(history, 'li', ''), root, true, state);
       } else if (root.kind === 'contest-check') {
-        renderContestCheckResult(text(history, 'li', ''), root, true);
+        renderContestCheckResult(text(history, 'li', ''), root, true, state);
       } else if (root.kind === 'check-effects') {
         const audit = JSON.parse(root.after);
-        const executor = roster().find(character => character.id === root.subjectId);
+        const executor = state.characters.find(character => character.id === root.subjectId);
         const check = executor.history.events.find(event => event.operationId === audit.checkOperationId);
         const details = [`${root.sequence}. 检定及后果 · ${personName(executor.id)} · ${describeCheckResult(check)}`];
         if (audit.healthOperationId) {
-          for (const character of roster()) {
+          for (const character of state.characters) {
             const event = character.history.events.find(event => event.operationId === audit.healthOperationId);
             if (event) details.push(`${personName(character.id)} 生命值 ${event.before.hitPoints} → ${event.after.hitPoints}`);
           }
@@ -1677,19 +1742,26 @@
         text(history, 'li', [`${root.sequence}. DM 直接定位`, ...placementHistory(root)].join('；'));
       } else {
         const combatEvent = combatEvents.get(root.operationId);
-        const audit = combatEvent ? combatAudit(combatEvent) : [];
+        const audit = combatEvent ? combatAudit(combatEvent, state) : [];
         if (audit.length) {
           text(history, 'li', [`${root.sequence}. ${audit[0]}`, ...audit.slice(1), ...placementHistory(root), ...clockHistory(root)].join('；'));
           continue;
         }
-        const event = roster().find(character => character.id === root.subjectId)?.history?.events?.find(event => event.operationId === root.operationId);
+        const event = state.characters.find(character => character.id === root.subjectId)?.history?.events?.find(event => event.operationId === root.operationId);
         const recovery = arcaneRecoveryResult(event);
         const check = event?.checkResult ? describeCheckResult(event) : '';
         text(history, 'li', `${root.sequence}. ${operationName(root.kind)}${allPeople().some(character => character.id === root.subjectId) ? ` · ${personName(root.subjectId)}` : ''}${root.kind === 'note' ? ` · ${root.after}` : ''}${check ? ` · ${check}` : ''}${recovery ? ` · ${recovery}` : ''}`);
       }
     }
-    if (!byId('storage-notes').hidden) renderCampaignNotes();
-    if (!byId('campaign-log-overlay').hidden) scrollToLatestHistory();
+  }
+  function renderDomain(state) {
+    refreshRuleChoices();
+    renderSpaces(state);
+    renderCharacterBrowser();
+    renderGroupCheckForm(state);
+    renderContestCheckForm(state);
+    byId('storage-history').dataset.eventTail = String(state.eventTail);
+    if (!byId('campaign-log-overlay').hidden) loadHistory();
     const world = byId('domain-world-summary'); world.replaceChildren();
     text(world, 'h3', '场景概览');
     table(world, ['地点', '相邻地点', '当前角色'], (state.nodes || []).map(node => [spaceName({kind: 'WORLD', id: node.id}),
@@ -1933,13 +2005,13 @@
       text(box, executing ? 'h3' : 'summary', title);
       if (active && executing && battle.status === 'ACTIVE') text(box, 'p', `第 ${battle.round} 轮 · 当前 ${personName(active)}`);
       if (battle.status !== 'ENDED' && battle.handoff?.exit) text(box, 'p', `场景撤出格 ${cellLabel(battle.handoff.exit)}`, 'combat-exit');
-      if (battle.status === 'ACTIVE') for (const withdrawal of encounterWithdrawals(history))
+      if (battle.status === 'ACTIVE') for (const withdrawal of history.withdrawals)
         text(box, 'p', `${personName(withdrawal.actorId)} 从 ${cellLabel(withdrawal.position)} 撤出战斗`, 'creature-withdrawn');
       const ceasefire = history.events.findLast(event => event.command.kind === 'CONFIRM_CEASEFIRE');
       if (ceasefire && battle.status !== 'ACTIVE') {
         const handoff = text(box, 'section', '', 'combat-handoff');
         text(handoff, 'h4', '停战记录 · 恢复探索');
-        table(handoff, ['参与者', '去向', '停战时的位置', '停战时的生命状态', '停战时的装备'], ceasefireRows(ceasefire, state));
+        table(handoff, ['参与者', '去向', '停战时的位置', '停战时的生命状态', '停战时的装备'], ceasefireRows(ceasefire));
         if (executing) {
           const clock = state.space.clocks.find(row => row.space.kind === 'SCENE' && row.space.id === battle.combatId);
           const deadlines = new Map(state.deadlines.filter(d => sameSpace(d.space, clock.space)).map(d => [d.subjectId, d.spaceDeadline]));
@@ -2848,11 +2920,59 @@
     }
     return effects;
   }
+  // The first selected event after a gap supplies its exact predecessor. Local versions
+  // stay absolute, so a page never depends on events fetched for a different revision.
+  function restoreEventViews(state) {
+    if (!state) return state;
+    const versions = new Map();
+    function expand(history, scene, id) {
+      const known = new Map();
+      for (const event of history.events) {
+        const version = event.before;
+        const previous = version === null ? null : known.get(version) || history.bases[version];
+        if ((previous?.version ?? null) !== version) throw new Error('历史前置版本缺失');
+        if (previous) known.set(version, previous);
+        event.before = previous;
+        const result = scene ? event.resolution : event;
+        const after = result.after = {...previous, ...result.after};
+        if (after.version !== (version ?? -1) + 1 || (!scene && after.characterId !== id))
+          throw new Error('历史版本不连续');
+        known.set(after.version, after);
+        if (!scene) continue;
+        event.attackTotals = history.attackTotals;
+        if (result.explorationMovement) result.explorationMovement.path = event.command.path;
+        // A changed roster is a complete array. Otherwise only changed actors travel by ID.
+        if (!Array.isArray(after.combatants)) {
+          const changes = new Map(Object.entries(after.combatants));
+          after.combatants = previous.combatants.map(actor => {
+            if (!changes.has(actor.characterId)) return actor;
+            const changed = changes.get(actor.characterId);
+            if (changed.characterId !== actor.characterId) throw new Error('历史成员身份不符');
+            changes.delete(actor.characterId);
+            return changed;
+          });
+          if (changes.size) throw new Error('历史成员不在场景名册中');
+        }
+        for (const change of [...result.healthChanges, ...result.ammunitionUses]) {
+          for (const key of ['before', 'after']) {
+            const ref = change[key];
+            const target = versions.get(ref.characterId)?.get(Number(ref.version));
+            if (!target || target.characterId !== change.characterId) throw new Error('角色历史引用无效');
+            change[key] = target;
+          }
+        }
+      }
+      if (!scene) versions.set(id, known);
+    }
+    for (const card of state.characters) expand(card.history, false, card.id);
+    for (const scene of state.combats) expand(scene, true);
+    return state;
+  }
   async function load(preferredFile = null) {
     const response = await fetch(endpoint + 'state', {credentials: 'same-origin', cache: 'no-store'});
     const body = await response.json();
     if (!response.ok) throw new Error(body.code || 'STORAGE_UNAVAILABLE');
-    view = body; render(preferredFile);
+    restoreEventViews(body.campaign?.domain); view = body; render(preferredFile);
   }
   async function digest(action, epoch, revision, fields) {
     const bytes = [];
@@ -2878,9 +2998,27 @@
       ? body.reason : body.code || 'STORAGE_UNAVAILABLE');
     failure.issues = Array.isArray(body.issues) ? body.issues : [];
     failure.operationId = body.operationId;
+    failure.capacityExceeded = body.capacityExceeded;
     return failure;
   }
+  function capacityFailureText(code, excess) {
+    if (!excess || !['CAPACITY', 'SAVE_CAPACITY', 'REPLAY_CAPACITY', 'HANDOFF_CAPACITY'].includes(code)) return '';
+    const metrics = {
+      ROOTS: ['战役记录', '条'], FILE_BYTES: ['存档文件', '字节'], FILE_NODES: ['文件 JSON 节点', '个'],
+      EXTRA_INPUT_BYTES: ['大记录额外原文', '字节'], EXTRA_EVENT_BYTES: ['大记录额外事件', '字节'],
+      ACTIVE_BYTES: ['本卷派生量', '字节']
+    };
+    const {metric, required, limit} = excess;
+    if (!Object.hasOwn(metrics, metric) || !Number.isSafeInteger(required) || !Number.isSafeInteger(limit)
+        || limit < 0 || required <= limit) return '';
+    const [label, unit] = metrics[metric];
+    const scope = code === 'HANDOFF_CAPACITY' ? '计入停战、取物、离场或回访所需的余量后，' : '';
+    return `${scope}${label}至少还差 ${(required - limit).toLocaleString('zh-CN')} ${unit}，`
+      + `上限为 ${limit.toLocaleString('zh-CN')} ${unit}。本次操作未提交。`;
+  }
   function failureText(failure) {
+    const capacity = capacityFailureText(failure.message, failure.capacityExceeded);
+    if (capacity) return capacity;
     const parts = failure.issues?.map(issue => [issue.stage, issue.moduleKey && `${issue.moduleKey}@${issue.releaseVersion || '?'}`,
       issue.expectedRawZipSha256, issue.expectedLogicalSha256, issue.path, issue.pointer].filter(Boolean).join(' · ')) || [];
     const description = messages[failure.message] || failure.message || '操作未完成，请检查输入及当前战役状态。';
@@ -2920,7 +3058,7 @@
       }
       if (action === 'domain' && fields.action?.[0] === 'manual-create' && body.commandResult?.subjectId) manualSelected = body.commandResult.subjectId;
       if (String(body.storage.epoch) !== String(epoch)) await load(preferredFile);
-      else { view = body; render(preferredFile); }
+      else { restoreEventViews(body.campaign?.domain); view = body; render(preferredFile); }
       const feedback = body.commandResult?.replayed ? '已确认先前操作，战役记录没有重复。'
         : action === 'end' ? '战役已保存并结束，可以再次打开。' : action === 'save' ? '战役已保存。'
         : action === 'pack-load' || action === 'pack-upload' ? '战役包已加载，战役已就绪。'
@@ -3670,6 +3808,8 @@
     if (byId('campaign-log-overlay').hidden) openCampaignLog();
     else closeCampaignLog();
   });
+  byId('campaign-log-older').addEventListener('click', () => loadHistory([...logCursors, logOlder]));
+  byId('campaign-log-newer').addEventListener('click', () => loadHistory(logCursors.slice(0, -1)));
   byId('campaign-notes-toggle').addEventListener('click', () => showCampaignNotes(byId('storage-notes').hidden));
   byId('campaign-log-close').addEventListener('click', () => closeCampaignLog());
   document.addEventListener('keydown', event => {

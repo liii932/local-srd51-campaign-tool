@@ -227,7 +227,7 @@ class PlayerProjectionAndCandidatesTest {
         assertDirectTargetForbidden(revoked, player, counter);
 
         var resolved = new CampaignDomainCommands().apply(shared.snapshot(), option.action(), option.input(),
-                UUID.randomUUID(), "0".repeat(64), sides -> fail("Counterspell automatically counters a cantrip"),
+                UUID.randomUUID(), sides -> fail("Counterspell automatically counters a cantrip"),
                 Actor.player(player, wizard));
         var resolvedFlow = CampaignSpaceCommands.currentBattle(resolved).current().activeFlow();
         assertEquals(CastStatus.COUNTERED, resolvedFlow.casts().getFirst().status());
@@ -558,7 +558,7 @@ class PlayerProjectionAndCandidatesTest {
     }
     private static CampaignData.Snapshot apply(CampaignData.Snapshot snapshot, String action, JsonObject input) {
         var state = new CampaignDomainCommands().apply(snapshot, action, CampaignSpaceFixtures.focused(snapshot.domains(), input),
-                UUID.randomUUID(), "0".repeat(64), sides -> 10);
+                UUID.randomUUID(), sides -> 10);
         return new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), state);
     }
     private static UUID subject(CampaignData.Snapshot snapshot) {
@@ -581,7 +581,7 @@ class PlayerProjectionAndCandidatesTest {
     private static CampaignDomainData.State submitMovement(CampaignStorageService.AccessSnapshot access, UUID player, UUID actor,
             PlayerCandidateFactory.Candidate option) {
         return new CampaignDomainCommands().apply(access.snapshot(), option.action(), option.input(), UUID.randomUUID(),
-                "0".repeat(64), sides -> fail("Movement occupancy must be resolved before dice"), Actor.player(player, actor));
+                sides -> fail("Movement occupancy must be resolved before dice"), Actor.player(player, actor));
     }
 
     private static JsonObject sharedScene(CampaignStorageService.AccessSnapshot access, UUID player) {
@@ -610,8 +610,7 @@ class PlayerProjectionAndCandidatesTest {
         input.add("focus", CampaignSpaceCommands.focusPayload(domain));
         input.add("command", CampaignDomainCodec.toJson(command));
         assertEquals("PLAYER_COMMAND_FORBIDDEN", assertThrows(StorageException.class, () -> new CampaignDomainCommands()
-                .apply(access.snapshot(), "combat-command", input, UUID.randomUUID(), "0".repeat(64),
-                        sides -> fail("Unauthorized command must be rejected before draws"), Actor.player(player, command.actorId()))).code());
+                .apply(access.snapshot(), "combat-command", input, UUID.randomUUID(), sides -> fail("Unauthorized command must be rejected before draws"), Actor.player(player, command.actorId()))).code());
     }
 
     private static final class ObservationFixture {

@@ -417,7 +417,7 @@ class CampaignWolfBiteIntegrationTest {
     }
 
     private static void assertForgedFilesRejected(Fixture fixture, byte[] complete) {
-        var forged = CampaignJson.read(complete);
+        var forged = CampaignArchiveFixture.expand(complete);
         var history = forged.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
         var current = history.getAsJsonObject("current");
         var evidence = current.getAsJsonArray("flows").asList().getLast().getAsJsonObject().getAsJsonArray("attacks").get(0)
@@ -446,11 +446,8 @@ class CampaignWolfBiteIntegrationTest {
     }
 
     private static byte[] resign(JsonObject file) {
-        var integrity = file.remove("integrity").getAsJsonObject();
         file.addProperty("fileKey", id());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
-        return CampaignJson.canonical(file);
+        return CampaignArchiveFixture.seal(file);
     }
 
     private static void reopen(Fixture fixture) throws Exception {

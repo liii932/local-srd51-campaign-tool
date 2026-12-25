@@ -59,8 +59,8 @@ class CampaignScenePlacementIntegrationTest {
             assertEquals(before.combats(), after.combats());
             var root = after.roots().getLast();
             assertEquals(pc, root.subjectId());
-            assertEquals(before.positions(), root.space().beforePositions());
-            assertEquals(after.positions(), root.space().afterPositions());
+            assertEquals(List.of(prior), root.space().beforePositions());
+            assertEquals(List.of(placed), root.space().afterPositions());
             assertTrue(root.rolls().isEmpty());
 
             command(service, "focus-set", target(CampaignSpaceData.Ref.world(node)));

@@ -11,10 +11,11 @@ class CampaignFileVectorTest {
     @Test void completeFileMatchesIndependentCanonicalEnvelopeAndDigest() throws Exception {
         var snapshot = CampaignLifecycleFixture.snapshot();
         var document = new CampaignData.Document(CampaignLifecycleFixture.FILE, snapshot);
-        String unsigned = "{\"applicationModel\":\"campaign-spaces-3\",\"campaign\":{\"campaignKey\":\""
+        String unsigned = "{\"applicationModel\":\"campaign-spaces-6\",\"campaign\":{\"campaignKey\":\""
                 + CampaignLifecycleFixture.CAMPAIGN + "\",\"eventTail\":\"2\",\"name\":\"测试\"},\"domains\":"
-                + CampaignDomainCodec.text(snapshot.domains()) + ",\"fileKey\":\"" + CampaignLifecycleFixture.FILE
-                + "\",\"fileKind\":\"RULE_BOUND_CAMPAIGN\",\"formatVersion\":3";
+                + new String(CampaignJson.canonical(CampaignArchiveFixture.archive(
+                        CampaignDomainCodec.toJson(snapshot.domains()).getAsJsonObject())), StandardCharsets.UTF_8) + ",\"fileKey\":\"" + CampaignLifecycleFixture.FILE
+                + "\",\"fileKind\":\"RULE_BOUND_CAMPAIGN\",\"formatVersion\":5";
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         sha.update("DND-CAMPAIGN-FILE\0".getBytes(StandardCharsets.US_ASCII));
         sha.update("1\0".getBytes(StandardCharsets.US_ASCII));

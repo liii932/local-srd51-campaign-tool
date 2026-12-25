@@ -180,7 +180,7 @@ class SqliteSchemaTest {
     @Test
     void declaredDeferredCyclesAreSupportedButImmediateCycleIsRejectedBeforeDdl() throws Exception {
         String cycle = """
-            {"declarationVersion":1,"applicationModel":"campaign-spaces-3","storageModel":"sqlite-campaign-3","dialect":"sqlite-strict-1","modules":[
+            {"declarationVersion":1,"applicationModel":"campaign-spaces-6","storageModel":"sqlite-campaign-8","dialect":"sqlite-strict-1","modules":[
               {"id":"core","dependsOn":[],"tables":[
                 {"name":"core_b","columns":[{"name":"id","type":"uuid","nullable":false}],"primaryKey":["id"],"uniqueKeys":[],"foreignKeys":[{"name":"fk_core_b_a","columns":["id"],"references":{"table":"core_a","columns":["id"]},"onDelete":"NO_ACTION","onUpdate":"NO_ACTION","deferred":true}],"checks":[],"indexes":[]},
                 {"name":"core_a","columns":[{"name":"id","type":"uuid","nullable":false}],"primaryKey":["id"],"uniqueKeys":[],"foreignKeys":[{"name":"fk_core_a_b","columns":["id"],"references":{"table":"core_b","columns":["id"]},"onDelete":"NO_ACTION","onUpdate":"NO_ACTION","deferred":true}],"checks":[],"indexes":[]}

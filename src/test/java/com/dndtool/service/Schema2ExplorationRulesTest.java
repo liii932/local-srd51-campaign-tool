@@ -73,9 +73,42 @@ class Schema2ExplorationRulesTest {
         assertEquals(0, context.sceneSecond());
         assertEquals(new Position(0, 0), prone.combatants().getFirst().position());
     }
+    @Test void timedExplorationUsesItsPreparedIntervalAndStillVerifiesTheExactResult() {
+        var rules = new Schema2CombatRules();
+        var deployments = List.of(new Deployment(fixture.a, new Position(0, 0), 0),
+                new Deployment(fixture.b, new Position(2, 0), 1));
+        var before = rules.place(fixture.material, UUID.randomUUID(), fixture.combat, fixture.campaign,
+                fixture.roster, null, Schema2CombatState.Command.openScene(deployments, List.of()), Map.of()).after();
+        for (var command : List.of(Schema2CombatState.Command.exploreMove(fixture.a, List.of(new Position(1, 0))),
+                Schema2CombatState.Command.advanceTime(fixture.a, 3_601))) {
+            var operation = UUID.randomUUID();
+            var prepared = rules.preflight(operation, fixture.combat, fixture.campaign, fixture.roster, before, command);
+            var time = prepared.explorationTime();
+            var seconds = command.kind() == Kind.EXPLORATION_MOVE ? 6 : 3_601;
+            assertEquals(Schema2ExplorationRules.advanceTime(fixture.roster, seconds,
+                    Schema2CombatRules.key(operation, "scene-owner")), time);
+            var result = rules.resolve(prepared, die -> fail("Unexpected roll"));
+            assertEquals(2, result.healthChanges().size());
+            for (int i = 0; i < time.changes().size(); i++) assertSame(time.changes().get(i), result.healthChanges().get(i));
+            rules.verify(operation, fixture.combat, fixture.campaign, fixture.roster, before, command, result);
+            assertThrows(IllegalArgumentException.class, () -> rules.verify(UUID.randomUUID(), fixture.combat,
+                    fixture.campaign, fixture.roster, before, command, result));
+        }
+    }
     @Test void worldHealthResolvesPublishedVitalSourceInsteadOfAcceptingAnAmount() {
-        var prepared=Schema2ExplorationRules.prepareHealth(fixture.roster,exploration(),fixture.a,new HealthInput(HEALTH,DAMAGE,null,"DM confirms this direct environmental damage source."));
-        var result=new Schema2CharacterHealthRules().resolve(prepared.prepared(),List.of(),null,null);
+        var rules = new Schema2CombatRules();
+        var deployments = List.of(new Deployment(fixture.a, new Position(0, 0), 0),
+                new Deployment(fixture.b, new Position(1, 0), 1));
+        var before = rules.place(fixture.material, UUID.randomUUID(), fixture.combat, fixture.campaign,
+                fixture.roster, null, Schema2CombatState.Command.openScene(deployments, List.of()), Map.of()).after();
+        var input = new HealthInput(HEALTH, DAMAGE, null, "DM confirms this direct environmental damage source.");
+        var command = Schema2CombatState.Command.worldHealth(fixture.a, fixture.a, input);
+        var plan = rules.preflight(UUID.randomUUID(), before.combatId(), before.campaignId(), fixture.roster, before, command);
+        var prepared = plan.explorationHealth();
+        var result = new Schema2CharacterHealthRules().resolve(prepared, List.of(), null, null);
+        var resolved = rules.resolve(plan, sides -> { throw new AssertionError("Fixed damage requested a die"); });
+        assertEquals(result.result(), resolved.healthChanges().getFirst().healthResult());
+        assertEquals(result.state(), resolved.healthChanges().getFirst().after());
         assertEquals(6,result.result().rolledAmount());assertEquals(fixture.roster.get(fixture.a).character().hitPoints()-6,result.state().hitPoints());
         assertThrows(IllegalArgumentException.class,()->Schema2ExplorationRules.prepareHealth(fixture.roster,exploration(),fixture.a,new HealthInput(HEALTH,null,null,"DM requests an unsupported source-less health transition.")));
     }

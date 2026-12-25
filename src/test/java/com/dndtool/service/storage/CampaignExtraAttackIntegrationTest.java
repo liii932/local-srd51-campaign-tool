@@ -291,7 +291,7 @@ class CampaignExtraAttackIntegrationTest {
         feature.addProperty("executionAlgorithm", "UNKNOWN_FIGHTER_ATTACKS");
         assertCode("INVALID_FILE", () -> service.importFile(resign(material)));
 
-        var wrongOrdinal = CampaignJson.read(complete);
+        var wrongOrdinal = CampaignArchiveFixture.expand(complete);
         var history = wrongOrdinal.getAsJsonObject("domains").getAsJsonArray("combats").asList().stream()
                 .map(JsonElement::getAsJsonObject)
                 .filter(combat -> scene.toString().equals(combat.getAsJsonObject("current").get("combatId").getAsString()))
@@ -308,11 +308,8 @@ class CampaignExtraAttackIntegrationTest {
     }
 
     static byte[] resign(JsonObject file) {
-        var integrity = file.remove("integrity").getAsJsonObject();
         file.addProperty("fileKey", id());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(file)));
-        file.add("integrity", integrity);
-        return CampaignJson.canonical(file);
+        return CampaignArchiveFixture.seal(file);
     }
 
     private static Opportunity pending(Window window, UUID actor) {

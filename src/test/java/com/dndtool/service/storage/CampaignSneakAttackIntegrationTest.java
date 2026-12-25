@@ -276,7 +276,7 @@ class CampaignSneakAttackIntegrationTest {
     }
 
     private static void rejectChangedWitness(Fixture game, byte[] complete, UUID attacker) {
-        var file = CampaignJson.read(complete);
+        var file = CampaignArchiveFixture.expand(complete);
         var battle = file.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
         var event = battle.getAsJsonArray("events").asList().getLast().getAsJsonObject();
         for (var state : List.of(battle.getAsJsonObject("current"), event.getAsJsonObject("resolution").getAsJsonObject("after"))) {

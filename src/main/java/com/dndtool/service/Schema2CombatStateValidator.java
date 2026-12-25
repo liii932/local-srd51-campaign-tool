@@ -19,8 +19,8 @@ final class Schema2CombatStateValidator {
     private Schema2CombatStateValidator() { }
     static void validate(Battle b) {
         try {
-            id(b.combatId());id(b.campaignId());check(!b.combatId().equals(b.campaignId())&&b.combatRule()!=null&&b.combatRule().ruleType().equals("adventure.combat")&&b.status()!=null&&b.round()>0&&b.turnNumber()>0&&b.version()>=0&&b.version()<Schema2CombatRules.MAX_FACTS);
-            check(b.combatants().size()<=64&&b.flows().size()<=128&&Schema2CombatHandoffRules.validState(b));
+            id(b.combatId());id(b.campaignId());check(!b.combatId().equals(b.campaignId())&&b.combatRule()!=null&&b.combatRule().ruleType().equals("adventure.combat")&&b.status()!=null&&b.round()>0&&b.turnNumber()>0&&Schema2CombatHistory.versionFits(b.version(), 0));
+            check(b.combatants().size()<=64&&b.flows().size()<=Schema2CombatRules.MAX_FLOWS&&Schema2CombatHandoffRules.validState(b));
             check(b.initiative().isEmpty() ? Schema2CombatHandoffRules.canHaveEmptyInitiative(b)
                     : b.initiative().size()<=b.combatants().size()
                         && (b.status()!=Status.ACTIVE || b.initiative().size()==b.combatParticipants().size())

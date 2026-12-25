@@ -130,7 +130,7 @@ class CampaignRogueCombatIntegrationTest {
     }
 
     private static void rejectAlteredExpertise(Fixture game, byte[] complete) {
-        var changed = CampaignJson.read(complete);
+        var changed = CampaignArchiveFixture.expand(complete);
         var combat = changed.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
         var event = combat.getAsJsonArray("events").asList().getLast().getAsJsonObject();
         for (var state : List.of(combat.getAsJsonObject("current"),
@@ -140,10 +140,8 @@ class CampaignRogueCombatIntegrationTest {
             roll.addProperty("skillBonus", "2");
             roll.addProperty("total", Integer.toString(roll.get("total").getAsInt() - 2));
         }
-        var integrity = changed.remove("integrity").getAsJsonObject();
         changed.addProperty("fileKey", UUID.randomUUID().toString());
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(changed)));
-        changed.add("integrity", integrity);
+        CampaignArchiveFixture.seal(changed);
         assertEquals("INVALID_FILE", assertThrows(StorageException.class,
                 () -> game.service.importFile(CampaignJson.canonical(changed))).code());
     }

@@ -282,20 +282,22 @@ class Schema2CombatRulesTest {
         assertEquals(beforeClose, battle);
         assertEquals(beforeRoster, roster);
     }
-    @Test void startReservesAllRuntimeRoundTimeAndMaximumStableRecoveryOnlyAtAdmission() {
-        assertEquals(253,Schema2CombatRules.START_TIME_HEADROOM_MINUTES);
-        long boundary=Schema2CharacterRestRules.MAX_MINUTE-Schema2CombatRules.START_TIME_HEADROOM_MINUTES;
-        setClock(boundary+1,59);
+    @Test void eachRoundKeepsRoomForCeasefireAndMaximumStableRecovery() {
+        long boundary = Schema2CharacterRestRules.MAX_MINUTE - 241;
+        setClock(boundary,55);
         var command=Command.start(List.of(new Deployment(a,new Position(0,0),0),new Deployment(b,new Position(2,0),1)),List.of(a,b));
         var failure=assertThrows(IllegalArgumentException.class,()->rules.preflight(UUID.randomUUID(),combat,campaign,roster,null,command));
         assertEquals("S2_COMBAT_TIME_CAPACITY",failure.getMessage());assertNull(battle);
-        setClock(boundary,59);start(new Position(0,0),new Position(2,0));
+        setClock(boundary,48);start(new Position(0,0),new Position(2,0));
         apply(Command.action(Kind.END_TURN,a));apply(Command.action(Kind.END_TURN,b));
-        for(Context context:roster.values()) {assertEquals(boundary+1,context.character().rest().minute());assertEquals(5,context.character().rest().second());}
-        apply(Command.action(Kind.END_TURN,a));apply(Command.action(Kind.END_COMBAT,b));
+        for(Context context:roster.values()) {assertEquals(boundary,context.character().rest().minute());assertEquals(54,context.character().rest().second());}
+        apply(Command.action(Kind.END_TURN,a));
+        assertEquals("S2_COMBAT_TIME_CAPACITY", assertThrows(IllegalArgumentException.class,
+                () -> rules.preflight(UUID.randomUUID(),combat,campaign,roster,battle,Command.action(Kind.END_TURN,b))).getMessage());
+        apply(Command.action(Kind.END_COMBAT,b));
         assertEquals(Status.EXPLORATION,battle.status());
         apply(Command.action(Kind.CLOSE_SCENE,b));assertEquals(Status.ENDED,battle.status());
-        for(Context context:roster.values())assertEquals(11,context.character().rest().second());
+        for(Context context:roster.values())assertEquals(0,context.character().rest().second());
     }
     private void setClock(long minute,int second) {
         for(var entry:Map.copyOf(roster).entrySet()) {

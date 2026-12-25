@@ -81,7 +81,7 @@ async function main() {
     async function syncHostAfterPlayerAction() {
       const current = await readHost();
       await host.getByRole('button', {name: '刷新席位', exact: true}).click();
-      await waitForHistoryCount(host, current.campaign.domain.roots.length);
+      await waitForHistoryCount(host, current.campaign.domain.eventTail);
       await waitForStorageReady(host);
       return current;
     }
@@ -1062,7 +1062,7 @@ async function main() {
       await checkPending(attack());
       const stale = await postPlayer(attacker, 'command', {...oldRequest, connectionId: attackerWriter}, attackerWriter);
       assert.deepEqual([stale.status, stale.code], [409, 'PLAYER_VIEW_EXPIRED']);
-      assert.equal((await readHost()).campaign.domain.roots.length, savedDomain.roots.length);
+      assert.equal((await readHost()).campaign.domain.eventTail, savedDomain.eventTail);
 
       const chosen = await clickPlayerCommand(attacker, decision(attacker, decisionLabels[0]), decisionLabels[0]);
       await update();
@@ -1082,13 +1082,13 @@ async function main() {
       assert.equal(usedEvent.command.kind, 'USE_SNEAK_ATTACK');
       assert.ok(usedEvent.resolution.rolls.every(row => row.sides !== 20));
       assert.equal(usedEvent.resolution.rolls.filter(row => row.purpose === 'SNEAK_ATTACK_DAMAGE').length, diceCount);
-      assert.equal(state.campaign.domain.roots.length, savedDomain.roots.length + 1);
+      assert.equal(state.campaign.domain.eventTail, savedDomain.eventTail + 1);
       assert.equal(state.campaign.domain.roots.at(-1).actor.memberId, members[0]);
       const repeated = await postPlayer(attacker, 'command', chosen.request, attackerWriter);
       assert.deepEqual([repeated.status, repeated.code], [409, 'PLAYER_VIEW_EXPIRED']);
       assert.deepEqual((await receiptFor(attacker, chosen.request, attackerWriter)).receipt, chosen.receipt);
       assert.equal((await receiptFor(observer, chosen.request, observerWriter)).receipt.state, 'UNVERIFIED');
-      assert.equal((await readHost()).campaign.domain.roots.length, savedDomain.roots.length + 1);
+      assert.equal((await readHost()).campaign.domain.eventTail, savedDomain.eventTail + 1);
       await attacker.locator('#player-receipt').filter({hasText: `已使用偷袭 · 伤害合计 ${used.damage}`}).waitFor();
       await host.locator('.sneak-attack-result').filter({hasText: `伤害合计 ${used.damage}`}).waitFor();
 
@@ -1203,7 +1203,7 @@ async function main() {
         precondition: offeredHide.precondition, requestId: await observer.evaluate(() => crypto.randomUUID())};
       const denied = await postPlayer(observer, 'command', stolen, observerConnection, observerCsrf);
       assert.deepEqual({status: denied.status, code: denied.code}, {status: 409, code: 'PLAYER_VIEW_EXPIRED'});
-      assert.equal((await readHost()).campaign.domain.roots.length, domain().roots.length);
+      assert.equal((await readHost()).campaign.domain.eventTail, domain().eventTail);
       const {request: exact, receipt: hideReceipt} = await rogueCommand('灵巧动作：躲藏');
       assert.equal(exact.candidateId, offeredHide.id);
       assert.equal(exact.precondition, offeredHide.precondition);
@@ -1317,7 +1317,7 @@ async function main() {
         assert.equal(monsterState().hitPoints, Math.max(0, before.hitPoints - attackResult.damage));
         assert.equal(monsterState().dead, attackResult.dropped);
         await attacker.locator('#player-receipt').filter({hasText: `上次攻击${attackResult.hit ? '命中' : '未命中'}，造成 ${attackResult.damage} 点伤害`}).waitFor();
-        await waitForHistoryCount(host, domain().roots.length);
+        await waitForHistoryCount(host, domain().eventTail);
         return attempt;
       }
 
@@ -1433,9 +1433,9 @@ async function main() {
         assert.equal(monsterHp(after), Math.max(0, monsterHp(before) - outcome.damage));
         assert.equal(outcome.dropped, monsterHp(after) === 0);
         assert.deepEqual(character(after, wizard).state.resources, slots);
-        assert.equal(after.roots.length, before.roots.length + 1);
+        assert.equal(after.eventTail, before.eventTail + 1);
         assert.equal(after.roots.at(-1).actor.memberId, members[0]);
-        await waitForHistoryCount(host, after.roots.length);
+        await waitForHistoryCount(host, after.eventTail);
         const privateView = JSON.stringify((await readPlayer(observer)).view);
         assert.ok(!/火焰箭|Fire Bolt|cantripResult|lastCantrip|spellAttack|selectedD20|finalArmorClass/.test(privateView));
         await observer.locator('#player-receipt').waitFor({state: 'hidden'});
@@ -1453,7 +1453,7 @@ async function main() {
       await field('domain-cantrip', 'targetId').selectOption(dmTarget);
       state = await domainAction('domain-cantrip');
       const afterDmCast = state.campaign.domain;
-      assert.equal(afterDmCast.roots.length, beforeDmCast.roots.length + 1);
+      assert.equal(afterDmCast.eventTail, beforeDmCast.eventTail + 1);
       const dmRoot = afterDmCast.roots.at(-1);
       assert.equal(dmRoot.kind, 'combat-command');
       assert.deepEqual(dmRoot.actor, {kind: 'DM', memberId: null, representedMemberId: members[0], characterId: wizard});
@@ -1478,6 +1478,12 @@ async function main() {
       const row = name => openingOptions.locator('.opening-participant').filter({has: host.getByText(name, {exact: true})});
       const history = () => state.campaign.domain.combats.find(c => c.current.combatId === scene);
       const openingEvent = () => history().events.findLast(event => event.command.kind === 'REENTER_COMBAT');
+      const openingState = () => {
+        const events = history().events;
+        const index = events.findLastIndex(event => event.command.kind === 'REENTER_COMBAT');
+        assert.ok(index >= 0);
+        return events.slice(0, index + 1).reduce((prior, event) => ({...(history().bases[event.before] || prior), ...event.resolution.after}), {});
+      };
       const summary = host.locator('#domain-combat-summary');
       const ownCard = page => page.locator('#player-cards .character-card');
       const openingBudget = async page => (await readPlayer(page)).view.cards[0].turnBudget;
@@ -1504,7 +1510,7 @@ async function main() {
           await openingOptions.getByRole('alert').filter({hasText: '共同隐匿至少需要两名同组成员'}).waitFor();
           const untouched = (await readHost()).campaign.domain.combats.find(c => c.current.combatId === scene);
           assert.equal(untouched.current.status, 'EXPLORATION');
-          assert.equal(untouched.events.length, history().events.length);
+          assert.equal(untouched.eventCount, history().eventCount);
         }
         for (const name of wolfNames.slice(1)) await pick(name, '开场隐匿', '共同隐匿 · 组 1');
         await pick('营地战士', '开场隐匿', '独立隐匿');
@@ -1537,7 +1543,7 @@ async function main() {
         assert.ok(initiative(secondWolf).ordinal < initiative(monster).ordinal);
         assert.equal(resolution.rolls.filter(roll => roll.purpose === 'INITIATIVE').length, 4);
         assert.equal(resolution.rolls.filter(roll => roll.purpose === 'OPENING_STEALTH').length, 2);
-        const checks = resolution.after.observation.checks.filter(check => check.openingOperationId === event.operationId);
+        const checks = openingState().observation.checks.filter(check => check.openingOperationId === event.operationId);
         const wolfChecks = checks.filter(check => wolves.includes(check.actorId));
         assert.equal(wolfChecks.length, 4);
         assert.equal(new Set(wolfChecks.map(check => check.rollSource)).size, 1);
@@ -1565,7 +1571,7 @@ async function main() {
       assert.ok(!/openingOperationId|initiativeGroups|stealthGroups|rollSource|OPENING_STEALTH|opposingScore/.test(privateView));
       await playerCommand(/^结束我的回合/, victimPage);
       state = await readHost();
-      await waitForHistoryCount(host, state.campaign.domain.roots.length);
+      await waitForHistoryCount(host, state.campaign.domain.eventTail);
       assert.equal(battle().round, 1);
       assert.equal(state.campaign.domain.roots.at(-1).actor.memberId, members[seats.indexOf(victimPage)]);
       assert.equal(history().turnBudgets[victim.characterId].reactionAvailable, true);
@@ -1591,7 +1597,7 @@ async function main() {
         await advanceTo(other);
       }
       assert.equal(actor(other).actionsRemaining, 1);
-      assert.equal(openingEvent().resolution.after.monsters.length, wolves.length);
+      assert.equal(openingState().monsters.length, wolves.length);
       await assertMonsterHiddenFromObserver();
       await hostAction('end', () => host.locator('#storage-end').click());
       assert.equal((await readHost()).storage.state, 'IDLE');
@@ -1763,9 +1769,9 @@ async function main() {
       const hp = Math.max(0, monsterHp(before) - shot.damageAmount);
       assert.deepEqual(outcome, {damage: shot.damageAmount, dropped: hp === 0, hit: shot.hit});
       assert.equal(monsterHp(after), hp);
-      assert.equal(after.roots.length, before.roots.length + 1);
+      assert.equal(after.eventTail, before.eventTail + 1);
       assert.equal(after.roots.at(-1).actor.memberId, members[0]);
-      await waitForHistoryCount(host, after.roots.length);
+      await waitForHistoryCount(host, after.eventTail);
       const shotEvidence = combatSummary.locator('.character-shot-result')
         .filter({hasText: `护甲等级 ${shot.finalArmorClass} ·`});
       await assertLongRange(shot, shotEvidence, /射击 · 85 尺（长射程） · 已用 1 支箭/);
@@ -1833,10 +1839,10 @@ async function main() {
         await attacker.locator('#player-receipt').filter({hasText: `上次攻击${outcome.hit ? '命中' : '未命中'}，造成 ${outcome.damage} 点伤害，${outcome.dropped ? '击倒了目标' : '未击倒目标'}`}).waitFor();
       state = await readHost();
       const after = state.campaign.domain;
-      assert.equal(after.roots.length, before.roots.length + operations);
+      assert.equal(after.eventTail, before.eventTail + operations);
       assert.equal(after.roots.at(-1).actor.memberId, members[0]);
       assert.equal(after.space.monsters.find(m => m.id === wolf).hitPoints, Math.max(0, beforeHp - outcome.damage));
-      await waitForHistoryCount(host, after.roots.length);
+      await waitForHistoryCount(host, after.eventTail);
       if (!outcome.hit) await endTurn();
     }
     assert.ok(outcome.hit && outcome.damage > 0, 'Expected a server-rolled damaging hit');

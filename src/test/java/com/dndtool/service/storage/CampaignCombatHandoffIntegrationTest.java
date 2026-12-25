@@ -26,9 +26,11 @@ import org.junit.jupiter.api.io.TempDir;
 import static com.dndtool.service.Schema2CombatState.*;
 import static com.dndtool.service.Schema2CharacterRuntime.SCENE_DROPPED_ITEM_RECOVERED;
 import static com.dndtool.service.storage.CampaignSpaceData.Ref;
+import static com.dndtool.service.storage.CampaignRuleFixtures.fillChecks;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CampaignCombatHandoffIntegrationTest {
+    private final CampaignSpaceCommands spaces = new CampaignSpaceCommands(new CampaignDomainEngine());
     @TempDir Path temporary;
 
     @Test void sameSavedHitSupportsEitherOutcomeAndWithdrawalCommitsOnlyTheActualMover() throws Exception {
@@ -90,6 +92,21 @@ class CampaignCombatHandoffIntegrationTest {
             assertTrue(game.battle().combatants().stream().noneMatch(actor -> actor.characterId().equals(fighter)));
             game.combat(Command.action(Kind.CONFIRM_CEASEFIRE, null));
             reopen(game);
+            var pages = CampaignHistoryViewTest.startPageAtLastOperation(game.service.accessSnapshot().snapshot());
+            var latest = pages.read(0, false);
+            var events = latest.getAsJsonArray("combats").get(0).getAsJsonObject().getAsJsonArray("events");
+            assertEquals(1, events.size());
+            var ceasefire = events.get(0).getAsJsonObject().getAsJsonObject("ceasefire");
+            assertEquals(fighter.toString(), ceasefire.getAsJsonArray("withdrawals").get(0)
+                    .getAsJsonObject().get("actorId").getAsString());
+            assertEquals(node.toString(), ceasefire.getAsJsonObject("positions").getAsJsonObject(fighter.toString())
+                    .getAsJsonObject("space").get("id").getAsString());
+            assertEquals(hp, ceasefire.getAsJsonObject("characters").getAsJsonObject(fighter.toString()).get("hitPoints").getAsLong());
+            var earlier = pages.read(latest.get("olderBefore").getAsLong(), false);
+            var battle = earlier.getAsJsonArray("combats").get(0).getAsJsonObject();
+            assertEquals(CampaignCombatView.weaponAttackTotal(hit), battle.getAsJsonObject("attackTotals")
+                    .get(hit.frameKey().toString()).getAsInt());
+            assertEquals(latest, pages.read(0, false));
             assertEquals(Status.EXPLORATION, game.battle().status());
             assertEquals(outside, CampaignSpaceCommands.position(game.state(), fighter));
             assertEquals(gear, game.card(fighter).equipment());
@@ -148,7 +165,7 @@ class CampaignCombatHandoffIntegrationTest {
             assertEquals(0, game.actor(fighter).movementSpentHalfFeet());
             assertTrue(game.battle().handoff().withdrawals().isEmpty());
             game.combat(Command.action(Kind.CONFIRM_CEASEFIRE, null));
-            pickupsRemainPossibleNearSceneCapacity(game, fighter, List.of(dagger, shield), List.of(fighter, ally, hound));
+            pickupsRemainPossibleAcrossArchiveBoundary(game, fighter, List.of(dagger, shield), List.of(fighter, ally, hound));
             reopen(game);
             var pc = game.card(fighter);
             assertEquals(0, pc.hitPoints());
@@ -249,6 +266,10 @@ class CampaignCombatHandoffIntegrationTest {
             var requestJson = CampaignJson.read(audit.get("request").getAsString().getBytes(StandardCharsets.UTF_8));
             requestJson.addProperty("characterVersion", Long.toString(startCard.version() - 1));
             audit.addProperty("request", new String(CampaignJson.canonical(requestJson), StandardCharsets.UTF_8));
+            var wrongIntent = assertThrows(StorageException.class,
+                    () -> new CampaignCodec().decode(CampaignExtraAttackIntegrationTest.resign(tampered.deepCopy())));
+            assertEquals("Root intent differs from the original request", wrongIntent.getCause().getMessage());
+            savedRoot.addProperty("intent", CampaignDomainCommands.domainIntent(root.revision(), root.kind(), requestJson, root.actor()));
             var invalid = assertThrows(StorageException.class,
                     () -> new CampaignCodec().decode(CampaignExtraAttackIntegrationTest.resign(tampered)));
             assertEquals("INVALID_FILE", invalid.code());
@@ -302,7 +323,7 @@ class CampaignCombatHandoffIntegrationTest {
                     null, 10, false, false, "调查桥面");
             var command = new Schema2CharacterRuntime.Command("CHECK_RESOLVED", null, 0, null, null, null,
                     Schema2CharacterRuntime.GrowthChoices.EMPTY, null, check);
-            var beforeLastCheck = fillChecks(state, ally, command, Schema2CharacterRuntime.MAX_EVENTS - 6);
+            var beforeLastCheck = fillChecks(state, ally, command, 5, 1);
             var oneCheckFits = directCheck(snapshot, beforeLastCheck, ally, command, sides -> 10);
             IntUnaryOperator noDice = sides -> { throw new AssertionError("Unexpected d" + sides); };
             assertEquals("S2_CHARACTER_CAPACITY", assertThrows(IllegalArgumentException.class,
@@ -312,7 +333,7 @@ class CampaignCombatHandoffIntegrationTest {
             assertEquals("S2_CHARACTER_CAPACITY", assertThrows(IllegalArgumentException.class,
                     () -> CampaignCheckEffects.resolveAdjudication(oneCheckFits, decision, UUID.randomUUID(), noDice)).getMessage());
 
-            var nearFullEntrant = fillChecks(oneCheckFits, entrant, command, Schema2CharacterRuntime.MAX_EVENTS - 4);
+            var nearFullEntrant = fillChecks(oneCheckFits, entrant, command, 4, 0);
             var focus = new JsonObject(); focus.add("target", CampaignSpaceCommands.refJson(Ref.world(world)));
             var atAnchor = spaceCommand(snapshot, nearFullEntrant, "focus-set", focus);
             var enter = enterPayload(atAnchor, scene, new Deployment(entrant, new Position(8, 7), 0));
@@ -323,7 +344,8 @@ class CampaignCombatHandoffIntegrationTest {
             state = oneCheckFits;
             for (int step = 5; step > 0; step--)
                 state = runCommand(snapshot, state, scene, Command.exploreMove(owner, straightLeg(original.x() + 6 * step, -1)));
-            assertEquals(Schema2CharacterRuntime.MAX_EVENTS - 1, ownerState(state, ally).version());
+            assertEquals(ownerState(oneCheckFits, ally).version() + 5, ownerState(state, ally).version());
+            assertEquals(0, clocksLeft(state, ally));
             assertEquals(original, CampaignSpaceCommands.position(state, owner).grid());
             state = recoverItems(snapshot, state, scene, owner, List.of(item));
             var leave = new JsonObject(); var subjects = new JsonArray();
@@ -336,12 +358,12 @@ class CampaignCombatHandoffIntegrationTest {
             var resting = runCommand(snapshot, readyAtOrigin, scene,
                     Command.monsterRest(Kind.BEGIN_MONSTER_REST, hound, null, MonsterRestKind.SHORT));
             var rest = CampaignSpaceCommands.currentBattle(resting).current().monsterRests().getLast();
-            var lastClockEvent = fillChecks(resting, ally, command, Schema2CharacterRuntime.MAX_EVENTS - 1);
+            var lastClockEvent = fillChecks(resting, ally, command, 1, 0);
             var completed = runCommand(snapshot, lastClockEvent, scene,
                     Command.monsterRest(Kind.COMPLETE_MONSTER_REST, hound, rest.restKey(), MonsterRestKind.SHORT));
             assertEquals(MonsterRestStatus.COMPLETED,
                     CampaignSpaceCommands.currentBattle(completed).current().monsterRests().getLast().status());
-            assertEquals(Schema2CharacterRuntime.MAX_EVENTS - 1, ownerState(completed, ally).version());
+            assertEquals(0, clocksLeft(completed, ally));
             assertEquals(rest.completesAtSecond(), completed.space().clock(Ref.scene(scene)).second());
             recoverItems(snapshot, completed, scene, owner, List.of(item));
         }
@@ -465,21 +487,13 @@ class CampaignCombatHandoffIntegrationTest {
         game.submit(id(), game.access(), candidate.input(), CampaignParticipationData.Actor.player(member, owner));
     }
 
-    private static void pickupsRemainPossibleNearSceneCapacity(Fixture game, UUID owner, List<UUID> items, List<UUID> roster) {
+    private void pickupsRemainPossibleAcrossArchiveBoundary(Fixture game, UUID owner, List<UUID> items, List<UUID> roster) {
         var snapshot = game.access().snapshot();
         var state = snapshot.domains();
         UUID scene = game.battle().combatId();
-        int edits = 0;
-        for (; edits <= Schema2CombatHistory.MAX_EVENTS; edits++) {
-            var current = state;
-            try {
-                state = runCommand(snapshot, current, scene, Command.setSceneExit(new Position(edits % 2, 0)));
-            } catch (IllegalArgumentException exhausted) {
-                assertEquals("S2_COMBAT_CAPACITY", exhausted.getMessage());
-                break;
-            }
-        }
-        assertTrue(edits > 0 && edits <= Schema2CombatHistory.MAX_EVENTS);
+        // Leave the pending recovery on the other side of a sealed scene segment.
+        for (int edits = 0; edits < 260; edits++)
+            state = runCommand(snapshot, state, scene, Command.setSceneExit(new Position(edits % 2, 0)));
         state = waitStandAndRecover(snapshot, state, scene, owner, items);
         var leave = new JsonObject();
         var subjects = new JsonArray();
@@ -504,25 +518,17 @@ class CampaignCombatHandoffIntegrationTest {
         assertEquals(Status.ENDED, history.current().status());
     }
 
-    private static void pickupsRemainPossibleNearOwnerCapacity(Fixture game, UUID owner, UUID ally, UUID hound,
+    private void pickupsRemainPossibleNearOwnerCapacity(Fixture game, UUID owner, UUID ally, UUID hound,
             List<UUID> items) {
         var snapshot = game.access().snapshot();
         var state = snapshot.domains();
-        var material = state.material().restore().projection();
-        var ownerCard = state.characters().stream().filter(card -> owner.equals(card.id())).findFirst().orElseThrow();
         var check = new CheckInput(game.rule("adventure.check", "check.srd2014"), "ABILITY", "ability.wisdom",
                 null, 10, false, false, "观察桥头");
         var command = new Schema2CharacterRuntime.Command("CHECK_RESOLVED", null, 0, null, null, null,
                 Schema2CharacterRuntime.GrowthChoices.EMPTY, null, check);
-        var engine = new CampaignDomainEngine();
-        var history = ownerCard.history();
-        while (history.events().size() < Schema2CharacterRuntime.MAX_EVENTS - 11) {
-            history = engine.executeCharacter(material, ownerCard.initial(), history, command, UUID.randomUUID(), sides -> 10);
-        }
-        var changed = CampaignSpaceCommands.merge(state.characters(), List.of(new CampaignDomainEngine.CharacterRecord(
-                ownerCard.name(), ownerCard.kind(), ownerCard.initial(), history)));
-        state = new CampaignDomainData.State(state.material(), changed, state.combats(), state.nodes(), state.positions(),
-                state.items(), state.roots(), state.manual(), state.participation(), state.space());
+        // A possible bite must still have space for damage dice and the equipment change.
+        int headroom = 30;
+        state = fillChecks(state, owner, command, headroom, 0);
         UUID scene = game.battle().combatId();
         state = runCommand(snapshot, state, scene, Command.action(Kind.END_TURN, owner));
         state = runCommand(snapshot, state, scene, Command.action(Kind.END_TURN, ally));
@@ -534,9 +540,11 @@ class CampaignCombatHandoffIntegrationTest {
         state = runCommand(snapshot, state, scene, Command.action(Kind.CONFIRM_CEASEFIRE, null));
         int intervals = 0;
         var beforeLastInterval = state;
-        for (; intervals < 11; intervals++) {
+        var beforeTwoIntervals = state;
+        for (; intervals < headroom; intervals++) {
             try {
                 var after = runCommand(snapshot, state, scene, Command.advanceTime(ally, 1));
+                beforeTwoIntervals = beforeLastInterval;
                 beforeLastInterval = state;
                 state = after;
             } catch (IllegalArgumentException exhausted) {
@@ -544,7 +552,7 @@ class CampaignCombatHandoffIntegrationTest {
                 break;
             }
         }
-        assertTrue(intervals > 0 && intervals < 11);
+        assertTrue(intervals >= 2 && intervals < headroom);
         assertTrue(ownerState(state, owner).health().stable());
         var atCapacity = waitAndStand(snapshot, state, scene, owner);
         var original = CampaignSpaceCommands.position(state, owner).grid();
@@ -553,10 +561,12 @@ class CampaignCombatHandoffIntegrationTest {
         assertEquals("S2_COMBAT_CAPACITY", assertThrows(IllegalArgumentException.class,
                 () -> runCommand(snapshot, atCapacity, scene, leaveCell)).getMessage());
         state = recoverItems(snapshot, atCapacity, scene, owner, items);
-        assertEquals(Schema2CharacterRuntime.MAX_EVENTS - 4, ownerState(state, owner).version());
+        assertEquals(0, clocksLeft(state, owner));
 
-        var ready = waitAndStand(snapshot, beforeLastInterval, scene, owner);
-        assertEquals(Schema2CharacterRuntime.MAX_EVENTS - 7, ownerState(ready, owner).version());
+        var ready = waitAndStand(snapshot, beforeTwoIntervals, scene, owner);
+        var readyHistory = ready.characters().stream().filter(c -> owner.equals(c.id())).findFirst().orElseThrow().history();
+        assertEquals(2, (readyHistory.remainingRows() - items.size() * Schema2CharacterRuntime.pickupRows(readyHistory.current()))
+                / Schema2CharacterRuntime.CLOCK_ROWS);
         var moved = runCommand(snapshot, ready, scene, leaveCell);
         assertEquals(away, CampaignSpaceCommands.position(moved, owner).grid());
         var further = Command.exploreMove(owner, List.of(new Position(away.x() + 1, away.y())));
@@ -573,15 +583,15 @@ class CampaignCombatHandoffIntegrationTest {
             assertEquals(before.minute() * 60 + before.second() + 12, after.minute() * 60 + after.second());
         }
         state = recoverItems(snapshot, returned, scene, owner, items);
-        assertEquals(Schema2CharacterRuntime.MAX_EVENTS - 3, ownerState(state, owner).version());
+        assertEquals(0, clocksLeft(state, owner));
     }
 
-    private static CampaignDomainData.State waitStandAndRecover(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
+    private CampaignDomainData.State waitStandAndRecover(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
             UUID scene, UUID owner, List<UUID> items) {
         return recoverItems(snapshot, waitAndStand(snapshot, state, scene, owner), scene, owner, items);
     }
 
-    private static CampaignDomainData.State waitAndStand(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
+    private CampaignDomainData.State waitAndStand(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
             UUID scene, UUID owner) {
         var unconscious = ownerState(state, owner);
         assertTrue(unconscious.health().stable());
@@ -592,7 +602,7 @@ class CampaignCombatHandoffIntegrationTest {
         return runCommand(snapshot, state, scene, Command.action(Kind.STAND_UP, owner));
     }
 
-    private static CampaignDomainData.State recoverItems(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
+    private CampaignDomainData.State recoverItems(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
             UUID scene, UUID owner, List<UUID> items) {
         for (UUID item : items) state = runCommand(snapshot, state, scene, Command.recoverDroppedItem(owner, item));
         var equipment = ownerState(state, owner).equipment();
@@ -601,25 +611,25 @@ class CampaignCombatHandoffIntegrationTest {
         return state;
     }
 
-    private static CampaignDomainData.State runCommand(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
+    private CampaignDomainData.State runCommand(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
             UUID scene, Command command, Integer... dice) {
         var expected = new ArrayDeque<>(List.of(dice));
-        var changed = CampaignSpaceCommands.sceneCommand(snapshot.campaignId(), state, scene, UUID.randomUUID(), command, sides -> {
+        var changed = spaces.sceneCommand(snapshot.campaignId(), state, scene, UUID.randomUUID(), command, sides -> {
             Integer value = expected.poll();
             assertNotNull(value, () -> "Unexpected d" + sides);
             assertTrue(value >= 1 && value <= sides);
             return value;
-        });
+        }, CampaignDomainValidation.retainedEventOperations(state));
         assertTrue(expected.isEmpty());
         return changed;
     }
 
-    private static CampaignDomainData.State spaceCommand(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
+    private CampaignDomainData.State spaceCommand(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
             String action, JsonObject input) {
         var candidate = new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), state);
-        return CampaignSpaceCommands.resolve(candidate, action, input, UUID.randomUUID(), sides -> {
+        return spaces.resolve(candidate, action, input, UUID.randomUUID(), sides -> {
             throw new AssertionError("Unexpected d" + sides);
-        }).state();
+        }, CampaignDomainValidation.retainedEventOperations(state)).state();
     }
 
     private static List<Position> straightLeg(int startX, int direction) {
@@ -647,18 +657,9 @@ class CampaignCombatHandoffIntegrationTest {
         return input;
     }
 
-    private static CampaignDomainData.State fillChecks(CampaignDomainData.State state, UUID id,
-            Schema2CharacterRuntime.Command command, int entries) {
-        var card = state.characters().stream().filter(character -> id.equals(character.id())).findFirst().orElseThrow();
-        var engine = new CampaignDomainEngine();
-        var material = state.material().restore().projection();
-        var history = card.history();
-        while (history.events().size() < entries)
-            history = engine.executeCharacter(material, card.initial(), history, command, UUID.randomUUID(), sides -> 10);
-        var characters = CampaignSpaceCommands.merge(state.characters(), List.of(new CampaignDomainEngine.CharacterRecord(
-                card.name(), card.kind(), card.initial(), history)));
-        return new CampaignDomainData.State(state.material(), characters, state.combats(), state.nodes(), state.positions(),
-                state.items(), state.roots(), state.manual(), state.participation(), state.space());
+    private static long clocksLeft(CampaignDomainData.State state, UUID id) {
+        var history = state.characters().stream().filter(c -> id.equals(c.id())).findFirst().orElseThrow().history();
+        return history.remainingRows() / Schema2CharacterRuntime.CLOCK_ROWS;
     }
 
     private static CampaignDomainData.State directCheck(CampaignData.Snapshot snapshot, CampaignDomainData.State state,
@@ -669,7 +670,7 @@ class CampaignCombatHandoffIntegrationTest {
         input.add("focus", CampaignSpaceCommands.focusPayload(state));
         input.add("command", CampaignDomainCodec.toJson(command));
         return new CampaignDomainCommands().apply(new CampaignData.Snapshot(snapshot.campaignId(), snapshot.name(), state),
-                "character-command", input, UUID.randomUUID(), "0".repeat(64), dice);
+                "character-command", input, UUID.randomUUID(), dice);
     }
 
     private static Schema2CharacterRuntime.State ownerState(CampaignDomainData.State state, UUID owner) {

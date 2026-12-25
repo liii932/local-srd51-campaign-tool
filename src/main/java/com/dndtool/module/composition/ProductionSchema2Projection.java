@@ -20,6 +20,8 @@ public final class ProductionSchema2Projection {
     private final String compositionSha256;
     private final String finalRulesSha256;
     private final String chainSha256;
+    private final Schema2RulesBinding binding;
+    private final Schema2RuleIndex index;
 
     private ProductionSchema2Projection(List<StoredMember> members, Projection projection) {
         this.projection = projection;
@@ -39,6 +41,9 @@ public final class ProductionSchema2Projection {
                 "chains", projection.chains().stream().map(Schema2CompositionKernel::chainJson).toList());
         this.chainsJson = ProductionSchema2Codec.canonical(envelope);
         this.chainSha256 = ProductionSchema2Codec.digest("full-chain", envelope);
+        this.binding = new Schema2RulesBinding(CANONICAL_PROFILE, COMPOSITION_ALGORITHM, this.members,
+                compositionSha256, finalRulesSha256, chainSha256);
+        this.index = new Schema2RuleIndex(projection);
     }
 
     public static ProductionSchema2Projection compose(List<ProductionRuleArtifact> artifacts) {
@@ -83,16 +88,13 @@ public final class ProductionSchema2Projection {
     }
 
     public Optional<ClassCantrips> classCantrips(RuleIdentity ownerClass) {
-        return projection.rules().stream().filter(FinalRule::enabled)
-                .filter(FinalClassCantrips.class::isInstance).map(FinalClassCantrips.class::cast)
+        return index.enabled(FinalClassCantrips.class)
                 .map(FinalClassCantrips::definition).filter(profile -> profile.ownerClass().equals(ownerClass))
                 .findFirst().map(profile -> {
-                    var members = projection.entries().stream().filter(FinalEntry::enabled).map(FinalEntry::entry)
+                    var members = index.enabledEntries(profile.identity()).stream().map(FinalEntry::entry)
                             .filter(CantripEntry.class::isInstance).map(CantripEntry.class::cast)
-                            .filter(entry -> entry.identity().rule().equals(profile.identity()))
                             .map(CantripEntry::spell).collect(Collectors.toUnmodifiableSet());
-                    var options = projection.rules().stream().filter(FinalRule::enabled)
-                            .filter(FinalSpell.class::isInstance).map(FinalSpell.class::cast)
+                    var options = index.enabled(FinalSpell.class)
                             .filter(row -> members.contains(row.identity())).map(FinalSpell::definition).toList();
                     return new ClassCantrips(profile, options);
                 });
@@ -101,6 +103,7 @@ public final class ProductionSchema2Projection {
     public long canonicalByteLength() { return (long) configurationJson.length + finalRulesJson.length + chainsJson.length; }
     public List<StoredMember> members() { return members; }
     public Projection projection() { return projection; }
+    public Schema2RuleIndex index() { return index; }
     public String canonicalProfile() { return CANONICAL_PROFILE; }
     public byte[] configurationJson() { return configurationJson.clone(); }
     public byte[] finalRulesJson() { return finalRulesJson.clone(); }
@@ -108,4 +111,5 @@ public final class ProductionSchema2Projection {
     public String compositionSha256() { return compositionSha256; }
     public String finalRulesSha256() { return finalRulesSha256; }
     public String chainSha256() { return chainSha256; }
+    Schema2RulesBinding binding() { return binding; }
 }

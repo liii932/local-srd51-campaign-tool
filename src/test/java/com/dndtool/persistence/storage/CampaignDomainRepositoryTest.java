@@ -108,8 +108,8 @@ class CampaignDomainRepositoryTest {
 
     private static Root root(State state, long sequence, List<UUID> operations) {
         UUID subject = state.manual().characters().getFirst().id();
-        var audit = new CampaignSpaceData.Audit(state.space(), state.space(), List.of(), List.of(), "{}");
-        return new Root(sequence, UUID.randomUUID(), "manual-add", subject, "0".repeat(64), "", "", operations,
+        var audit = CampaignSpaceData.Audit.between(state.space(), state.space(), List.of(), List.of(), "{}");
+        return new Root(sequence, sequence - 1, UUID.randomUUID(), "manual-add", subject, "0".repeat(64), "", "", operations,
                 null, CampaignParticipationData.Actor.dm(subject, null), audit, List.of());
     }
 

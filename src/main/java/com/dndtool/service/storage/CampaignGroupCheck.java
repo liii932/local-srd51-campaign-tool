@@ -5,6 +5,7 @@ import com.dndtool.service.CampaignDomainEngine;
 import com.dndtool.service.Schema2CharacterRuntime.CheckInput;
 import com.dndtool.service.Schema2CharacterRuntime.Command;
 import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
+import com.dndtool.service.Schema2CharacterRuntime.History;
 import com.dndtool.service.storage.CampaignDomainData.Character;
 import com.dndtool.service.storage.CampaignDomainData.State;
 import com.google.gson.JsonObject;
@@ -40,7 +41,7 @@ public final class CampaignGroupCheck {
     private record Prepared(Character character, Command check, UUID operationId) { }
 
     static Result resolve(State before, CampaignRuleContext context, JsonObject input, UUID rootOperation,
-                          Set<UUID> operations, IntUnaryOperator dice) {
+                          Set<UUID> operations, CampaignDomainEngine engine, IntUnaryOperator dice) {
         if (!CampaignSpaceCommands.isWorldFocus(before)) {
             throw new StorageException("GROUP_CHECK_WORLD_REQUIRED", "Select the world node where the group is attempting the task");
         }
@@ -99,19 +100,22 @@ public final class CampaignGroupCheck {
         int denominator = definition.groupSuccessDenominator();
         int required = (prepared.size() * numerator + denominator - 1) / denominator;
         var material = context.projection();
-        var engine = new CampaignDomainEngine();
-        // The minimum result checks every history, check rule, and event capacity without consuming randomness.
+        // Finish preflight for the entire ordered group before resolving any participant.
+        record Participant(Prepared check, CampaignDomainEngine.Prepared<History> plan) { }
+        var participantsToRoll = new ArrayList<Participant>();
         for (Prepared check : prepared.values()) {
             var character = check.character();
-            engine.executeCharacter(material, character.initial(), character.history(), check.check(), check.operationId(), sides -> 1);
+            participantsToRoll.add(new Participant(check,
+                    engine.prepareCheck(material, character.initial(), character.history(), check.check(), check.operationId())));
         }
 
         int successes = 0;
         List<ParticipantAudit> results = new ArrayList<>();
         List<CampaignDomainEngine.CharacterRecord> changes = new ArrayList<>();
-        for (Prepared check : prepared.values()) {
+        for (var participant : participantsToRoll) {
+            var check = participant.check();
             var character = check.character();
-            var history = engine.executeCharacter(material, character.initial(), character.history(), check.check(), check.operationId(), dice);
+            var history = participant.plan().resolve(dice);
             if (history.events().getLast().checkResult().success()) successes++;
             results.add(new ParticipantAudit(character.id(), check.operationId()));
             changes.add(new CampaignDomainEngine.CharacterRecord(character.name(), character.kind(), character.initial(), history));

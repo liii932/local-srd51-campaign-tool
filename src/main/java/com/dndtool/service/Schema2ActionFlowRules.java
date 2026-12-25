@@ -444,7 +444,7 @@ final class Schema2ActionFlowRules {
             case RELEASE_READY -> {ReadyPreparation ready=ready(b,command.readyKey());if(ready.input().responseKind()==ReadyResponseKind.ATTACK&&targetAtAim(b,ready.actorId(),ready.input().targetId()))needed.merge(ready.input().targetId(),1,Integer::sum);if(ready.input().responseKind()==ReadyResponseKind.SPELL&&isAlgorithm(roster,ready.actorId(),ready.input().spell().spell(),Schema2SpellRules.CURE_WOUNDS))needed.merge(ready.input().spell().targets().getFirst(),1,Integer::sum);}
             default -> { }
         }
-        for(var entry:needed.entrySet())if(roster.containsKey(entry.getKey()))require(roster.get(entry.getKey()).character().version()+entry.getValue()<com.dndtool.service.Schema2CharacterRuntime.MAX_EVENTS,"ACTION_FLOW_RESERVATION_INSUFFICIENT");
+        for(var entry:needed.entrySet())if(roster.containsKey(entry.getKey()))require(Schema2CharacterRuntime.versionFits(roster.get(entry.getKey()).character().version(), entry.getValue()),"ACTION_FLOW_RESERVATION_INSUFFICIENT");
     }
     private static boolean isAlgorithm(Map<UUID,Context> roster,UUID actor,RuleIdentity spell,String algorithm) {return roster.get(actor).material().projection().rules().stream().filter(FinalSpell.class::isInstance).map(FinalSpell.class::cast).anyMatch(s->s.enabled()&&s.identity().equals(spell)&&algorithm.equals(s.definition().algorithm()));}
     private void requireCapacity(Map<UUID,Context> roster,Battle battle,Command command,Set<UUID> knownPositions) {

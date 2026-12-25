@@ -658,7 +658,7 @@ class PlayerParticipationAcceptanceTest {
                 // former controller must fail in the common pure command boundary before that draw.
                 int[] draws = {0}; JsonObject check = f.check(pc);
                 assertEquals("PLAYER_CONTROL_REQUIRED", assertThrows(StorageException.class, () -> new CampaignDomainCommands().apply(
-                        afterTransfer.snapshot(), "character-command", check, UUID.randomUUID(), "0".repeat(64), sides -> { draws[0]++; return 10; }, Actor.player(old.member, pc))).code());
+                        afterTransfer.snapshot(), "character-command", check, UUID.randomUUID(), sides -> { draws[0]++; return 10; }, Actor.player(old.member, pc))).code());
                 assertEquals(0, draws[0]); assertEquals(afterTransfer, f.storage.accessSnapshot());
                 f.permit(pc); f.takeover(next);
                 var beforeAccepted = f.storage.accessSnapshot();
@@ -1564,7 +1564,7 @@ class PlayerParticipationAcceptanceTest {
         byte[] original = new CampaignCodec().encode(new CampaignData.Document(uuid(), f.storage.accessSnapshot().snapshot()));
         List<byte[]> files = new ArrayList<>();
         for (String field : List.of("surprised", "rollSource", "opposingScore", "rootRoll")) {
-            var forged = CampaignJson.read(original);
+            var forged = CampaignArchiveFixture.expand(original);
             var domains = forged.getAsJsonObject("domains");
             var history = domains.getAsJsonArray("combats").get(0).getAsJsonObject();
             var after = history.getAsJsonArray("events").asList().getLast().getAsJsonObject()
@@ -1576,10 +1576,8 @@ class PlayerParticipationAcceptanceTest {
                 for (var battle : List.of(history.getAsJsonObject("current"), after))
                     forgeOpeningField(battle, field, surprised, leader);
             }
-            var integrity = forged.remove("integrity").getAsJsonObject();
             forged.addProperty("fileKey", uuid());
-            integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(forged)));
-            forged.add("integrity", integrity);
+            CampaignArchiveFixture.seal(forged);
             files.add(CampaignJson.canonical(forged));
         }
         return files;
@@ -1663,7 +1661,7 @@ class PlayerParticipationAcceptanceTest {
         var codec = new CampaignCodec();
         byte[] original = codec.encode(new CampaignData.Document(uuid(), f.storage.accessSnapshot().snapshot()));
         for (String field : List.of("cells", "pairs")) {
-            var forged = CampaignJson.read(original);
+            var forged = CampaignArchiveFixture.expand(original);
             var history = forged.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
             var after = history.getAsJsonArray("events").asList().getLast().getAsJsonObject()
                     .getAsJsonObject("resolution").getAsJsonObject("after");
@@ -1672,9 +1670,7 @@ class PlayerParticipationAcceptanceTest {
                 if (field.equals("cells")) row.addProperty("cover", Cover.THREE_QUARTERS.name());
                 else row.add("lastKnownPosition", CampaignDomainCodec.toJson(new Position(9, 9)));
             }
-            var integrity = forged.remove("integrity").getAsJsonObject();
-            integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(forged)));
-            forged.add("integrity", integrity);
+            CampaignArchiveFixture.seal(forged);
             assertEquals("INVALID_FILE", assertThrows(StorageException.class,
                     () -> codec.decode(CampaignJson.canonical(forged))).code());
         }
@@ -2369,14 +2365,12 @@ class PlayerParticipationAcceptanceTest {
         var before = f.storage.accessSnapshot();
         var codec = new CampaignCodec();
         byte[] original = codec.encode(new CampaignData.Document(uuid(), before.snapshot()));
-        var forged = CampaignJson.read(original);
+        var forged = CampaignArchiveFixture.expand(original);
         var history = forged.getAsJsonObject("domains").getAsJsonArray("combats").get(0).getAsJsonObject();
         var resolution = history.getAsJsonArray("events").asList().getLast().getAsJsonObject().getAsJsonObject("resolution");
         var use = resolution.getAsJsonArray("ammunitionUses").get(0).getAsJsonObject();
         use.addProperty("itemId", uuid());
-        var integrity = forged.remove("integrity").getAsJsonObject();
-        integrity.addProperty("digest", CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(forged)));
-        forged.add("integrity", integrity);
+        CampaignArchiveFixture.seal(forged);
         assertEquals("INVALID_FILE", assertThrows(StorageException.class,
                 () -> codec.decode(CampaignJson.canonical(forged))).code());
     }

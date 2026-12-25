@@ -2,6 +2,7 @@ package com.dndtool.service;
 
 import com.dndtool.module.AdvancementValueProfile;
 import com.dndtool.module.composition.ProductionSchema2Projection;
+import com.dndtool.module.composition.Schema2RuleIndex;
 import com.dndtool.service.Schema2CharacterRuntime.*;
 import java.util.*;
 
@@ -116,7 +117,7 @@ final class Schema2GrowthRules {
 
     State validate(ProductionSchema2Projection material, State state) {
         Catalog catalog = new Catalog(material);
-        if (state.level() < 1 || state.level() > 20 || state.version() < 0 || state.version() >= 128
+        if (state.level() < 1 || state.level() > 20 || !Schema2CharacterRuntime.versionFits(state.version(), 0)
                 || state.proficiencyBonus() != 2 + (state.level() - 1) / 4 || state.maximumHitPoints() < 1
                 || state.maximumHitPoints() > 65_535 || state.hitPoints() < 0 || state.hitPoints() > state.maximumHitPoints()
                 || state.rest() == null || !state.abilities().keySet().equals(ABILITIES)
@@ -201,8 +202,8 @@ final class Schema2GrowthRules {
         List<FeatureState> result = new ArrayList<>();
         boolean unsupportedImprovedCritical = false;
         boolean unsupportedSecondWind = false;
-        for (FinalRule rule : catalog.rules.values()) if (rule instanceof FinalFeature feature && rule.enabled()
-                && feature.definition().kind() == FeatureKind.FEATURE && levels.containsKey(feature.definition().owner())
+        for (var feature : catalog.index.enabled(FinalFeature.class).toList()) if (
+                feature.definition().kind() == FeatureKind.FEATURE && levels.containsKey(feature.definition().owner())
                 && feature.definition().level() <= levels.get(feature.definition().owner())) {
             if (FIGHTER_DEFENSE_ALGORITHM.equals(feature.definition().executionAlgorithm())
                     && (classes.size() != 1 || levels.get(feature.definition().owner()) > 6
@@ -241,7 +242,7 @@ final class Schema2GrowthRules {
             int totalLevel, List<ProficiencyState> previous, Map<EntryIdentity, List<RuleIdentity>> choices) {
         List<ProficiencyState> result = new ArrayList<>(previous);
         Set<RuleIdentity> known = new HashSet<>(); previous.forEach(row -> known.add(row.target()));
-        List<GrowthProficiencyGrantEntry> slots = catalog.entries.stream().filter(FinalEntry::enabled)
+        List<GrowthProficiencyGrantEntry> slots = catalog.enabled(progression).stream()
                 .map(FinalEntry::entry).filter(GrowthProficiencyGrantEntry.class::isInstance).map(GrowthProficiencyGrantEntry.class::cast)
                 .filter(row -> row.identity().rule().equals(progression) && row.identity().collectionKey().equals(collection))
                 .sorted(Comparator.comparing(GrowthProficiencyGrantEntry::identity, Schema2InitialProficiencyRules.SLOT_ORDER)).toList();
@@ -271,10 +272,9 @@ final class Schema2GrowthRules {
         for (ProficiencyState grant : state.proficiencies()) {
             if (grant.acquiredAtTotalLevel() < 1 || grant.acquiredAtTotalLevel() > state.level()
                     || !seen.add(Map.entry(grant.sourceSlot(), grant.target()))) fail("S2_GROWTH_PROFICIENCY_STATE");
-            var slot = catalog.entries.stream().filter(row -> row.enabled() && row.entry().identity().equals(grant.sourceSlot())).findFirst();
+            Entry entry = catalog.index.enabledEntry(grant.sourceSlot());
             var target = catalog.rules.get(grant.target());
-            if (slot.isEmpty() || target == null || !target.enabled()) fail("S2_GROWTH_PROFICIENCY_STATE");
-            Entry entry = slot.orElseThrow().entry();
+            if (entry == null || target == null || !target.enabled()) fail("S2_GROWTH_PROFICIENCY_STATE");
             if (entry instanceof GrowthProficiencyGrantEntry growth) {
                 var source = catalog.rules.get(growth.identity().rule());
                 if (!(source instanceof FinalClassProgression) || !source.enabled()) fail("S2_GROWTH_PROFICIENCY_STATE");
@@ -291,16 +291,16 @@ final class Schema2GrowthRules {
                 if (initial.grant() instanceof FixedGrant fixed && !fixed.target().equals(grant.target())) fail("S2_GROWTH_PROFICIENCY_STATE");
                 if (initial.grant() instanceof ChoiceGrant choice && (choice.category() != GrantCategory.TOOL
                         || !catalog.rules.get(choice.candidates()).enabled()
-                        || catalog.entries.stream().noneMatch(row -> row.enabled() && row.entry() instanceof ToolEntry member
-                            && member.identity().rule().equals(choice.candidates()) && member.tool().equals(grant.target())))) fail("S2_GROWTH_PROFICIENCY_STATE");
+                        || catalog.enabled(choice.candidates()).stream().noneMatch(row -> row.entry() instanceof ToolEntry member
+                            && member.tool().equals(grant.target())))) fail("S2_GROWTH_PROFICIENCY_STATE");
             } else fail("S2_GROWTH_PROFICIENCY_STATE");
             bySlot.computeIfAbsent(grant.sourceSlot(), ignored -> new ArrayList<>()).add(grant);
         }
         for (ClassLevel characterClass : state.classes()) {
             var progression = catalog.growth(characterClass.characterClass());
             String collection = characterClass.characterClass().equals(state.characterClass()) ? "starting_proficiencies" : "multiclass_proficiencies";
-            for (FinalEntry row : catalog.entries) if (row.enabled() && row.entry() instanceof GrowthProficiencyGrantEntry grant
-                    && grant.identity().rule().equals(progression.identity()) && grant.identity().collectionKey().equals(collection)) {
+            for (FinalEntry row : catalog.enabled(progression.identity())) if (row.entry() instanceof GrowthProficiencyGrantEntry grant
+                    && grant.identity().collectionKey().equals(collection)) {
                 int count = grant.grant() instanceof ChoiceGrowthGrant choice ? choice.count()
                         : catalog.rules.get(((FixedGrowthGrant) grant.grant()).target()).enabled() ? 1 : 0;
                 if (bySlot.getOrDefault(grant.identity(), List.of()).size() != count) fail("S2_GROWTH_PROFICIENCY_STATE");
@@ -327,14 +327,14 @@ final class Schema2GrowthRules {
             Map<String, Integer> abilities, Map<RuleIdentity, ResourceState> previous) {
         Map<RuleIdentity, Integer> levels = classLevels(classes);
         List<ResourceState> result = new ArrayList<>();
-        for (FinalRule rule : catalog.rules.values()) if (rule instanceof FinalResource resource) {
+        for (var resource : catalog.index.enabled(FinalResource.class).toList()) {
             var definition = resource.definition();
-            if (!levels.containsKey(definition.ownerClass()) || !rule.enabled() || definition.executionMode() == ResourceExecution.BLOCKED) continue;
+            if (!levels.containsKey(definition.ownerClass()) || definition.executionMode() == ResourceExecution.BLOCKED) continue;
             var maximum = AdvancementValueProfile.parse(definition.maximumProfile()).atLevel(levels.get(definition.ownerClass()), modifier(abilities, "ability.charisma"));
             if (!maximum.unlimited() && maximum.maximum() == 0) continue;
-            var old = previous.get(rule.identity());
+            var old = previous.get(resource.identity());
             long spent = old == null || old.unlimited() ? 0 : old.maximum() - old.current();
-            result.add(new ResourceState(rule.identity(), maximum.unlimited() ? 0 : Math.max(0, maximum.maximum() - spent), maximum.maximum(), maximum.unlimited()));
+            result.add(new ResourceState(resource.identity(), maximum.unlimited() ? 0 : Math.max(0, maximum.maximum() - spent), maximum.maximum(), maximum.unlimited()));
         }
         if (result.size() > 32) fail("S2_RESOURCE_BUDGET");
         return result.stream().sorted(Comparator.comparing(ResourceState::identity, ORDER)).toList();
@@ -355,33 +355,37 @@ final class Schema2GrowthRules {
     private static void fail(String code) { throw new IllegalArgumentException(code); }
 
     private static final class Catalog {
-        final Map<RuleIdentity, FinalRule> rules = new HashMap<>();
-        final List<FinalEntry> entries;
+        final Schema2RuleIndex index;
+        final Map<RuleIdentity, FinalRule> rules;
         Catalog(ProductionSchema2Projection material) {
-            material.projection().rules().forEach(row -> rules.put(row.identity(), row)); entries = material.projection().entries();
+            index = material.index();
+            rules = index.rulesByIdentity();
+        }
+        List<FinalEntry> enabled(RuleIdentity owner) {
+            return index.enabledEntries(owner);
         }
         ClassProgressionDefinition growth(RuleIdentity characterClass) {
             var source = rules.get(characterClass);
             if (!(source instanceof FinalCharacterSource) || !source.enabled() || !characterClass.ruleType().equals("character.class")) fail("S2_GROWTH_CLASS");
-            var matches = rules.values().stream().filter(FinalClassProgression.class::isInstance).map(FinalClassProgression.class::cast)
-                    .filter(row -> row.enabled() && row.definition().ownerClass().equals(characterClass)).toList();
+            var matches = index.enabled(FinalClassProgression.class)
+                    .filter(row -> row.definition().ownerClass().equals(characterClass)).toList();
             if (matches.size() != 1 || matches.getFirst().definition().advancementScope() != ProgressionScope.CHARACTER_ADVANCEMENT) fail("S2_GROWTH_SCOPE_UNSUPPORTED");
             return matches.getFirst().definition();
         }
         ClassLevelEntry level(RuleIdentity progression, int level) {
-            var matches = entries.stream().filter(FinalEntry::enabled).map(FinalEntry::entry).filter(ClassLevelEntry.class::isInstance)
-                    .map(ClassLevelEntry.class::cast).filter(row -> row.identity().rule().equals(progression) && row.level() == level).toList();
+            var matches = enabled(progression).stream().map(FinalEntry::entry).filter(ClassLevelEntry.class::isInstance)
+                    .map(ClassLevelEntry.class::cast).filter(row -> row.level() == level).toList();
             if (matches.size() != 1) fail("S2_GROWTH_LEVEL_UNSUPPORTED"); return matches.getFirst();
         }
         List<SubclassDefinition> subclasses(RuleIdentity characterClass) {
-            return rules.values().stream().filter(FinalSubclass.class::isInstance).map(FinalSubclass.class::cast)
-                    .filter(row -> row.enabled() && row.definition().ownerClass().equals(characterClass)).map(FinalSubclass::definition).toList();
+            return index.enabled(FinalSubclass.class).filter(row -> row.definition().ownerClass().equals(characterClass))
+                    .map(FinalSubclass::definition).toList();
         }
         Set<RuleIdentity> candidates(RuleIdentity set) {
             var owner = rules.get(set); if (!(owner instanceof FinalProficiencySet) || !owner.enabled()) fail("S2_GROWTH_PROFICIENCY_TARGET");
             Set<RuleIdentity> result = new HashSet<>();
-            for (FinalEntry row : entries) if (row.enabled() && row.entry() instanceof ProficiencyMemberEntry member
-                    && member.identity().rule().equals(set) && rules.get(member.proficiency()).enabled()) result.add(member.proficiency());
+            for (FinalEntry row : enabled(set)) if (row.entry() instanceof ProficiencyMemberEntry member
+                    && rules.get(member.proficiency()).enabled()) result.add(member.proficiency());
             return result;
         }
     }

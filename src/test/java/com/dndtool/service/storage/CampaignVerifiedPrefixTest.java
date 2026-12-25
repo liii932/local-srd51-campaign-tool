@@ -75,7 +75,7 @@ class CampaignVerifiedPrefixTest {
 
         var root = valid.history().getLast();
         var roots = new ArrayList<>(valid.history());
-        roots.set(roots.size() - 1, new Root(root.sequence(), root.operationId(), root.kind(), root.subjectId(),
+        roots.set(roots.size() - 1, new Root(root.sequence(), root.revision(), root.operationId(), root.kind(), root.subjectId(),
                 root.intent(), root.before(), "Wrong result", root.characterOperations(), root.combatId(),
                 root.actor(), root.space(), root.rolls()));
         var wrongHistory = withFacts(valid, valid.domains().material(), roots, valid.domains().nodes());
@@ -83,6 +83,18 @@ class CampaignVerifiedPrefixTest {
         assertInvalid(wrongHistory);
         assertPrefix(valid, valid);
         assertPrefix(earlier, wrongHistory);
+    }
+
+    @Test void unverifiedCheckpointCannotCertifyItsOwnDerivedFacts() {
+        var valid = apply(initial(15), "node-create", "name", "Hill", UUID.randomUUID());
+        var node = valid.domains().nodes().getFirst();
+        var forged = withFacts(valid, valid.domains().material(), valid.history(),
+                List.of(new Node(node.id(), "Changed", node.adjacent())));
+        assertNull(CampaignDomainValidation.verifiedPrefix(forged));
+        assertEquals("INVALID_FILE", assertThrows(StorageException.class,
+                () -> CampaignData.validate(forged, forged)).code());
+        assertNull(CampaignDomainValidation.verifiedPrefix(forged));
+        assertEquals(valid, CampaignData.validate(valid));
     }
 
     @Test void retainsOnlyTwoDistinctRecentlyValidatedSnapshotsAcrossCampaigns() throws Exception {
@@ -114,8 +126,7 @@ class CampaignVerifiedPrefixTest {
     private static Snapshot apply(Snapshot before, String kind, String field, String text, UUID operation) {
         var input = new JsonObject();
         input.addProperty(field, text);
-        var after = new CampaignDomainCommands().apply(before, kind, input, operation, "0".repeat(64),
-                sides -> { throw new AssertionError("This command does not consume dice"); });
+        var after = new CampaignDomainCommands().apply(before, kind, input, operation, sides -> { throw new AssertionError("This command does not consume dice"); });
         return new Snapshot(before.campaignId(), before.name(), after);
     }
 
@@ -129,11 +140,8 @@ class CampaignVerifiedPrefixTest {
         assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> CampaignData.validate(snapshot)).code());
     }
 
-    // Observe the prefix selected for replay without exposing a production cache diagnostic.
-    static void assertPrefix(Snapshot expected, Snapshot snapshot) throws ReflectiveOperationException {
-        var method = CampaignDomainValidation.class.getDeclaredMethod("verifiedPrefix", Snapshot.class);
-        method.setAccessible(true);
-        var actual = (State) method.invoke(null, snapshot);
+    static void assertPrefix(Snapshot expected, Snapshot snapshot) {
+        var actual = CampaignDomainValidation.verifiedPrefix(snapshot);
         var expectedState = expected == null ? null : expected.domains();
         assertTrue(Objects.equals(expectedState, actual), () -> "Expected prefix length " + prefixLength(expectedState)
                 + " but selected " + prefixLength(actual) + " for history length " + snapshot.history().size());

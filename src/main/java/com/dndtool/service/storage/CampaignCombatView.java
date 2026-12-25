@@ -7,7 +7,6 @@ import com.dndtool.module.composition.Schema2CompositionKernel.FinalSpell;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CombatRules;
-import com.dndtool.service.Schema2CombatHistory;
 import com.dndtool.service.Schema2CombatState.AttackAttempt;
 import com.dndtool.service.Schema2CombatState.Battle;
 import com.dndtool.service.Schema2CombatState.CastInput;
@@ -30,15 +29,11 @@ final class CampaignCombatView {
     private CampaignCombatView() { }
 
     /** Host-only, transient projections. Never copy the complete roster into a player's view. */
-    static JsonObject attackTotals(Schema2CombatHistory.History history) {
-        var totals = new JsonObject();
-        for (var event : history.events()) {
-            for (var flow : event.after().flows()) for (var attack : flow.attacks()) {
-                totals.addProperty(attack.frameKey().toString(), attack.monsterAttack() == null
-                        ? weaponAttackTotal(attack) : attack.selectedD20() + attack.monsterAttack().hitBonus());
-            }
+    static void addAttackTotals(JsonObject totals, Battle battle) {
+        for (var flow : battle.flows()) for (var attack : flow.attacks()) {
+            totals.addProperty(attack.frameKey().toString(), attack.monsterAttack() == null
+                    ? weaponAttackTotal(attack) : attack.selectedD20() + attack.monsterAttack().hitBonus());
         }
-        return totals;
     }
 
     record CastChoice(UUID actorId, CastInput input, int maxTargets) { }
