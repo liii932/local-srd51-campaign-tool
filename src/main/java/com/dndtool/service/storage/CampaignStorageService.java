@@ -777,7 +777,9 @@ public final class CampaignStorageService implements AutoCloseable {
             if (after.history().size() != before.history().size() + 1
                     || !HistorySequence.startsWith(after.history(), before.history()))
                 throw new StorageException("STORAGE_INTEGRITY", "A command must append exactly one root to the verified history");
-            after = codec.prepare(after, before, active.commands).snapshot();
+            var candidate = codec.prepare(after, before, active.commands);
+            CampaignHandoff.check(candidate, active.commands);
+            after = candidate.snapshot();
             domains = after.domains();
             var repositoryDomains = new CampaignDomainRepository();
             var projection = repositoryDomains.project(domains, read.projection());

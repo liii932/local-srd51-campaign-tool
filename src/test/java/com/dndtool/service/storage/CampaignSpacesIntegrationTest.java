@@ -292,6 +292,15 @@ class CampaignSpacesIntegrationTest {
             var proof = new CampaignResultProof();
             proof.finish(start.domains(), null);
             var commands = new CampaignDomainCommands();
+            // Handoff is a submission gate, independent of how much of the file was replayed.
+            for (var base : new CampaignData.Snapshot[] { null, start }) {
+                var candidate = codec.prepare(start, base, commands);
+                assertEquals(from.length, candidate.bytes());
+                CampaignHandoff.check(candidate, commands);
+                CampaignHandoff.check(candidate, commands);
+                assertEquals(start, candidate.snapshot());
+                assertEquals(from.length, codec.capacity(candidate.snapshot()).fileBytes().used());
+            }
             CampaignHandoff.check(start, commands, proof, bytes, nodes);
             var shortBytes = assertThrows(StorageException.class,
                     () -> CampaignHandoff.check(start, commands, proof, bytes - 1, nodes));

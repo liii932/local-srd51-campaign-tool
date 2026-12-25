@@ -27,12 +27,16 @@ final class CampaignHandoff {
         this.operations = CampaignDomainValidation.retainedEventOperations(snapshot.domains());
     }
 
+    static void check(CampaignCodec.Prepared candidate, CampaignDomainCommands commands) {
+        check(candidate.snapshot(), commands, candidate.allowance());
+    }
+
     static void check(Snapshot snapshot, CampaignDomainCommands commands, CampaignResultProof proof,
             long bytesLeft, long nodesLeft) {
         check(snapshot, commands, CampaignCodec.Allowance.remaining(snapshot, proof, bytesLeft, nodesLeft));
     }
 
-    static void check(Snapshot snapshot, CampaignDomainCommands commands, CampaignCodec.Allowance allowance) {
+    private static void check(Snapshot snapshot, CampaignDomainCommands commands, CampaignCodec.Allowance allowance) {
         var state = snapshot.domains();
         if (snapshot.history().isEmpty()) return;
         var last = snapshot.history().getLast();

@@ -22,9 +22,8 @@ public final class CampaignCodec {
     private static final String BUDGET_FILE_KEY = "00000000-0000-4000-8000-000000000000";
     private static final String BUDGET_DIGEST = "0".repeat(64);
     private static final long NULL_SIZE = canonicalSize(JsonNull.INSTANCE);
-    private Map<Object, Size> measuredSubtrees = new IdentityHashMap<>();
     private CampaignResultProof previous;
-    private Prepared measured;
+    private Measurement measured;
 
     private static Archive archive(Snapshot snapshot, CampaignResultProof proof) {
         return new Archive(snapshot.domains().material(), CampaignJournal.volumes(snapshot.history()),
@@ -55,20 +54,31 @@ public final class CampaignCodec {
     record Capacity(int volumes, int openRoots, Meter roots, Meter fileBytes, Meter fileNodes,
                     ReplaySize replayBytes, Meter activeBytes, ReplaySize expandedBytes) { }
 
-    record Prepared(Snapshot snapshot, Capacity capacity) {
-        long bytes() { return capacity.fileBytes().used(); }
+    private record Measurement(Snapshot snapshot, Capacity capacity, Map<Object, Size> sizes) { }
+
+    /** Keep the exact measured snapshot and its proof together. Each trial gets its own cursor. */
+    static final class Prepared {
+        private final Measurement file;
+        private final CampaignResultProof proof;
+
+        private Prepared(Measurement file, CampaignResultProof proof) {
+            this.file = file;
+            this.proof = proof;
+        }
+
+        Snapshot snapshot() { return file.snapshot(); }
+        long bytes() { return file.capacity().fileBytes().used(); }
+        Allowance allowance() { return new Allowance(proof, file.sizes(), MAX_BYTES, MAX_NODES); }
     }
 
-    /** The exact snapshot that was measured must also be used for persistence, including any new cut. */
+    /** The base is only a replay hint. The same file must fit with or without a cached prefix. */
     synchronized Prepared prepare(Snapshot snapshot, Snapshot verifiedBase, CampaignDomainCommands commands) {
         var proof = new CampaignResultProof();
         var checked = CampaignDomainValidation.validate(snapshot, verifiedBase, commands, proof, previous);
-        var measurement = new FileMeasurement(measuredSubtrees);
+        var measurement = new FileMeasurement(measured == null ? Map.of() : measured.sizes());
         Size size = measurement.measure(checked, proof);
         size.requireFits(MAX_BYTES, MAX_NODES);
-        if (verifiedBase != null)
-            CampaignHandoff.check(checked, commands, new Allowance(proof, measurement.sizes, MAX_BYTES, MAX_NODES));
-        return remember(checked, proof, measurement, size);
+        return new Prepared(remember(checked, proof, measurement, size), proof);
     }
 
     /** Only for a verified DM history read. A freshly opened database has no prior file measurement. */
@@ -76,11 +86,11 @@ public final class CampaignCodec {
         if (measured != null && measured.snapshot() == verified) return measured.capacity();
         var proof = new CampaignResultProof();
         proof.finish(verified.domains(), previous);
-        var measurement = new FileMeasurement(measuredSubtrees);
+        var measurement = new FileMeasurement(measured == null ? Map.of() : measured.sizes());
         return remember(verified, proof, measurement, measurement.measure(verified, proof)).capacity();
     }
 
-    private Prepared remember(Snapshot snapshot, CampaignResultProof proof, FileMeasurement measurement, Size size) {
+    private Measurement remember(Snapshot snapshot, CampaignResultProof proof, FileMeasurement measurement, Size size) {
         var roots = snapshot.history();
         var replay = proof.usage();
         var usage = new Capacity(HistorySequence.sections(roots).size(), HistorySequence.active(roots).size(),
@@ -91,9 +101,8 @@ public final class CampaignCodec {
                 new Meter(proof.activeBytes(), CampaignReplayBudget.MAX_WINDOW),
                 new ReplaySize(proof.expandedBytes(), CampaignReplayBudget.EVENTS_PER_ROOT,
                         new Meter(replay.extraEvents(), CampaignReplayBudget.MAX_EXTRA_EVENTS)));
-        measuredSubtrees = measurement.sizes;
         previous = proof;
-        measured = new Prepared(snapshot, usage);
+        measured = new Measurement(snapshot, usage, measurement.sizes);
         return measured;
     }
 
