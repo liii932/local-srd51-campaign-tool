@@ -108,10 +108,8 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 应用入口 | `StorageHttpIntegrationTest`、`StorageApplicationListenerTest`、`StorageReadinessTest`；Windows 候选脚本、`tools/storage/verify-war-http.cjs`、冒险和恢复浏览器 smoke | 无 JNDI 的 SQLite 就绪、旧路由拒绝、真实 WAR 描述符、Filter、CSRF/摘要/epoch、完整文件重开、残留恢复和导入导出 |
 | 玩家参与 | `CampaignParticipationIntegrationTest`、`PlayerGatewayServiceTest`、`PlayerParticipationAcceptanceTest`、`PlayerProjectionAndCandidatesTest`、`PlayerBoundaryFilterTest`、`PlayerHttpIntegrationTest`、`PlayerProcessRecoveryIntegrationTest`；`tools/storage/browser-player-smoke.cjs` | 参与历史与裁定随文件，私有授权隔离；旧控制权提交在 RNG 前拒绝。核对 loopback HTTPS、暂停时保留未决叶子、显式恢复后原收据查证、END 和文件重开后重新批准 |
 
-表中的源码入口和测试断言用于核对当前接合。退役候选须另记录实际执行的结果，按受影响能力
-核对正常运行、严格文件读回、同版残留恢复及异常分支。对未决流程核对原骰、成本、当前叶子和可继续后缀，
-对坏规则、过期版本、晚写故障和未知提交核对零部分写入或准确查证。规则作者行为仍使用各包的独立场景，
-应用事务和文件使用对应的 SQLite 定向测试，真实入口使用隔离浏览器及候选 WAR 验证。
+按改动选择表中的入口。规则内容用各包的独立场景验证，事务和文件用 SQLite 定向测试，界面交互用隔离浏览器和对应 WAR。
+涉及待决动作时，核对原骰、已付成本、当前决定者和剩余步骤。涉及持久化时，检查文件读回、原库恢复以及写入失败时能否整体回滚。提交结果未知时，用原请求收据核实结果。
 [测试指南](../../testing.md#sqlite-结构完整文件与运行验收) · [本地运行说明](../../storage-vitality-loop.md)
 
 ## 支持边界和设计修订
@@ -121,14 +119,13 @@ SQLite 适配器按封闭类型编码，由领域模型校验结构、相邻前�
 | 简化角色、NPC、熟练、普通检定与事件记录 | 自由卡承接可编辑 PC/NPC、平民/守卫/狼、十二职业等级和技能/豁免熟练，保留普通、优势、劣势的服务端 d20 语义。`manual-check` 承接属性、技能、豁免和 MANUAL，`note` 承接不掷骰的消息记录。应用封闭命令负责授权和校验，旧模组事件模板关系随其执行器退出。 |
 | 检定分支的健康调整、物品授予、消息 | 自由卡分支承接这三类功能。HP 整数调整限自由卡，物品可授予符合焦点、场景归属和版本条件的自由卡或规则卡。规则卡使用 `check-effects` 的冻结健康效果、已有物品数量和消息。规则卡的豁免由实际机制执行，固定修正的 MANUAL 及分支新建物品目前只在自由卡检定提供。两种检定各自验证两分支并提交完整因果记录。 |
 | 固定酒馆节点、简易遭遇、直接定位与 `effect.set_entity_position` | DM 裁定场景承接简易遭遇，用户创建的节点与连边取代固定酒馆预设。现有 `position` 只安置尚未安置的角色到焦点世界节点，旅行、进出场和步进各有独立命令。遭遇内直接定位和两类检定分支定位由同一个 SQLite 安置领域负责。 |
-| 按旧 MySQL 存档创建和恢复战役 | 当前由 format 5 完整文件与同版工作库残留承担。同模型格式 4 文件可重开，旧 MySQL 存档入口退出本版产品，真实历史资料按[数据库说明](../../database.md)保管。 |
+| 按旧 MySQL 存档创建和恢复战役 | 当前由 format 5 完整文件与同版工作库残留承担。本版不提供旧 MySQL 存档入口，真实历史资料按[数据库说明](../../database.md)保管。 |
 
 规则战斗沿各自动作流和未决反应约束更新位置。DM 的直接定位和检定分支定位均要求焦点裁定场景，
 保留位置前后值及版本，不推进空间时钟或消耗普通移动。玩家按服务端候选授权。
 [当前空间合同](world-and-scene-spaces.md#直接定位与分支定位) · [#89](https://github.com/liii932/local-srd51-campaign-tool/issues/89)
 
-外部包须经本机准确接受并通过应用的职业、特性、法术与机制支持检查。BLOCKED 与元数据执行请求
-按对应机制拒绝。其余 SRD 机制和真实 LAN 设备信任单独跟踪，均独立于退役验收。
+外部包通过本机接受后，应用还会核对职业、特性、法术与机制的支持范围。标记为 BLOCKED 或仅供展示的内容无法执行。其他 SRD 机制与局域网设备接入分别跟踪。
 [#47 其余 SRD 机制](https://github.com/liii932/local-srd51-campaign-tool/issues/47) · [#62 真实 LAN 设备验收](https://github.com/liii932/local-srd51-campaign-tool/issues/62)
 
 DM 当前可以声明 Ready。玩家可通过候选释放已声明的 Ready，玩家声明 Ready 仍待接合。
@@ -136,8 +133,5 @@ DM 当前可以声明 Ready。玩家可通过候选释放已声明的 Ready，�
 全局玩家账号在产品范围之外。玩家步骤和周期 AUTO 各有独立采用条件。
 [当前玩家候选与采用范围](player-participation.md#当前原型与剩余采用) · [步骤与自动保存](player-steps-and-auto-save.md)
 
-当前采用聚合文档与关系投影共同校验，并把固定规则材料纳入完整文件。独占根锁和一个
-SQLite 业务/根/接受事务承担当前单实例接纳；不另建 C0 重放队列。每条命令都耐久提交，
-INITIAL、MANUAL、FINAL 共用完整文件发布；周期 AUTO/淘汰须先完成容量和保留策略测量，
-不代替本版保存、恢复和全部领域验收。具体取舍见[运行事务](runtime-and-transactions.md)
-和[文件合同](save-and-recovery.md)。
+工作库同时校验聚合正文与关系投影，完整文件包含冻结规则。独占锁保护单实例运行，每条命令在一个 SQLite 事务中提交状态、历史和收据。
+初始、手动和最终保存共用一套发布流程。周期保存需要另行确定容量、保留数量和淘汰策略。见[运行与事务](runtime-and-transactions.md)和[保存与恢复](save-and-recovery.md)。

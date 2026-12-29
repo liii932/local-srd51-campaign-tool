@@ -1,26 +1,16 @@
 # v2 动作暂停与继续协议
 
-当前[有限 INTERNAL 战斗消费者](../../rules/schema-2-combat.md)
-已采用普通近战、移动、机会攻击的真实 owner、类型化存储及直接恢复。
-[有限 INTERNAL 施法与场景合同](../../rules/schema-2-spells.md)另以同一 flow 接通
-Bless/Cure Wounds、Shield/Counterspell 真实反应链及封闭触发的 Ready attack／move／spell；
-真实成本、原骰、父子帧、专注与领域后果随类型化场景历史直接恢复。施法资格限该合同的
-生命领域一至二级角色与单职业 Wizard 1—5 级学习／准备模型。
-本协议属于应用规则机制层，为各领域共享动作继续、窗口和结算时机。运行核心提供绑定、
-权限、事务、幂等、预算与恢复保障。SQLite 当前有限机制采用
-[单焦点空间合同](world-and-scene-spaces.md#执行焦点与冻结)，规则场景可分别保留未决流。
-目标协议以焦点流的当前叶子推进，跨空间因果后继由同一流的
-[`CausalScope`](world-and-scene-spaces.md#causal-scope) 当前叶子承载。MySQL INTERNAL
-仍按其单场景运行合同执行。
-它遵循[模组接口基线](module-interface-baseline.md)、[机制接入责任清单](mechanism-integration-checklist.md)、
-[运行与事务](runtime-and-transactions.md)、[保存与恢复](save-and-recovery.md)及
-[玩家步骤](player-steps-and-auto-save.md)。legacy RELEASED v1、DRAFT 状态和 archive format 2
-未激活的边界保持不变；本文不授权迁移、规则接受、数据库业务写入或部署。
+一条行动可以停下来等玩家选择。例如移动者即将离开敌人的触及范围时，先记录已经走过的格子，让有资格的对手决定是否借机攻击，再按结算后的状态判断能否继续移动。已走路径、已付成本和原骰随动作保存。
 
-已接窗口包括命中后伤害前、施法完成前和 Ready 的有限完成触发；OPEN/CLOSED 窗口仍阻断
-新的根动作与主动结束专注，须先明确决策并继续同一父动作。当前 Counterspell 仅采用
-当前真实法术位范围内的自动反制；四环以上能力检定的公共检查接入、Shield 的 Magic Missile
-伤害 producer、长施法等分支仍须独立闭环，不能从类型登记或局部计算逻辑推断支持。
+## 当前实现和扩展方向
+
+工作台使用[战斗规则](../../rules/schema-2-combat.md)处理移动、攻击、借机反应和预备动作。命中后可以出现护盾术、[偷袭](../../rules/schema-2-rogue.md)或击昏等选择。施法完成前可以触发反制。[施法规则](../../rules/schema-2-spells.md)规定各次施法的资格、成本和结果。
+
+每个规则场景可保留自己的待决动作，当前只有[焦点场景](world-and-scene-spaces.md#执行焦点与冻结)可以推进。即使反应窗口已经关闭，父动作仍需继续结算，期间不能抢先开始新的根动作或主动结束专注。战役文件保存已完成的步骤和下一处等待点。
+
+下文给出扩展时的时序设计。[跨空间影响](world-and-scene-spaces.md#causal-scope)计划让后台角色的被动后果沿原动作继续。当前反制处理现有环级内的自动成功分支，更高环级的检定、魔法飞弹与护盾术的互动和长时间施法见[施法扩展](spellcasting-extension-contract.md)。
+
+[模组接口](module-interface-baseline.md) · [运行与事务](runtime-and-transactions.md) · [保存与恢复](save-and-recovery.md) · [玩家步骤](player-steps-and-auto-save.md)
 
 ## 范围与共同不变量
 
@@ -242,7 +232,7 @@ selection 作为无合法操作的叶子，或同时保留两个 PENDING selecti
 | 攻击与 AttackSequence | 动作来源、sequence/turn、唯一 attempt/attack ordinal、武器一击或擒抱替代分支及其真实审计和结果。BEGIN 消费 GENERAL action 一次，后继攻击/choice 不重新发放动作。 | 已掷阶段保原 audit，掷后贡献及防御按各自时点采样。真实失能或目标失效须有类型化终态及 sequence 收束；不能借关闭 sequence 丢弃已接受的替代或已掷一击。 |
 | 检定与对抗 | 权威调用来源、`CheckStage` 阶段和 checkpoint、原骰、原依据、贡献/选择、公布结果及准确领域返回。对抗 owner 另存双方、技能选择、先行方、现状与结果。 | 消费原检定结果一次；两个对抗 total 结清前不公布胜负或写领域后果。暂停不产生第二次检定根。 |
 | 移动 | 原路径/模式、派生边界、已执行前缀、当前位置、下一段/段内位置、累计 spent、剩余 allowance、触发消费标记及时间进度。联动时另存关系与双方位置证明。普通 turn MOVE 使用原 movement pool；Ready move 使用其真实反应许可和至多当前 speed 的单次 allowance。 | 从当前权威位置核验原后缀、速度/地形/阻挡、健康、敌意/感官和新触发。不能走则写合法 STOPPED 结果和原因，保前缀及成本；不回到旧位置，不自动换路/换模式/重走。 |
-| 施法 | cast/真实授权、action/work 来源、目标/资源选择、材料绑定、CASTING/DECLARED/RESOLVED/INTERRUPTED 等领域状态和具体效果结果。START/工作不提前扣只在 DECLARE 应付的 slot/消耗材料；DECLARE 一次接受后反制/失败不退款、不二次扣除。 | 子反应结果先应用，再消费准确 cast continuation；COUNTERED/FAILED 是真实结果，不能空效果冒充 RESOLVED。已 DECLARED 的成本保留；未到接受点的资源不因保存/超时提前消费。 |
+| 施法 | cast/真实授权、action/work 来源、目标/资源选择、材料绑定、CASTING/DECLARED/RESOLVED/INTERRUPTED 等领域状态和具体效果结果。START/工作不提前扣只在 DECLARE 应付的 slot/消耗材料；DECLARE 一次接受后反制/失败不退款、不二次扣除。 | 子反应结果先应用，再消费准确 cast continuation；受反制记为 COUNTERED，施法失败记为 FAILED，成功结算记为 RESOLVED。已 DECLARED 的成本保留；未到接受点的资源不因保存/超时提前消费。 |
 | 反应可用性与 Ready | 最近使用事实和本人下一回合开始的恢复；Ready 的来源、可感知触发、action 或 move、到期点、已准备法术/专注与释放状态。 | PASS 仅忽略这次 trigger，未到期 Ready 不因此自动取消；真正使用或到期由 Ready owner 唯一消费。持有法术被打断不再释放；释放无第二个 CAST/slot/material/Counterspell 声明。 |
 | 类型化反应效果 | 准确来源/窗口机会、一次 reaction spend、父目标/阶段、效果贡献和 APPLIED/失效等登记结果；Protection 的贡献指向原攻击的 CheckPlan。 | 真实贡献保存后才能终结子帧；父核按准确引用消费一次，不重新施加、不造 attack/cast、不重复消耗反应。具体效果缺完整结果/存储/恢复仍拒绝。 |
 | 持续效果转换 | 唯一来源/目标实例、转换原因、已完成状态变化和准确待结义务；字段及生效/压制/恢复/结束语义见持续效果协议。 | 以当前权威状态重验未完成后继，保留原期限、已消费事实和终结事实；不重放原施法或已执行回调。父必须等本次必需义务结清再推进，不能恢复已结束实例。 |
@@ -338,9 +328,7 @@ CheckPlan 合成真实 adv/disadv；不能先掷 d20 再补 Protection，也不�
 接收临时任意 modifier。主体的掷后选择及外部反应全部结清后才公布能触发命中后窗口的
 判定；同类时点由上节 `CheckStage` 统一控制。具体 reader/consumer 不完整的适用分支
 仍在原接纳门阻断。
-不可变原骰/当时依据、后续反应贡献、最终判定是分别可审核的事实；不能覆盖已经终结的
-audit.total/hit。领域采用须建立准确 typed pending-roll/outcome 投影及引用，旧 final audit
-不能冒充尚未判定的 roll；本协议不回填既有审计。
+原骰及当时依据、后续反应贡献和最终判定分别记录。待决掷骰与终局结果分别保留类型及引用，已经结算的 `audit.total` 和 `hit` 保持原值。
 
 命中才进入 `ATTACK_HIT_BEFORE_DAMAGE`；此时 Shield 候选看见的是命中事实，伤害骰尚未产生。
 Shield 子 cast 可以有自己的 Counterspell 窗口；整个孩子结束后，父用原 selected d20/total、
@@ -490,7 +478,7 @@ Ready 的 `READY_TRIGGER_AFTER` 位于触发事件或对应可感知移动边界
 参与资格与同物理框架证明。光看见生物或看见已产生的效果不等于目击施法。
 这条可观察事实政策为项目解释；有效环级、选择的法术位及其他未公开规则事实由服务端
 计算，不作为默认的观察者提示内容。反应接受时重验同一在施 cast、阶段、空间、组件、
-真实施法资格、可用 reaction 和 slot；空间不明、过期、超距或遮蔽等不得冒充肯定证明。
+施法资格、可用反应和法术位。空间信息不全、选择已过期、超距或视线被阻挡时拒绝反应。
 
 反制以真实反应 cast 执行，自己也可被合法反制，按真实反应边计深度。孩子先解并返回；
 子反制自身被反制时，不针对原目标再判环级或掷骰。自己的窗口结清且目标仍处于准确
@@ -598,7 +586,7 @@ CASTING、FLOW、TURN_FINISH 等义务按同一语义节点去重并在真实状
 收束义务。失败/未知提交不释放额度，只有真实终态和读回闭包匹配才结算。
 完整保存及后续自动便携检查点的峰值遵循[保存预算](save-and-recovery.md#容量验证与灾备)，
 不得借用最终保存预留维持普通 flow，也不预留无限未来回合或未决定的可选新攻击。
-真实 SQL、物理峰值和容量实证未完成前保持相应采用门关闭。
+改变待决状态或预留量时，用对应的 SQL 写入和实际保存文件验证容量及峰值。
 
 ## 保存、直接恢复与技术 END
 
@@ -658,11 +646,9 @@ PASS、KEEP_REST、resolve、退款、退出战斗或停止专注。按[保存 P
 登记的业务结果，不用以上技术错误无限重试。提交未知、自动保存暂停与执行资格失效
 继续使用运行生命周期的共同守卫，不另建 flow 专用自动恢复通道。
 
-## 可审核验收矩阵与采用门
+## 场景与预期结果
 
-以下均为后续实现必须观测的独立预期，**不是本次已运行测试的结果**。每项须记录真实
-producer → owner plan → consumer、状态/历史/文件映射、实际验证和仍关闭的分支，按
-[责任清单](mechanism-integration-checklist.md)区分设计完整、内部可测、端到端和正式发布。
+以下样例用于核对设计和编写测试。选择受改动影响的场景，从触发条件追到实际结果。涉及等待选择的操作，在暂停点核对保存内容、已付成本和重开后的下一步。见[机制接入指南](mechanism-integration-checklist.md)。
 
 <a id="check-and-attack-vectors"></a>
 ### 检定、攻击替代与附加的纸面向量
@@ -710,9 +696,4 @@ producer → owner plan → consumer、状态/历史/文件映射、实际验证
 | 坏文件与重启 | 改一父键/ordinal/成本/骰/顺序/spent/计步来源即拒绝；重启不自动 resume、不清 pending；完整查证/校验后显式恢复本地运行或从文件另开。 |
 | 容量/清理闭包 | 最坏合法子链和全部终态实际费用有界且不超预留；封存前失败保完整工作集；封存后目录清理可重入；真实入向引用和 owner 叶子进入同一完整投影；部分目录残留不得激活。 |
 
-公共协议已确定为正式设计输入。Shield、Counterspell 与 Ready 的有限内部采用以
-[施法合同](../../rules/schema-2-spells.md)为准，场景类型化存储与直接恢复不代替完整文件及 Host 验收。
-其余具体反应/选择仍须完成类型字段、
-规范字节/独立向量、真实调用、SQL/锁/权限、持久预留、文件完整覆盖、故障及 Host 验收；
-这些实施责任、持续效果的具体消费者及多目标结算合同的采用缺口不能因公共协议或目录模型存在而标为已支持。
-发布仍须通过[完整 SRD 跨领域门](../../rules/srd-5.1-complete.md#6-完成判定)。
+现有场景的验证入口见[领域索引](domain-integration.md#可重复验收索引)。例如 `CampaignDomainsCombatIntegrationTest` 通过文件重开核对嵌套反制的费用和原骰，以及借机攻击后的移动。扩展反应时，沿同一路径检查新增选择、恢复位置和事务失败后的状态。

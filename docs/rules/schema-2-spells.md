@@ -49,7 +49,7 @@ Magic Missile 元数据不能触发该分支。Bless/Cure Wounds 等定向法术
 Ready 使用真实 action 建立 `ReadyPreparation`，响应分别为一次武器攻击、独立速度额度的移动或
 已实际施放并保持专注的法术。触发只接纳服务器产生的完成事实：指定生物进入指定格后、攻击完成后、
 施法完成后，以及[有限吐息](schema-2-monster-breath.md)的 `MONSTER_ACTION_COMPLETED`。
-后者引用准确怪物与 batch frame，在全部伤害／专注完成后才产生，不能抢在吐息前或冒充攻击／施法。
+吐息完成事件引用对应怪物和批次，在全部伤害与专注结算结束后产生，独立于攻击完成和施法完成事件。
 自然语言不被解释为可执行条件。触发发生后在响应前重新检查可用性，释放消费 reaction。
 
 Ready attack 只进行一次攻击，Ready move 使用独立移动额度，仍可触发机会攻击并逐层返回原动作。

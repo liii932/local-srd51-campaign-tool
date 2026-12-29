@@ -7,7 +7,7 @@ SQLite 场景通过 `CampaignDomainEngine`、`Schema2MonsterRules` 和 `Schema2S
 接入冻结的怪物部署、充能与动作。地狱犬吐息采用 `SAVE_DAMAGE_BATCH_V1` /
 `HELL_HOUND_FIRE_BREATH_V1`。Mummy 的火易伤和 Hell Hound 的火免疫参与真实目标结算。
 地狱犬和狼的 Bite 都可用于普通近战和借机攻击。狼最终命中后让目标做力量豁免，失败倒地。木乃伊的 Multiattack、Rotting Fist 和 Dreadful Glare 保留为元数据。[怪物近战与借机攻击](schema-2-monster-attacks.md)
-[战斗](schema-2-combat.md)与[多目标目标合同](../design/v2/multi-target-save-damage.md)
+[战斗规则](schema-2-combat.md)与[多目标豁免伤害设计](../design/v2/multi-target-save-damage.md)
 分别给出当前动作边界和更广的后续接口。
 
 原文先读本地 SRD：Hell Hound [p.321](../references/srd-5.1/pages/page-321.md)／
@@ -18,7 +18,7 @@ SQLite 场景通过 `CampaignDomainEngine`、`Schema2MonsterRules` 和 `Schema2S
 [p.97](../references/srd-5.1/pages/page-097.md)、临时 HP／零 HP
 [p.98](../references/srd-5.1/pages/page-098.md)、专注
 [p.102](../references/srd-5.1/pages/page-102.md)、锥形
-[p.103](../references/srd-5.1/pages/page-103.md)。规则出处不证明安装、数据库迁移或部署完成。
+[p.103](../references/srd-5.1/pages/page-103.md)。
 
 ## 作者、准确身份与支持资格
 
@@ -64,9 +64,7 @@ Perception 和 Pack Tactics 攻击骰，与本次 OTHER_DELIVERY 吐息／DEX／
 | `recharge` | `dice_sides=6`，`minimum_roll=5`，`turn_start=true`，`short_rest=true`，`long_rest=true` |
 
 `stat_block` 和 `action_profile` 只允许整体替换，不能只换 DC 而遗留另一种 profile 的字段。
-`author_note` 沿可清空字段白名单；启用状态使用独立 `set_enabled`。纯组合、生产规范编码和
-完整字段链保留原包、原始所有者及条目身份，来源与镜像须逐列重建全部原包，包含未选中包。
-接受事实、类型表与运行快照不互相替代；来源与快照的读回不授予完整游戏运行资格。
+`author_note` 可按字段规则清空，启用状态使用 `set_enabled`。战役保存所选组合的最终规则、条目身份和字段覆盖链。文件打开时按原成员顺序重新组合，核对冻结材料和应用支持范围。见[规则来源与绑定](../rule-database-separation.md)。
 
 ## 实际命令与唯一继续点
 
@@ -123,12 +121,9 @@ COMPLETE 由服务端计算剩余秒数，同步推进本场景时钟和当地�
 `(-1,1)`、`(-1,0)`、`(-1,-1)`、`(0,-1)`、`(1,-1)`。设相对坐标为 p，方向为 d，
 `dot=p·d`，`cross=p.x*d.y-p.y*d.x`；纳入恰为
 `dot>0 && dot<=3*(d.x*d.x+d.y*d.y) && 2*abs(cross)<=dot`。原点排除，边界按该点格政策纳入。
-全 roster 是 START 接纳并加入先攻的所有真实角色与怪物；当前没有另一份战外／隐藏
-non-initiative creature roster，不能据此宣称读取了尚未登记的全冒险场景。
+候选来自场景的 `combatants`。这一名单还包含占格但不参加先攻的被俘怪物。服务端将被俘者标为 `CAPTURED_BYSTANDER`，尸体标为 `CORPSE_NOT_CREATURE`，二者均保留在候选记录中并排除在伤害目标之外。零 HP 且仍存活的生物按正常条件判断。见 `Schema2SaveDamageRules.targets` 和 `CampaignCaptiveIntegrationTest`。
 
-这一政策继承内部战斗正常可见平面格、无障碍与无掩护的前提，是明确的项目测量选择，
-不声称是通用三维体积／遮挡引擎或原设计 golden 的占位交集政策。缺位置、未知体型／
-空间政策、未支持的遮挡或掩护不能按“无贡献”忽略；相关分支在首 RNG 前拒绝。
+当前锥形按二维格点判定。武器攻击的[掩护规则](schema-2-observation.md)单独处理，锥形判定没有实现三维体积、区域绕障传播或掩护对敏捷豁免的加值。
 
 DEX 使用真实目标修正、实际 save 熟练和当前有效 Bless；不把普通 save 的自然 1／20
 当必败／必成。自动失败不掷假 d20；优势／劣势按当前真实贡献合并，并保留全部原骰。
@@ -136,7 +131,7 @@ DEX 使用真实目标修正、实际 save 熟练和当前有效 Bless；不把�
 FIXED 成长授予；相同属性按完整来源去重后只加一次 PB，不能从职业显示名硬编码。
 只有已经接入且可证明的条件与贡献进入本切片，Evasion、Legendary Resistance、任意
 反伤、特殊减伤或其他未知消费者仍阻断。
-闪避只在当前速度大于零且其余真实条件满足时为 DEX 提供优势。怪物的借机攻击按已冻结的近战动作触及检查离开步段。已部署、存活且可能响应的敌对怪物若含无法解释的攻击来源，相关移动在接纳前拒绝。怪物自主移动和 Ready 仍在后续范围。
+闪避只在当前速度大于零且其余条件满足时为敏捷豁免提供优势。怪物在本人回合可按冻结步速移动。移动引起的借机攻击按[怪物近战规则](schema-2-monster-attacks.md)检查触及、反应资格和攻击来源。
 
 共享六骰总值 R 对每目标只引用一次。失败取 R，成功先 `floor(R/2)`，再其他已支持修正、
 抗性向下取半、易伤乘二；免疫得到零。同种防御重复不重复计算，抗性与易伤并存按顺序执行。
@@ -187,13 +182,9 @@ PENDING raw 或伤害后 Ready 保留唯一继续点、已付费用和已完成�
 
 ## 独立验证边界
 
-[验收索引](../design/v2/domain-integration.md#可重复验收索引)按作者、共享规则及真实 SQLite 事务选择用例。固定 oracle 从本地 SRD 和明确初始状态手算，禁止
-调用被测 planner、encoder 或 reducer 生成期望。
+[验收索引](../design/v2/domain-integration.md#可重复验收索引)列出作者场景、共享规则和 SQLite 事务测试。用 SRD 条款和固定初始状态手算期望，逐项比较实际输入、原骰、后果及仓储读回值。
 
-公共设计原 golden 使用 Protection from Energy 与 Cutting Words，当前未接入这些消费者；
-其原期望继续作为目标设计，不能直接投喂当前入口或声称已有相关反应窗口。实际服务验收
-须用真实 Bless、Ready 持能量、怪物防御、合法来源和完整空间构造同类边界；保存原始
-输入、骰流和独立结果，并从实际仓储读回所有领域，而不是只比较行数或头摘要。
+公共设计中的 Protection from Energy 和 Cutting Words 属于待扩展能力。当前可运行的例子用祝福术、预备法术和怪物防御检验同一批次中的伤害、专注与触发顺序。
 
 [独立规则期望](../../src/test/resources/schema2-monster/breath-runtime-golden.json)使用真实
 一级生命领域角色 A／B：各 HP9、DEX／CON +1、无 DEX／CON 熟练，B 先由真实环境

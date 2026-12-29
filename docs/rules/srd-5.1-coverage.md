@@ -1,22 +1,14 @@
-# SRD 5.1 机制覆盖与接入责任
+# SRD 5.1 机制覆盖表
 
-For source-rule definitions and semantic review, use the
-[English semantic specification](../semantics/srd-5.1/README.md). The matrix below
-continues to track application integration; semantic completeness does not confer
-runtime support.
+这里按玩法列出应用能读取的规则、能执行的动作，以及能保存和恢复的状态。查询 SRD 原文用[本地索引](../references/srd-5.1/README.md)，查询条款含义和项目解释用[英文语义说明](../semantics/srd-5.1/README.md)。
 
-本文把[完整覆盖目标](srd-5.1-complete.md)拆到可以审查的机制族。规则基线为本地 SRD 5.1；
-[主题索引](../references/srd-5.1/README.md)和分页文本提供出处，原文存在不证明规则数据、执行器或产品入口存在。
-当前采用边界以[采用边界](../design/v2/adoption-boundaries.md)及下列领域合同为准。
-完整规则身份 `dnd5e2014_srd51_se` 保持 DRAFT。当前有限 SQLite 工作台默认使用随附的标准四包组合，也支持本机已接受的自定义组合，完整文件使用 format 5。[运行合同](../storage-vitality-loop.md)
+工作台使用随附标准组合或本机已接受的自定义组合，保存 format 5 战役文件。[完整 SRD 规则族](srd-5.1-complete.md)处于 DRAFT。
 
 ## 覆盖记录方法
 
-一个记录单元是具有共同前提、成本、结算和后继责任的机制族。新增具体种族、特性、法术、物品或怪物时，
-必须把它映射到相应机制族及准确完整规则身份；一个实例通过不能使同族所有内容自动取得支持。
-同族中参数、目标政策、动作时机或后果不同的内容必须继续拆行，并记录实际支持的范围。
+先看表中的主体、等级和场景。相同名称的能力可能有不同的触发条件和成本。例如战士的额外攻击改变本人攻击动作的次数，借机攻击仍只结算一击。新增内容可归入相同条件的行，存在不同目标、时机或后果时分行说明。
 
-每行分别审核以下三层，不以最高的一层替代另外两层：
+下表说明各列的用语。
 
 | 层 | 本文用语 | 含义 |
 |---|---|---|
@@ -29,18 +21,11 @@ runtime support.
 | 状态 | 局部闭环 | 当前有限机制保存并严格重验其状态、原骰、历史、幂等及直接恢复，支持范围以实际场景为准。 |
 | 状态 | 未建闭环 | 对该机制的权威事实、因果历史或恢复责任尚未建立。 |
 
-下表“局部”始终受对应合同的起点、容量、对象和场景限制；“未接入”不推断数据库已经执行任何迁移。
-执行状态为 `DM_ADJUDICATION` 的目录行须检查真实消费者，不能直接计为“类型化裁定”。
-旧 DRAFT 的种族修正、成长目录和内部角色文件与 schema 2 运行材料分别记账，不能拼接成完整游戏路径。
-
-每次扩展按[机制接入责任清单](../design/v2/mechanism-integration-checklist.md)验证：原文及例外 →
-准确作者身份/参数/引用 → 来源与覆盖链 → 运行镜像 → 前提/成本/目标/空间 → 动作与时间 owner →
-效果与贡献 → 状态及因果历史 → 幂等/版本/事务 → 严格读回及直接恢复 → 产品接入与发布门。
-缺任一必需环节即保留具体缺口，不用“通用支持”或单个领域状态遮蔽。
+“局部”对应行内列出的适用范围。目录中的 `DM_ADJUDICATION` 表示需要裁定，实际支持还要看 DM 能否在对应入口提交并保存裁定结果。旧 DRAFT 目录、内部角色片段和当前可玩规则分开标注。
 
 ## 实际合同、代码与验证入口
 
-这些入口用于复核后续矩阵，不是本次运行测试的声明。完整测试选择见[测试指南](../testing.md)。
+按下表查找规则与调用方，验证方式见[测试指南](../testing.md)和[机制接入指南](../design/v2/mechanism-integration-checklist.md)。
 
 | 证据组 | 正式合同 | 实现与验证入口 |
 |---|---|---|
@@ -105,7 +90,7 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | 对抗检定（[77](../references/srd-5.1/pages/page-077.md)） | DM 在焦点世界节点选择两名规则角色，双方各用适合其行动的属性或技能，比较总值。标准领先 1 分即胜，检定变体需领先 2 分，差距不足保持现状 | 根记录保存双方原骰、修正、总值和共同裁定。完整文件重开可回看并继续对抗。战斗对抗的目标、额度与状态见[近战控制](schema-2-melee-control.md) | [对抗检定](schema-2-character-foundations.md#对抗检定)、[字段](schema-2-foundation-authoring.md#对抗最小获胜分差) |
 | 共同工作（[79](../references/srd-5.1/pages/page-079.md)） | 原文；尚待接通 | 须核验协助者能否独立尝试、合作是否有效并将优势用于主检定 | [基础](#foundation) |
 | 被动检定、感知/隐藏关系（[78—79](../references/srd-5.1/pages/page-078.md)、[94](../references/srd-5.1/pages/page-094.md)） | 规则角色可对 DM 指定的 DC 执行[被动检定](schema-2-character-foundations.md#被动检定)。标准 10 + 适用修正，优势 +5、劣势 −5。基础分与幅度可由规则包覆盖。战斗躲藏与开场受惊按各观察者的被动察觉结算，怪物使用冻结属性块 | 格位遮挡、已知位置和主动搜索已接入。特殊感官与声音传播仍待接入 | [基础](#foundation)、[躲藏与观察](schema-2-observation.md) |
-| 专精、半熟练、最低值、重掷/骰后替换（[12—14](../references/srd-5.1/pages/page-012.md)、[39—40](../references/srd-5.1/pages/page-039.md)） | 旧特性元数据；未接通 | 缺贡献去重/取整、原骰→重掷/替换关系、触发窗口、资源一次消费；Lucky/Reliable Talent/Indomitable 不因有 d20 工具而完成 | [成长](#growth)、[动作流](#combat) |
+| 专精、半熟练、最低值、重掷与替换（[12—14](../references/srd-5.1/pages/page-012.md)、[39—40](../references/srd-5.1/pages/page-039.md)） | 单职业游荡者 1–2 级使用已选专精计算技能或盗贼工具的熟练贡献 | 更高等级专精、半熟练、最低值和骰后重掷或替换仍待实现 | [游荡者](schema-2-rogue.md)、[成长](#growth)、[动作流](#combat) |
 | 奖励/惩罚骰、伤害骰与百分骰（[76](../references/srd-5.1/pages/page-076.md)、[96](../references/srd-5.1/pages/page-096.md)及具体条目） | 真实 Bless d4、健康声明 d4—d12、近战与短弓伤害及有限共享 d6；通用组合/百分骰机制未接入 | 已接分支局部闭环；缺每种规则批准的骰式、修正时点与独立审计，不能接受客户端任意骰式或结果 | [基础](#foundation)、[施法](#spells)、[怪物](#monsters) |
 | 灵感（[59—60](../references/srd-5.1/pages/page-059.md)） | 原文/旧元数据；未接入 | 缺授予/持有上限/转交、明确消耗时点与优势来源、并发和恢复；DM 优势布尔输入不是灵感资源 | [基础](#foundation)当前仅裁定检定情境 |
 
@@ -128,14 +113,14 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 
 | 机制族与原文 | 当前数据/执行 | 状态/恢复与具体缺口 | 依据 |
 |---|---|---|---|
-| 时间、旅行速度、行军与特殊速度（[84—85](../references/srd-5.1/pages/page-084.md)） | 单角色分钟/秒、平面步行探索与战斗六秒局部自动 | 缺完整战役共享时间、队伍 travel pace/强行军/导航、骑乘/特殊速度、所有可达后继；不从墙钟推断 | [休息](#rest)、[战斗](#combat)、[探索](#spells) |
+| 时间、旅行速度、行军与特殊速度（[84—85](../references/srd-5.1/pages/page-084.md)） | 世界节点和场景各自计时，焦点空间内的角色累计个人经历。DM 指定旅行耗时，战斗轮按六秒推进 | 旅行速度、强行军、导航、骑乘和特殊移动仍待实现 | [世界与场景](../design/v2/world-and-scene-spaces.md)、[休息](#rest) |
 | 困难地形、跳跃、攀爬、游泳（[85](../references/srd-5.1/pages/page-085.md)） | 当前普通步行不接纳 | 缺地形叠加成本/起跳助跑/距离/高度、STR 派生、失败后果与类型化裁定；有限平地爬行不授予这些能力 | [战斗](#combat)空间边界 |
 | 坠落、窒息（[86](../references/srd-5.1/pages/page-086.md)） | 直接环境健康效果可声明；两机制未实现 | 缺高度/坠落骰上限/落地 prone、屏息与窒息轮数/零 HP/禁止恢复等真实状态及计时；不能降为任意伤害 | [健康](#foundation)只是后果 owner |
-| 光照/遮蔽、黑暗视觉/盲视/真实视觉、隐藏与察觉（[86](../references/srd-5.1/pages/page-086.md)） | 固定正常可见空间；怪物 senses 有限数据 | 缺光源/范围/障碍、观察者感官与空间资格、被动/主动发现、隐形位置和攻击/法术限制 | [战斗](#combat)、[怪物](#monsters)明确不授予感官执行 |
+| 光照、遮蔽、特殊感官、隐藏与察觉（[86](../references/srd-5.1/pages/page-086.md)） | 按格位和观察者处理遮挡、武器攻击掩护、躲藏、被动察觉、主动搜索和最后已知位置 | 光源传播、黑暗视觉、盲视、真实视觉及隐形状态仍待实现 | [躲藏与观察](schema-2-observation.md)、[战斗](#combat) |
 | 食物/水、饥渴、耗竭与恢复（[86—87](../references/srd-5.1/pages/page-086.md)、[358](../references/srd-5.1/pages/page-358.md)） | 原文；标准休息不自动结算 | 缺摄取量/天数/CON、耗竭累计与全部派生贡献、长休且进食饮水后的恢复；当前长休不能清空未建状态 | [休息](#rest)封闭范围 |
 | 物体交互/破坏与临时行动（[87](../references/srd-5.1/pages/page-087.md)、[91](../references/srd-5.1/pages/page-091.md)、[203](../references/srd-5.1/pages/page-203.md)） | 装备实例与掉地可存；无通用物体战斗实体 | 缺免费交互额度、Use an Object、材质/AC/HP/伤害阈值/免疫、可破坏空间与开放行动的真实类型化裁定 | [基础](#foundation)、[战斗](#combat)；不能把生物 HP 表当物体 |
-| 标准短休、生命骰、标准长休（[87](../references/srd-5.1/pages/page-087.md)） | 有限类型化；活动段、期限/中断、逐骰治疗、资源和生命骰恢复有限选择+自动 | 单角色局部闭环；缺场景持续效果下的角色休息、多角色共同时间、种族/职业替代与特殊额外义务 | [休息](#rest) |
-| Arcane Recovery、Natural Recovery 及特殊恢复（[21](../references/srd-5.1/pages/page-021.md)、[53](../references/srd-5.1/pages/page-053.md)及各职业） | Arcane Recovery 已接入[有限内部恢复](schema-2-arcane-recovery.md)；其余不因 recovery_profile 存在而可执行 | 须验证真实休息、使用频率/日界、恢复位等级总额与上限、选项、每日标记和直接恢复；Natural Recovery 等未接入 | [休息](#rest)、[施法](#spells)共同 owner |
+| 标准短休、生命骰、标准长休（[87](../references/srd-5.1/pages/page-087.md)） | 同一世界节点的多名角色按相同增量经历时间，逐人记录活动、中断、生命骰和恢复收益 | 持续效果下的场景休息、特殊替代条件及额外收益仍待实现 | [休息](#rest) |
+| 奥术回想与其他特殊恢复（[21](../references/srd-5.1/pages/page-021.md)、[53](../references/srd-5.1/pages/page-053.md)） | 单职业法师 1–5 级可在短休完成时使用[奥术回想](schema-2-arcane-recovery.md) | 保存环级、恢复数量和本人使用日。Natural Recovery 等其他恢复来源仍待实现 | [休息](#rest)、[施法](#spells) |
 | 休整：制作/工作/疗养/研究/训练（[88—89](../references/srd-5.1/pages/page-088.md)） | 原文；未接入 | 缺活动预算、金钱/材料/时间/熟练、进度与结果、疗养疾病毒素后果、研究信息和训练的有界裁定 | 未建 downtime 消费者 |
 | 社交、背景叙事与开放式能力（[60—61](../references/srd-5.1/pages/page-060.md)、[82](../references/srd-5.1/pages/page-082.md)） | 有界检定可记录情境说明；旧目录有 DM 标签 | 缺具体裁定类型、对象/限制/成本/获益、事件及恢复；不把 SUCCESS/FAILURE/NO_EFFECT 纯函数视为完整业务 | [检定](#foundation)、[目录](#catalog) |
 | 陷阱：侦测/解除/触发、简单/复杂及各示例（[195—198](../references/srd-5.1/pages/page-195.md)） | 原文；直接健康效果不是完整陷阱数据 | 缺陷阱实例/位置、被动/主动检测、触发条件、攻击/豁免/伤害/重置、复杂回合与全部目标事实 | 检定、空间、共享伤害可复用；尚无陷阱 owner |
@@ -159,11 +144,11 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | Help（[93](../references/srd-5.1/pages/page-093.md)） | 未接入 | 缺援助对象/任务/五尺敌人资格、下一次适用检定或攻击的单次优势、本人下回合期限及消费事实 | [战斗](#combat)、[检定](#foundation)待接 |
 | Hide/Search（[93—94](../references/srd-5.1/pages/page-093.md)） | 允许躲藏的格位使用一次隐匿分别对抗各敌人的被动察觉，主动搜索对抗原隐匿总值 | 记录各观察者所知格位，逐格更新视线，攻击后暴露。更广的声音传播及特殊感官待接入 | [躲藏与观察](schema-2-observation.md) |
 | Ready（[93—94](../references/srd-5.1/pages/page-093.md)） | 有限 attack/move/spell 及封闭完成事实触发、reaction、持能量专注 | 局部闭环；不解释任意自然语言触发，不开放其他物体/能力响应；新触发须有真实 producer 与恢复闭包 | [施法](#spells)、[动作流](#combat) |
-| Use an Object、拾取/重新装备、临时行动（[91](../references/srd-5.1/pages/page-091.md)、[94](../references/srd-5.1/pages/page-094.md)） | 战斗掉地已保存；使用/拾取未接入 | 缺免费交互与 action 区分、目标距离/手位、物品使用成本/效果/归属和类型化临时行动结果 | [基础](#foundation)、[战斗](#combat) |
+| 使用物品、拾取与重新装备（[91](../references/srd-5.1/pages/page-091.md)、[94](../references/srd-5.1/pages/page-094.md)） | 保存战斗掉落的位置和实例。停战后角色可在探索中回到掉落格取回自己的装备 | 战斗中的通用拾取、免费交互与动作成本、物品使用效果仍待实现 | [战斗交接](schema-2-combat.md#combat-handoff)、[装备](#foundation) |
 | Grapple/Shove/escape（[95—96](../references/srd-5.1/pages/page-095.md)） | 本人 Attack 替代一击、目标选技能、冻结分差、关系、推开或倒地、挣脱和释放 | 限活动场景单格中型规则角色。拖带两端位置与抓者花费共同提交，等待选技能、余击和反应可保存重开 | [近战控制](schema-2-melee-control.md) |
 | 移动/OA/倒地姿态（[91—95](../references/srd-5.1/pages/page-091.md)） | 规则角色与怪物在本人战斗回合逐格步行、双倍成本爬行或精确半速起身。规则怪物使用冻结步速，可疾走或撤离。共享怪物离开触及前，看得见它的持械玩家可借机攻击或放弃。保存及重开保留停点和已付成本 | 角色另支持主动卧倒、Ready 爬行及有限探索移动。怪物可在探索中起身。怪物主动卧倒或探索移动、穿越占格、挤压、地形、传送及其他强制移动仍待接入。敌对可反应怪物的攻击来源无法解释时拒绝相关移动 | [倒地合同](schema-2-prone.md)、[战斗](#combat)、[怪物](#monsters) |
 | 体型空间、触及、掩护/遮挡、区域（[92](../references/srd-5.1/pages/page-092.md)、[96](../references/srd-5.1/pages/page-096.md)、[102—103](../references/srd-5.1/pages/page-102.md)） | 单格生物、逐观察者视线与三个等级的武器攻击掩护。另有有限锥形和固定半径区域 | 武器攻击已接 AC 加值、全掩护目标门与同版恢复。区域传播、掩护对敏捷豁免的加值、大体积和三维仍待接入 | [战斗](#combat)、[怪物](#monsters)、[施法](#spells) |
-| 伤害类型、抗性/易伤/免疫、共享伤害（[96—97](../references/srd-5.1/pages/page-096.md)） | 有限吐息共享骰及准确怪物防御/适用 gate；PC 来源不通用 | 局部闭环；缺角色防御 producer、多分量及一般物理/魔法/攻击门限、伤害后反应如 Uncanny Dodge、Evasion/Legendary Resistance | [怪物](#monsters)；共享核不能授予所有伤害机制 |
+| 伤害类型、抗性/易伤/免疫、共享伤害（[96—97](../references/srd-5.1/pages/page-096.md)） | 地狱犬吐息和燃烧之手使用共享伤害骰，按目标应用豁免和怪物防御 | 局部闭环；缺角色防御 producer、多分量及一般物理/魔法/攻击门限、伤害后反应如 Uncanny Dodge、Evasion/Legendary Resistance | [怪物](#monsters)；共享核不能授予所有伤害机制 |
 | 治疗/temp HP/零 HP/稳定/死亡/即死（[97—99](../references/srd-5.1/pages/page-097.md)） | 真实有限健康、回合死亡豁免、稳定期限、掉物/倒地；怪物普通零 HP 死亡，支持合格近战击昏及稳定恢复 | 局部闭环；缺医疗动作稳定、复活、最大 HP 变化和特性替代后果；治疗不自动起身/捡物 | [健康](#foundation)、[战斗](#combat)、[怪物](#monsters) |
 | 坐骑战斗、水下战斗（[99](../references/srd-5.1/pages/page-099.md)） | 未接入 | 缺骑乘/下马与独立或受控坐骑先攻/action/位置、跌落/OA、游泳速度与武器/火抗规则 | 未建对应战斗消费者 |
 
@@ -201,8 +186,8 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | 法术位/升环/多职业/Pact（[100—101](../references/srd-5.1/pages/page-100.md)、[57—58](../references/srd-5.1/pages/page-057.md)） | 有限一至三环资源、已接法术的固定允许位；真实成本一次消费 | 局部闭环；缺通用升环效果、四至九环、多职业合并/分来源已知、Pact 分池及转换/特殊恢复 | [施法](#spells)、[成长](#growth) |
 | 施法时间/组件/法器/材料（[101—102](../references/srd-5.1/pages/page-101.md)） | action、reaction 与 Ready；正常发声/空手、真实圣徽、护甲禁施法 | 局部闭环；缺 bonus action 限制、长时施法/中断、沉默/绑缚、组件袋/各法器、定价/消耗材料、免组件例外 | [施法](#spells) |
 | 目标/区域/可见与路径（[102—103](../references/srd-5.1/pages/page-102.md)） | 现有定向法术检查施法者视线和距离；怪物锥形另有完整内部 roster | 缺全生物/物体/位置目标、敌友/类别/感官、全部形状/体积/掩护及更广场景 reader；怪物部署不自动授权其成为每种法术目标 | [施法](#spells)、[怪物](#monsters) |
-| Bless（[122](../references/srd-5.1/pages/page-122.md)） | 有限类型化、真实一级 Life 授权、有限目标选择、成本/专注/d4 贡献 | 局部闭环；新增 save/attack 消费者必须显式消费有效贡献；不证明所有职业/升环/目标范围已支持 | [施法](#spells) |
-| Cure Wounds（[132](../references/srd-5.1/pages/page-132.md)） | 有限类型化、一级 Life、触及/组件/slot/d8+WIS+生命门徒 | 局部闭环；缺其他授权/升环、怪物类型例外及其他治疗/复活效果；不能把普通环境治疗当作施法 | [施法](#spells)、[健康](#foundation) |
+| Bless（[122](../references/srd-5.1/pages/page-122.md)） | 单职业生命领域牧师 1–2 级可用一环位施放。支持选定目标、专注及适用的 d4 加值 | 其他职业、升环和更多检定类型待扩展 | [施法](#spells) |
+| Cure Wounds（[132](../references/srd-5.1/pages/page-132.md)） | 单职业生命领域牧师 1–2 级使用一环位，核对触及和组件，治疗量计入 d8、感知修正与生命门徒 | 其他来源、升环、更多生物类型例外仍待实现 | [施法](#spells)、[健康](#foundation) |
 | Shield / Counterspell（[179](../references/srd-5.1/pages/page-179.md)、[131](../references/srd-5.1/pages/page-131.md)） | Wizard 已准备来源、准确反应窗口、AC 重判/有限自动反制、嵌套与一次成本 | 局部闭环；Magic Missile producer、四环以上 counter ability check/升环、未知施法来源与其他反应尚缺 | [施法](#spells)、[动作流](#combat) |
 | Burning Hands（[123](../references/srd-5.1/pages/page-123.md)） | **有限类型化／自动＋有限选择／局部闭环**：[真实法术来源消费者](schema-2-spell-save-damage.md)接入 Wizard 授权、一次成本、反制、完整锥形目标、共享 3d6/有限升环、DEX 半伤/防御、健康/专注、伤害后 Ready 与暂停直接恢复；旧元数据不升级 | 一环燃烧之手支持保护至多两名可见的其他生物。其余有限施放分支要求正常发声、双手空闲。点燃对象、活动抗魔、Ready 持有范围法术、探索施放和其他位阶仍阻断；未支持的嵌套对象风险在付款前拒绝 | [施法](#spells)、[共享伤害](#monsters) |
 | 其他瞬时伤害：法术攻击/单体 save/自动命中/多束（[114—194](../references/srd-5.1/pages/page-114.md)） | 元数据名单中的 Magic Missile 等仍拒绝执行；没有通用执行授权 | 须分别建攻击/命中/多束目标分配、每束或共享骰、伤害类型/升环、Shield 免伤、反应与完整后果；共享吐息不能替代 | [施法](#spells)扩展边界 |
@@ -220,7 +205,7 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | 机制族与原文 | 当前数据/执行 | 状态/恢复与具体缺口 | 依据 |
 |---|---|---|---|
 | 属性块/CR/XP/类型/感官/语言（[254—258](../references/srd-5.1/pages/page-254.md)、[261—357](../references/srd-5.1/pages/page-261.md)、[366—403](../references/srd-5.1/pages/page-366.md)） | 有限类型化 stat_block 协议、狼、地狱犬、木乃伊、骷髅与地精实例；不代表所有 SRD 属性块已收录 | 有限实例局部闭环；缺全目录逐项映射、更多体型/运动、感官/语言/telepathy 执行；显式 save bonus 不能再叠 PB/属性 | [怪物](#monsters) |
-| 部署/位置/先攻/HP/死亡（[254—259](../references/srd-5.1/pages/page-254.md)） | SMALL/MEDIUM 点格、有限真实 roster、怪物回合和零 HP 死亡 | 局部闭环；缺大体型、纯怪物场景、完整战外生物 roster、击败/俘获/战利品与 XP 奖励 | [怪物](#monsters)、[战斗](#combat) |
+| 部署、位置、先攻与生命状态（[254—259](../references/srd-5.1/pages/page-254.md)） | 小型和中型怪物各占一格。同阵营的同类怪物可共用先攻骰，各自行动。普通伤害降至零 HP 时死亡，合格近战可选择击昏。DM 在探索中可标记或释放俘虏。 | 俘虏保留位置、HP 和恢复期限，占格但不参战。大体型、多格占位、战利品和 XP 奖励仍待实现。 | [遭遇开场](schema-2-combat.md#encounter-opening)、[俘虏](schema-2-combat.md#规则怪物俘虏)、[战斗交接](schema-2-combat.md#combat-handoff) |
 | 普通近战/远程、天然武器、Multiattack（[259](../references/srd-5.1/pages/page-259.md)） | [狼和地狱犬啮咬](schema-2-monster-attacks.md)按冻结加值、触及和分量执行普通或借机攻击。狼最终命中后再做力量豁免，失败倒地。骷髅使用短剑，地精使用弯刀，两者均可使用正常/长射程短弓 | Multiattack、Rotting Fist 的附加效果与其他未分类攻击仍待接入 | [怪物](#monsters) |
 | Wolf Bite 命中后豁免（[393](../references/srd-5.1/pages/page-393.md)） | 2d4+2 穿刺，生物做 DC 11 力量豁免，失败倒地。可冻结整项覆盖 DC。护盾术、昏迷、伤害免疫、倒地免疫和已经倒地均有各自结果 | 单目标、单次豁免、单格小型/中型怪物或规则角色。借机窗口、已付移动、原骰和姿态完整恢复 | [怪物攻击](schema-2-monster-attacks.md) |
 | Hell Hound Fire Breath / Recharge（[321—322](../references/srd-5.1/pages/page-321.md)） | 有限吐息动作，15 尺点锥、DEX12、共享 6d6、半伤、recharge5—6 | 完整目标证明/共享骰/分阶段健康与专注、真实回合 recharge 和怪物休息局部闭环；不泛化任意吐息或区域 | [怪物](#monsters) |
@@ -233,7 +218,7 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | 传奇动作/传奇抗性（[260](../references/srd-5.1/pages/page-260.md)及各传奇属性块） | 原文；未接入 | 缺他人回合结束触发、逐选项成本、本人回合重置/突袭失能 gate；传奇抗性须在失败后由真实有限选择改结果并扣次数 | [动作流](#combat)须新增真实 owner，不复用普通 reaction 余额 |
 | 巢穴动作/区域效应（[260](../references/srd-5.1/pages/page-260.md)及实际具有该段落的内容） | 原文通用结构；无消费者 | 只按 SRD 实际收录条目建内容，不补商业书选项；缺 initiative20 败同值、失能/突袭 gate、区域生命周期/死亡后消散及恢复 | 场景/时间/效果 owner 待接 |
 | 召唤/变形/吞咽/擒抱/附体及其他特殊动作（各属性块 [261—403](../references/srd-5.1/pages/page-261.md)） | 原文；未接入 | 须按实体/形态/容纳关系/控制权/脱离、伤害共享/内部位置、来源死亡的后继分别建族；不能以 monster stat_block 文本代替 | [怪物](#monsters)只提供有限部署和伤害 owner |
-| NPC/其他生物/遭遇 XP（[258](../references/srd-5.1/pages/page-258.md)、[366—403](../references/srd-5.1/pages/page-366.md)） | 同有限 stat_block 协议可表达部分事实；无完整 NPC/遭遇业务 | 缺全 SRD 属性块、实际动作/特性、XP 汇总/分配与持久化；难度功能限 SRD 实际定义，不能引入未收录的 DMG 算法冒充 SRD | [怪物](#monsters)、[完整目标](srd-5.1-complete.md#28-怪物npc-与遭遇支持) |
+| NPC/其他生物/遭遇 XP（[258](../references/srd-5.1/pages/page-258.md)、[366—403](../references/srd-5.1/pages/page-366.md)） | 规则角色和自由卡均可用于 NPC，怪物实例另由属性块定义 | 尚需补全属性块、对应动作和特性，以及 XP 汇总、分配与保存。SRD 范围外的难度算法需标明独立来源。 | [怪物](#monsters)、[完整目标](srd-5.1-complete.md#28-怪物npc-与遭遇支持) |
 
 ## 全域状态、产品与验收责任
 
@@ -245,11 +230,11 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | Host、规则查询、DM 工作流 | SQLite 工作台接入[当前有限运行](../storage-vitality-loop.md)，DM 限 loopback，独立玩家入口默认关闭。 | 完整角色/遭遇/施法/物品/休息有界 API 与 UI、合法候选查询、准确诊断及真实类型化裁定。 |
 | 发布与 archive format 2 | 完整规则身份保持 DRAFT，archive format 2 限内部角色片段。 | 分别验收跨领域目录、规范字节、摘要、完整文件往返、数据库语义、测试和 WAR。[完整目标完成门](srd-5.1-complete.md#6-完成判定) |
 
-## 下一批闭合单元与 owner
+## 后续扩展与相关依赖
 
-这些是可审查的后续接合边界，表示依赖和缺口，不是交付或发布承诺。每批只把实际通过责任清单的准确内容改为支持。
+按目标玩法选择需要的能力。某个分支已经可用时，仍可在同一行列出尚未覆盖的条件和例外。
 
-| 闭合单元 | 现有实际 owner | 必须一起交付的边界 |
+| 扩展方向 | 相关实现 | 需要解决的问题 |
 |---|---|---|
 | 其余法术位特殊恢复 | 角色服务、休息规则、法术书规则及角色仓储 | 以已接入的有限 Arcane Recovery 为基础，扩展其余准确恢复来源；Natural Recovery 等仍须自己的资格、休息/日界、位阶选择和原事实恢复，不能借同类算法自动开放。 |
 | 范围法术的其余完整语义 | 战斗服务、施法规则、共享伤害规则、场景仓储 | 以有限 Burning Hands 为基础，分别接通点燃对象、其他位阶的塑形、抗魔区域、Ready 持有及探索施放的真实 owner；每个新法术仍须自己的授权、成本、目标/伤害参数、反应与恢复闭环。 |
@@ -257,9 +242,8 @@ schema 2 有真实通用容量/消费/标准休息消费者；没有证明该准
 | 通用 save/对抗与 Grapple/Shove | 检定规则、战斗规则/服务、角色/场景仓储 | 受支持的战斗角色已接入目标选技能、替代一击、手位、拖带及失能解除。狼啮咬采用力量豁免。通用豁免、其他体型及专长各需自己的规则来源。 |
 | 条件 producer 与贡献 | 持续效果、健康、战斗/检定、施法 owner | 先按逐状态表闭合一个真实 producer、免疫、叠加/期限及所有受影响消费者，再扩展内容；不能用通用条件名称集合代替语义。 |
 | 角色防御与伤害后反应 | 成长/来源、效果 owner、共享伤害与动作流 | 明确来源与 gate、同一 APPLY/CON cut、失败后有界选择、资源一次消费；Protection from Energy、Cutting Words、Evasion 等分别接入。 |
-| 普通经济/库存后再接魔法物品 | 当前装备实例 owner；经济/同调/使用 owner 尚须建立 | 数量/重量/金钱/容器事务与战斗交互先闭合；同调/充能/物品施法/诅咒分别接休息、授权、效果及恢复。 |
-| 角色休息接场景与环境周期 | 休息规则、探索/战斗唯一时间、健康/效果 owner | 多角色共同时间、存续效果/疾病/饥渴/耗竭的到期与后继闭包；不能取消单角色约束后沿用独立时钟。 |
+| 经济、库存与魔法物品 | 装备实例、角色资源与物品使用 | 按物品需要处理数量、重量、价格和容器。涉及同调、充能、施法或诅咒时，分别核对身份、休息、授权、效果和恢复。 |
+| 角色休息与环境周期 | 休息规则、场景时钟、角色经历和健康 | 在现有多人计时基础上，明确场景内休息与存续效果、疾病、饥渴和耗竭的到期顺序与后果。 |
 | 全域文件与产品入口 | SQLite format 5 与 Host 接入当前有限规则并保存完整战役。 | 统一完整基础、全域当前状态、不可变历史、暂停、恢复、清理与 UI/API。完成后再进入跨领域发布门。 |
 
-维护本表时同步更新具体领域合同、[采用边界](../design/v2/adoption-boundaries.md)及必要的
-[任务地图](../agent-context.md)。只替换已有证据支持的当前边界，不把计划、旧测试结果、迁移文件或原文收录写成运行事实。
+变化涉及哪些玩法，就更新相应行和领域说明。代码或测试入口变化时同步[领域索引](../design/v2/domain-integration.md)与[任务地图](../agent-context.md)。
