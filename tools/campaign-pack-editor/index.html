@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>战役包编辑器 · V1</title>
+  <link rel="stylesheet" href="css/editor.css">
+  <script defer src="js/contract.js"></script>
+  <script defer src="js/model.js"></script>
+  <script defer src="js/map.js"></script>
+  <script defer src="js/icons.js"></script>
+  <script defer src="js/sample.js"></script>
+  <script defer src="js/panels.js"></script>
+  <script defer src="js/editor.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg class="rose" viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="24" cy="24" r="16.5" stroke-width="1.4"/><circle cx="24" cy="24" r="14" stroke-dasharray="1 3"/>
+      <path d="M10 10l14 8 14-8-8 14 8 14-14-8-14 8 8-14Z"/>
+      <path fill="#6b2620" d="M24 1l5 18 18 5-18 5-5 18-5-18-18-5 18-5Z"/>
+      <path fill="currentColor" stroke="none" d="M24 1v23l-5-5Zm23 23H24l5-5ZM24 47V24l5 5ZM1 24h23l-5 5Z"/>
+      <circle cx="24" cy="24" r="3.2" fill="#6b2620"/>
+    </svg><span>战役包编辑器</span><small>V1</small></h1>
+    <div class="file"><strong id="filename"></strong><span id="saved"></span></div>
+    <nav id="actions" aria-label="文件和编辑"></nav>
+    <input type="file" id="openFile" hidden accept=".json,application/json">
+  </header>
+  <main>
+    <aside id="resources">
+      <h2><i data-icon="layers"></i>资源目录<button data-action="left" title="收起资源目录"><i data-icon="collapse"></i></button></h2>
+      <div id="tree" class="scroll"></div>
+    </aside>
+    <section id="workspace" aria-label="地图编辑">
+      <div id="modes" class="bar">
+        <button data-action="left" title="展开资源目录" class="show-left"><i data-icon="layers"></i></button>
+        <button data-action="world"><i data-icon="world"></i>世界地图</button>
+        <button data-action="local"><i data-icon="grid"></i>局部场景</button>
+        <select id="sceneChoice" aria-label="浏览局部场景"></select>
+        <div class="zoom">
+          <button data-action="out" title="缩小"><i data-icon="minus"></i></button>
+          <button data-action="reset" title="恢复默认视图" id="zoom">100%</button>
+          <button data-action="in" title="放大"><i data-icon="plus"></i></button>
+          <button data-action="fit" title="适应窗口 (F)"><i data-icon="fit"></i></button>
+        </div>
+        <button data-action="right" title="展开属性检查器" class="show-right"><i data-icon="sliders"></i></button>
+      </div>
+      <div id="tools" class="bar" role="toolbar" aria-label="地图工具"></div>
+      <div id="surface">
+        <canvas tabindex="0" aria-label="冒险初始布置地图"></canvas>
+        <div id="empty" hidden></div>
+      </div>
+      <div id="legend"></div>
+    </section>
+    <aside id="inspector">
+      <h2><i data-icon="sliders"></i>属性检查器<button data-action="right" title="收起属性检查器"><i data-icon="expand"></i></button></h2>
+      <div id="properties" class="scroll"></div>
+    </aside>
+  </main>
+  <section id="drawer" hidden>
+    <h2><span id="drawerTitle"></span><button data-action="close" title="收起面板"><i data-icon="down"></i></button></h2>
+    <div class="scroll" id="report"></div>
+  </section>
+  <footer>
+    <button data-action="check" id="issues"></button>
+    <button data-action="json"><i data-icon="code"></i>JSON 预览</button>
+    <span id="coords"></span><span id="stats"></span><span id="bytes"></span>
+  </footer>
+  <div id="toast" role="status" hidden></div>
+  <dialog aria-labelledby="modalTitle"><h2 id="modalTitle"></h2><div id="modalText"></div>
+    <form method="dialog"><button value="cancel">取消</button><button class="primary" value="ok">确定</button></form>
+  </dialog>
+  <noscript>请在浏览器中启用 JavaScript 后重新打开本地编辑器。</noscript>
+</body>
+</html>
