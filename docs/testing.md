@@ -493,6 +493,9 @@ Windows 通过。`CampaignArcaneRecoveryIntegrationTest` 覆盖短休资格、�
 每日限制、法术书、幂等、晚写回滚和保存/END/重开。
 `StorageApplicationListenerTest`、`StorageReadinessTest` 验证配置优先级、显式空根失败关闭、
 运行就绪、残留需恢复及活动库损坏阻断。独立保存文件损坏时只将该文件标为不可用。
+监听器测试在独立 JVM 中检查首次原生连接、驱动归属及关闭。原生库不可用时不得发布服务或创建存储根。
+用 `CampaignCodecTest` 核对类型加载被中断后可以重新建立完整注册表，且文件中的类名不能充当类型标识。
+用 `CampaignRuleBundleIsolationTest` 核对标准组合加载失败后其他组合的可用性与本机接受边界。
 
 系统临时目录也必须在 Git/WAR 树外；若环境在临时根放置 `.git` 或 `WEB-INF` 标记，
 应用会拒绝其下的运行。此时为 Maven 和测试 JVM 同时指定合格的

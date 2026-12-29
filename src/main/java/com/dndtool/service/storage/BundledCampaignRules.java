@@ -28,6 +28,8 @@ public final class BundledCampaignRules {
     public record BundledCandidate(StoredMember member, String name, boolean available) { }
 
     public static ProductionSchema2Projection projection() { return projection(STANDARD); }
+    /** Preparing the built-in combination must not prevent recovery or a different rule selection. */
+    public static boolean standardAvailable() { return Standard.BUNDLE.failure() == null; }
     public static ProductionSchema2Projection projection(String combination) { return selected(combination).projection(); }
     public static List<ProductionRuleArtifact> artifacts(String combination) { return selected(combination).artifacts(); }
 

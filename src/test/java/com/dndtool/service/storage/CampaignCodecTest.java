@@ -2,14 +2,41 @@ package com.dndtool.service.storage;
 
 import com.google.gson.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import static com.dndtool.service.storage.CampaignData.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CampaignCodecTest {
     private final CampaignCodec codec = new CampaignCodec();
+
+    @Test void interruptedTypeDiscoveryNeverPublishesAPartialRegistry(@TempDir Path temporary) throws Exception {
+        BundledRuleTestProcess.runPackagedRules(temporary, RegistryProbe.class);
+    }
+
+    /** The registry belongs to an application class loader. Exercise its very first access in isolation. */
+    public static final class RegistryProbe {
+        public static void main(String[] args) {
+            var submitted = new AtomicInteger();
+            assertThrows(RejectedExecutionException.class, () -> CampaignDomainCodec.prepareTypes(task -> {
+                if (submitted.incrementAndGet() == 2) throw new RejectedExecutionException();
+                task.run();
+            }));
+            var node = new CampaignDomainData.Node(UUID.randomUUID(), "Ferry", List.of());
+            var json = CampaignDomainCodec.toJson(node).getAsJsonObject();
+            assertEquals("campaign.Node", json.get("type").getAsString());
+            assertEquals(node, CampaignDomainCodec.fromJson(json, CampaignDomainData.Node.class));
+            json.addProperty("type", node.getClass().getName());
+            assertThrows(StorageException.class, () -> CampaignDomainCodec.fromJson(json, CampaignDomainData.Node.class));
+            assertThrows(StorageException.class, () -> CampaignDomainCodec.toJson(new CampaignCodec.Meter(1, 2)));
+            CampaignDomainCodec.prepareTypes(task -> fail("A completed registry must be reused"));
+        }
+    }
 
     @Test void typedIdsAndExternalTextBothRequireCanonicalVersionFour() {
         var id = UUID.fromString("deadbeef-1234-4678-9abc-123456789abc");
