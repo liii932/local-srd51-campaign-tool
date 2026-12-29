@@ -148,6 +148,11 @@ async function run() {
     const fieldOf = name => actionForm.locator(`[name="${name}"]`);
     const draft = () => actionForm.evaluate(form => Object.fromEntries(
       ['combatId', 'actorId', 'kind', 'x', 'y', 'path', 'dragPath'].map(name => [name, form.elements[name].value])));
+    const assertEmptyMove = async () => {
+      const {x, y, path, dragPath} = await draft();
+      assert.deepEqual({x, y, path, dragPath}, {x: '', y: '', path: '', dragPath: ''});
+      assert.ok(await page.locator('#cancel-map-move').isHidden());
+    };
     const cellPoint = (x, y) => canvasPoint(canvas, arena, x + .5, y + .5);
     const clickGrid = async (x, y) => {
       const point = await cellPoint(x, y);
@@ -412,6 +417,7 @@ async function run() {
     projection.positions[1].grid = {x: 5, y: 4};
     projection.combats[0].current.combatants[1].position = projection.positions[1].grid;
     await refresh(sceneRef(arena.id), /当前回合 狼/);
+    await assertEmptyMove();
     assert.match(await combatControls.innerText(), /当前行动者 狼/);
     assert.equal(await page.locator('#domain-monster [name="actorId"]').inputValue(), 'wolf');
     assert.match(await markerList.locator('[data-current-turn]').textContent(), /狼.*\(5, 4\)/s);
@@ -483,6 +489,8 @@ async function run() {
     const explorationDraft = await draft();
     await clickGrid(0, 4);
     assert.deepEqual(await draft(), explorationDraft);
+    await fieldOf('kind').selectOption('EXPLORATION_MOVE');
+    await fieldOf('path').fill('1,0\n2,0');
     await page.locator('#domain-combat-opening-settings').click();
     assert.equal(await page.locator('#domain-opening').getAttribute('open'), '');
     assert.equal(await page.locator('#domain-opening-roster .opening-participant').count(), 2);
@@ -504,6 +512,7 @@ async function run() {
     await page.evaluate(() => { window.mapLabels = []; });
     await refresh(sceneRef(field.id), /X 0–200，Y 0–200/);
     assert.equal(await prepare.textContent(), '打开裁定模式');
+    await assertEmptyMove();
     await prepare.press('Enter');
     assert.equal(await activeControl(), 'domain-scene-mode:mode');
     await tab('combat').click();

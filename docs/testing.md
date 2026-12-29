@@ -563,7 +563,12 @@ Ctrl+C 仅停止这个隔离验证实例；未 END 的运行下次启动必须�
 node tools/storage/browser-encounter-opening.cjs --fresh-root "$storage_root"
 node tools/storage/browser-dodge-feedback.cjs --fresh-root "$storage_root"
 node tools/storage/browser-workbench-feedback.cjs --fresh-root "$storage_root"
+node tools/storage/browser-dm-combat-recovery.cjs --fresh-root "$storage_root"
 ```
+
+战斗恢复用例用独立战役交替施放圣火术、疗伤术和火焰箭，按服务器原骰比对表单回执、战役记录、战斗摘要和资源余额。每次运行输出实际豁免和命中结果，固定骰点分支见 `Schema2KnownCantripCombatTest`。用 `CampaignDomainsCombatIntegrationTest` 检查最近记录窗口之外的短弓与戏法原骰能否分别读回。
+
+在同一用例中检查手填、粘贴与地图点选。移动被拒绝时保留草稿，受理后清空本地输入。遇到借机攻击或预备动作时，核对“下一步与反应”中的已付距离和剩余路径，继续结算时只走未完成的部分。另在浏览器内模拟提交结果未知和受理后渲染失败，核对提示、请求次数及刷新后的记录，确认页面没有重发动作。
 
 开场用例核对八人对话框、键盘操作、窄窗滚动、同分交换、个人例外和再次打开，比较分组与独立两次提交的原骰数量和先攻来源。再用十二人混合名单核对仅向选中的同类怪物应用一列、单人组被阻止且不发送开战请求。闪避用例逐项比对攻击事件、命令明细与历史，并确认查看明细不再发起写请求。工作台用例默认使用公开多场景样例，覆盖中文规则、检定回执、施法候选、场景顺序、停战、计时与换场、便笺及早晚进度重开。牧师在世界节点卸下钉头锤并持用圣徽，再入场核对疗伤术和祝福术的真实候选、零选、上限、超限与切换施法者。用下文的 `--sculpt-spells` 核对只选方向的法术和法术位用尽后的表单。
 

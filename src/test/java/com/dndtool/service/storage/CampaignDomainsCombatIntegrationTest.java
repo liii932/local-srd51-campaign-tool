@@ -24,6 +24,60 @@ class CampaignDomainsCombatIntegrationTest {
     @TempDir Path temporary;
     private static final Gson VIEW = new Gson();
 
+    @Test void hostKeepsBowAndCantripRollsSeparatelyBeyondRecentRootsAndAcrossReopen() throws Exception {
+        var dice = new ArrayDeque<>(List.of(18, 12, 4, 1, 17, 2));
+        try (var service = new CampaignStorageService(temporary.resolve("ranged-feedback"), boundary -> { }, sides -> {
+            int die = dice.removeFirst();
+            assertTrue(die <= sides);
+            return die;
+        })) {
+            CampaignRuleFixtures.create(service, "山谷靶场");
+            UUID archer = character(service, "弓手", "fighter"), wizard = character(service, "法师学徒", "wizard");
+            UUID target = character(service, "守卫", "fighter");
+            UUID bow = equip(service, archer, "item.shortbow", "BOTH_HANDS");
+            UUID arrow = UUID.randomUUID();
+            var rules = CampaignRuleFixtures.rules();
+            characterCommand(service, archer, new Schema2CharacterRuntime.Command("ITEM_ACQUIRED", null, 0, null,
+                    null, null, GrowthChoices.EMPTY, null, null, new EquipmentInput(arrow,
+                    rules.rule("equipment.item", "item.arrow"), "CARRIED", "领取一支练习箭。"), null), arrow.toString());
+            startScene(service, List.of(new Deployment(archer, new Position(0, 0), 0),
+                    new Deployment(wizard, new Position(0, 2), 0), new Deployment(target, new Position(6, 2), 1)), List.of());
+            advanceTo(service, archer);
+            combat(service, Command.attack(archer, target, bow));
+            var shot = battle(service).flows().getLast().attacks().getFirst();
+            assertEquals(arrow, shot.rangedAttack().ammunitionItemId());
+            assertFalse(shot.hit());
+            String shotId = service.current().history().getLast().operationId();
+            advanceTo(service, wizard);
+            long slotsBefore = slots(service, wizard, "resource.wizard.slot1");
+            combat(service, Command.cast(wizard, new CastInput(rules.rule("character.class_cantrips", "cantrips.wizard"),
+                    rules.rule("adventure.spell", "spell.fire_bolt"), List.of(target), null, 0, null)));
+            var flow = battle(service).flows().getLast();
+            var bolt = flow.attacks().getFirst();
+            assertEquals(flow.casts().getFirst().frameKey(), bolt.spellAttack().castFrameKey());
+            assertNull(flow.casts().getFirst().slotResource());
+            assertNull(bolt.rangedAttack().ammunitionItemId());
+            assertEquals(2, bolt.damageAmount());
+            assertEquals(slotsBefore, slots(service, wizard, "resource.wizard.slot1"));
+            String spellId = service.current().history().getLast().operationId();
+            combat(service, Command.action(Kind.END_TURN, wizard));
+            for (int i = 0; i < 8; i++) command(service, "note", input("text", "场边记录 " + i));
+
+            var before = service.current();
+            String file = service.end(uuid(), before.epoch(), before.revision()).fileKey();
+            var opened = service.open(file);
+            assertEquals(before.domain(), opened.domain());
+            assertTrue(dice.isEmpty());
+            var scene = opened.domain().getAsJsonArray("combats").get(0).getAsJsonObject();
+            var operations = scene.getAsJsonArray("events").asList().stream()
+                    .map(event -> event.getAsJsonObject().get("operationId").getAsString()).toList();
+            assertTrue(operations.containsAll(List.of(shotId, spellId)));
+            var totals = scene.getAsJsonObject("attackTotals");
+            for (var attack : List.of(shot, bolt))
+                assertEquals(CampaignCombatView.weaponAttackTotal(attack), totals.get(attack.frameKey().toString()).getAsInt());
+        }
+    }
+
     @Test void pendingOpportunitySurvivesEndAndOpenThenMovementAndAttackUseTheSameHealthOwner() throws Exception {
         try (var service = new CampaignStorageService(temporary.resolve("opportunity"))) {
             CampaignRuleFixtures.create(service, "真实战斗");

@@ -221,7 +221,10 @@ final class CampaignHistoryView {
         var recent = new HashMap<String, UUID>();
         for (var flow : history.current().flows()) for (var attack : flow.attacks()) {
             if (attack.monsterAttack() != null) recent.put("monster", attack.frameKey());
-            else if (attack.rangedAttack() != null) recent.put("shot", attack.frameKey());
+            else if (attack.spellAttack() != null) {
+                // A new attack waiting on a reaction must not replace the last resolved spell's roll.
+                if (attack.status() == Schema2CombatState.AttackStatus.RESOLVED) recent.put("spell", attack.frameKey());
+            } else if (attack.rangedAttack() != null) recent.put("shot", attack.frameKey());
             if (attack.sneakAttack() != null && attack.status() == Schema2CombatState.AttackStatus.RESOLVED) recent.put("sneak", attack.frameKey());
         }
         frames.addAll(recent.values());
