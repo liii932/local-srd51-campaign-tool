@@ -76,6 +76,82 @@ class CampaignStorageServiceTest {
         }
     }
 
+    @Test void hostReadsIsolateMutableResultsAndOldReplaysAndStillCheckReceipts() throws Exception {
+        try (var host = new CampaignStorageService(root())) {
+            long epoch = host.create("Lighthouse").epoch();
+            String first = id();
+            var accepted = addCard(host, first, epoch, 0, "Keeper");
+            String card = cardId(accepted);
+            accepted.domain().remove("manual");
+            var read = host.current();
+            assertEquals(card, cardId(read));
+            read.domain().getAsJsonArray("roots").remove(0);
+            assertEquals(1, host.current().domain().getAsJsonArray("roots").size());
+            for (int i = 1; i <= 8; i++) {
+                var input = new com.google.gson.JsonObject();
+                input.addProperty("text", "Signal " + i);
+                host.domainCommand(id(), epoch, i, "note", input);
+            }
+            var retry = addCard(host, first, epoch, 0, "Keeper");
+            assertTrue(retry.lastCommand().replayed());
+            assertEquals(9, retry.domain().getAsJsonArray("roots").size());
+            var current = host.current();
+            assertNull(current.lastCommand());
+            assertEquals(8, current.domain().getAsJsonArray("roots").size());
+            assertEquals(9, current.domain().get("eventTail").getAsLong());
+            try (Connection c = database(host.status().runId()); Statement sql = c.createStatement()) {
+                assertEquals(1, sql.executeUpdate("UPDATE core_command SET intent=zeroblob(32) WHERE result_revision=1"));
+            }
+            assertCode("STORAGE_INTEGRITY", host::current);
+            assertEquals("BLOCKED", host.status().state());
+        }
+    }
+
+    @Test void workspaceChecksProjectionAndReceiptsAtTheSameRevisionAsTheControlRow() throws Exception {
+        try (var host = new CampaignStorageService(root())) {
+            assertEquals(new HostWorkspace(host.hostState(), null), host.hostWorkspace(true));
+            long epoch = host.create("Signal").epoch();
+            var request = new com.google.gson.JsonObject();
+            request.addProperty("text", "First watch");
+            assertCode("STALE_EPOCH", () -> host.domainCommand(id(), epoch + 1, 0, "note", request, null,
+                    ignored -> fail("Stale commands must fail before authorization and dice")));
+            var accepted = addCard(host, id(), epoch, 0, "Keeper");
+            var read = host.hostWorkspace(true);
+            assertEquals(host.hostState(true), read.host());
+            assertEquals(read.host().status().epoch(), read.campaign().epoch());
+            assertEquals(1, read.campaign().revision());
+            assertNull(read.campaign().lastCommand());
+            read.campaign().domain().remove("manual");
+            assertEquals(cardId(accepted), cardId(host.hostWorkspace(false).campaign()));
+            try (Connection c = database(read.host().status().runId()); Statement sql = c.createStatement()) {
+                assertEquals(1, sql.executeUpdate("UPDATE core_command SET intent=zeroblob(32) WHERE result_revision=1"));
+            }
+            assertCode("STORAGE_INTEGRITY", () -> host.hostWorkspace(true));
+            var blocked = host.hostWorkspace(true);
+            assertEquals("BLOCKED", blocked.host().status().state());
+            assertNull(blocked.campaign());
+        }
+    }
+
+    @Test void workspaceStillVerifiesOldDocumentsAndDatabaseSiblingsOnEveryRead() throws Exception {
+        try (var host = new CampaignStorageService(root())) {
+            host.create("North wind");
+            var run = host.hostWorkspace(true).host().status().runId();
+            Path db = root().resolve("runs").resolve(run).resolve("run.db");
+            for (String suffix : List.of("-journal", "-wal", "-shm")) {
+                Path sibling = Files.createDirectory(db.resolveSibling("run.db" + suffix));
+                assertThrows(java.io.IOException.class, () -> ManagedCampaignFiles.database(db, false));
+                Files.delete(sibling);
+                ManagedCampaignFiles.database(db, false);
+            }
+            try (Connection c = database(run); Statement sql = c.createStatement()) {
+                assertEquals(1, sql.executeUpdate("UPDATE rules_runtime_material SET document=document || ' '"));
+            }
+            assertCode("STORAGE_INTEGRITY", () -> host.hostWorkspace(true));
+            assertEquals("BLOCKED", host.status().state());
+        }
+    }
+
     @Test void warmPlayerReadsStillCheckOldReceiptBytesAtTheSameRevision() throws Exception {
         try (var host = new CampaignStorageService(root())) {
             var initial = CampaignRuleFixtures.create(host, "席位轮询");

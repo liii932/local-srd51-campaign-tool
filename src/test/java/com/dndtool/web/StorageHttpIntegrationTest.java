@@ -363,6 +363,42 @@ class StorageHttpIntegrationTest {
         }
     }
 
+    @Test void activeWorkspaceOmitsUnrelatedSaveDetailsAndReturnsToTheFullPickerOnEnd() throws Exception {
+        try (StorageLoopLauncher ignored = StorageLoopLauncher.start(temporary.resolve("workspace"))) {
+            refresh();
+            fieldsCommand("create", fields("name", "Beacon"));
+            fieldsCommand("save", Map.of());
+            var storage = state.getAsJsonObject("storage");
+            String saved = storage.get("runSavedFileKey").getAsString();
+            assertEquals(2, state.getAsJsonArray("savedCampaigns").size());
+            var response = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:8080/api/host/storage/state"))
+                    .header("Prefer", "active-saves").GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            assertEquals("active-saves", response.headers().firstValue("Preference-Applied").orElseThrow());
+            var workspace = json(response);
+            assertEquals(state.get("campaign"), workspace.get("campaign"));
+            assertEquals(storage, workspace.get("storage"));
+            assertEquals(1, workspace.getAsJsonArray("savedCampaigns").size());
+            assertEquals(saved, workspace.getAsJsonArray("savedCampaigns").get(0).getAsJsonObject().get("fileKey").getAsString());
+            for (String action : List.of("domain", "end")) {
+                Map<String, List<String>> fields = action.equals("end") ? Map.of() : domainFields("note", object("text", "灯塔"));
+                var headers = commandHeaders(epoch(), revision(), UUID.randomUUID().toString(),
+                        StorageRequestDigest.sha256(action, epoch(), revision(), fields));
+                headers.put("Prefer", "active-saves");
+                var result = postRaw("/api/host/storage/" + action, encode(fields), headers);
+                assertEquals(200, result.statusCode(), result.body());
+                state = json(result);
+                if (action.equals("domain")) {
+                    assertEquals(1, state.getAsJsonArray("savedCampaigns").size());
+                    assertEquals(1, state.getAsJsonObject("commandResult").get("sequence").getAsInt());
+                } else {
+                    assertEquals("IDLE", state.getAsJsonObject("storage").get("state").getAsString());
+                    assertEquals(3, state.getAsJsonArray("savedCampaigns").size());
+                }
+            }
+        }
+    }
+
     @Test void minimalRecoveryRefreshesSessionAndTransfersCampaignOnlyOnce() throws Exception {
         Path root = temporary.resolve("recovery-store");
         String runId;

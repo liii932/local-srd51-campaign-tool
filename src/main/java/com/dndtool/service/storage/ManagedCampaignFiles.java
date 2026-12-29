@@ -75,26 +75,42 @@ final class ManagedCampaignFiles {
 
     static void checkAncestors(Path path) throws IOException {
         for (Path p = path; p != null; p = p.getParent()) {
-            if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) continue;
-            BasicFileAttributes a = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            BasicFileAttributes a;
+            try { a = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
+            catch (NoSuchFileException missing) { continue; } // A directory tree may still be under construction.
             // Windows reports junctions and other reparse points as isOther, including directory junctions.
             if (a.isSymbolicLink() || a.isOther() || !a.isDirectory()) throw new IOException("Link, reparse point or non-directory in managed path");
         }
     }
 
     static void directory(Path path) throws IOException {
-        checkAncestors(path);
+        checkAncestors(path.getParent());
         BasicFileAttributes a = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!a.isDirectory() || a.isSymbolicLink() || a.isOther()) throw new IOException("Managed directory missing or unsafe");
     }
 
     static void file(Path path, boolean allowMissing) throws IOException {
         checkAncestors(path.getParent());
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+        fileEntry(path, allowMissing);
+    }
+
+    /** One pre-open walk for the database and its siblings. Opening SQLite still requires a fresh readback. */
+    static void database(Path path, boolean creating) throws IOException {
+        checkAncestors(path.getParent());
+        fileEntry(path, creating);
+        fileEntry(path.resolveSibling(path.getFileName() + "-journal"), true);
+        for (String suffix : List.of("-wal", "-shm"))
+            if (!Files.notExists(path.resolveSibling(path.getFileName() + suffix), LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("Unexpected SQLite sidecar");
+    }
+
+    private static void fileEntry(Path path, boolean allowMissing) throws IOException {
+        BasicFileAttributes a;
+        try { a = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
+        catch (NoSuchFileException missing) {
             if (allowMissing) return;
-            throw new IOException("Managed file is missing");
+            throw missing;
         }
-        BasicFileAttributes a = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!a.isRegularFile() || a.isSymbolicLink() || a.isOther()) throw new IOException("Managed file is unsafe");
         privateAcl(path, false);
     }

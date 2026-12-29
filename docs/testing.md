@@ -497,6 +497,22 @@ Windows 通过。`CampaignArcaneRecoveryIntegrationTest` 覆盖短休资格、�
 用 `CampaignCodecTest` 核对类型加载被中断后可以重新建立完整注册表，且文件中的类名不能充当类型标识。
 用 `CampaignRuleBundleIsolationTest` 核对标准组合加载失败后其他组合的可用性与本机接受边界。
 
+测量冷启动时，给每个新 JVM 提供独立存储根和同一组逐字节一致的合成存档，交错运行待比较的 WAR。
+先关闭采样，保持 JVM 参数和容器配置一致，分开计时容器启动、空闲列表、打开请求和紧接着的状态读回，
+同时报告启动到读回的总耗时。并发发出列表和席位请求，记录各自起止、线程 CPU 和等待存储服务锁的时间。
+用 `CampaignSaveSummaryTest` 在解码暂停时核对会话查询、并发打开、替换、删除与关闭。
+
+每次从同一保存点开启独立运行，核对来源文件、记录总数与状态。测试撤出时核对只提交一次、
+序号与本地修订各前进一、回执未重放。记录浏览器点击、请求开始、响应结束和控件可操作的时间。
+在同一进程中保存结束并重开原文件，复测预热后的操作，记录新增存档对列表的影响。
+
+随后以同一输入和相同配置单独开启 JFR。按请求线程和区间匹配 `jdk.JavaMonitorEnter`、类加载和方法事件。
+核对首份和后续 `CampaignCodec.decode`、材料还原、历史回放、SQLite 连接、数据库初始化和首存。
+撤出时核对 `CampaignSpaceCommands.sceneCommand`、`CampaignHandoff.check` 和视图构建。
+持久化使用 `com.dndtool.persistence.storage.CampaignDomainRepository` 的 `project`、`applyChanges`、
+`verify` 及同包 `CampaignRepository.acceptCommand`。确认相应请求中确有目标方法事件，
+缺失的事件不能记为零耗时。嵌套或并发区间按时间并集计算。采样组用于归因，日常等待时间使用无采样组。
+
 系统临时目录也必须在 Git/WAR 树外；若环境在临时根放置 `.git` 或 `WEB-INF` 标记，
 应用会拒绝其下的运行。此时为 Maven 和测试 JVM 同时指定合格的
 `-Djava.io.tmpdir=/absolute/test-temp` 与

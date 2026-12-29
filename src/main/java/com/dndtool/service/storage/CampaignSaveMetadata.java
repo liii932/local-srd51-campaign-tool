@@ -40,12 +40,24 @@ final class CampaignSaveMetadata {
         } catch (StorageException | DateTimeParseException invalid) { return null; }
     }
 
+    Stamp lastAccepted() {
+        Latest latest = latest();
+        return latest != null && latest.accepted() ? latest.stamp() : null;
+    }
+
     String savedAt(String fileKey, String digest) {
+        return savedAt(fileKey, digest, this::lastAccepted);
+    }
+
+    String savedAt(String fileKey, String digest, Stamp lastAccepted) {
+        return savedAt(fileKey, digest, () -> lastAccepted);
+    }
+
+    private String savedAt(String fileKey, String digest, java.util.function.Supplier<Stamp> fallback) {
         Stamp personal = readStamp(directory.resolve(fileKey + ".json"));
         if (personal != null && personal.matchesFile(fileKey, digest)) return personal.savedAt();
-        Latest latest = latest();
-        return latest != null && latest.accepted() && latest.stamp().matchesFile(fileKey, digest)
-                ? latest.stamp().savedAt() : null;
+        Stamp last = fallback.get();
+        return last != null && last.matchesFile(fileKey, digest) ? last.savedAt() : null;
     }
 
     private static Stamp readStamp(Path path) {
@@ -131,6 +143,8 @@ final class CampaignSaveMetadata {
 
     private static JsonObject read(Path path) {
         try {
+            // Imported files often have no local label. A miss never authorizes a read.
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null;
             ManagedCampaignFiles.privateDirectory(path.getParent());
             ManagedCampaignFiles.file(path, false);
             try (var input = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {

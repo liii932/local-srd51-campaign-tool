@@ -87,7 +87,7 @@ public final class HostStorageServlet extends HttpServlet {
                 return;
             }
             if (RULE_READS.contains(action)) ruleRead(request, response, service.ruleLibrary(), action);
-            else writeState(request, response, captureState(service, null));
+            else writeState(request, response, captureState(service, null, activeSavesOnly(request)));
         }
         catch (LocalRuleLibraryException failure) { ruleError(response, failure); }
         catch (StorageException failure) { error(response, 409, failure.code()); }
@@ -142,7 +142,8 @@ public final class HostStorageServlet extends HttpServlet {
             StateResponse state;
             // Capture the response before a different command can change the run or its revision.
             synchronized (service) {
-                requireEpoch(service, epoch);
+                // Domain commands check this same epoch in their write transaction, before any effects.
+                if (!"/domain".equals(action)) requireEpoch(service, epoch);
                 Object result = switch (action) {
                     case "/create" -> fields.containsKey("members")
                             ? service.create(single(fields, "name"), members(fields))
@@ -173,7 +174,7 @@ public final class HostStorageServlet extends HttpServlet {
                     response.setStatus(HttpServletResponse.SC_NO_CONTENT);
                     return;
                 }
-                state = captureState(service, result);
+                state = captureState(service, result, activeSavesOnly(request));
             }
             writeState(request, response, state);
         } catch (LocalRuleLibraryException failure) {
@@ -361,24 +362,28 @@ public final class HostStorageServlet extends HttpServlet {
     }
 
     private static void requireEpoch(CampaignStorageService service, long epoch) {
-        if (service.status().epoch() != epoch) throw new StorageException("STALE_EPOCH", "Refresh the current Host epoch");
+        if (service.currentHostEpoch() != epoch) throw new StorageException("STALE_EPOCH", "Refresh the current Host epoch");
     }
 
-    private static StateResponse captureState(CampaignStorageService service, Object result) {
-        synchronized (service) {
-            var host = service.hostState();
-            var storage = host.status();
-            CampaignStorageService.CampaignView campaign = null;
-            if ("ACTIVE".equals(storage.state()))
-                campaign = result instanceof CampaignStorageService.CampaignView accepted ? accepted : service.current();
-            return new StateResponse(host, campaign, result);
+    private static boolean activeSavesOnly(HttpServletRequest request) {
+        return "active-saves".equalsIgnoreCase(request.getHeader("Prefer"));
+    }
+
+    private static StateResponse captureState(CampaignStorageService service, Object result, boolean activeSavesOnly) {
+        // POST retains the monitor through capture. A GET lets the service scope it to live state.
+        if (result instanceof CampaignStorageService.CampaignView accepted) {
+            var host = service.hostState(activeSavesOnly);
+            return new StateResponse(host, "ACTIVE".equals(host.status().state()) ? accepted : null, result);
         }
+        var workspace = service.hostWorkspace(activeSavesOnly);
+        return new StateResponse(workspace.host(), workspace.campaign(), result);
     }
 
     private static void writeState(HttpServletRequest request, HttpServletResponse response, StateResponse state) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("status", "OK");
         var host = state.host();
+        if (state.campaign() != null && activeSavesOnly(request)) response.setHeader("Preference-Applied", "active-saves");
         JsonObject storage = JSON.toJsonTree(host.status()).getAsJsonObject();
         storage.addProperty("epoch", Long.toString(host.status().epoch()));
         storage.addProperty("lastSavedFileKey", host.lastSavedFileKey());
