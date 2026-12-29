@@ -1,18 +1,14 @@
 package com.dndtool.service.storage;
 
-import com.dndtool.module.composition.Schema2CompositionKernel.EntryIdentity;
-import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2CharacterRuntime;
 import com.dndtool.service.Schema2CharacterRuntime.EquipmentItem;
 import com.dndtool.service.Schema2CombatState.*;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static com.dndtool.service.storage.CampaignAdventureRun.fields;
 import static com.dndtool.service.storage.CampaignSpaceData.Ref;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,7 +29,7 @@ class CampaignAmbushHandoffIntegrationTest {
 
     public static final class HandoffProbe {
         public static void main(String[] args) throws Exception {
-            try (var run = new Run(Path.of(args[0]).resolve(args[2]), Path.of(args[1]))) {
+            try (var run = new CampaignAdventureRun(Path.of(args[0]).resolve(args[2]), Path.of(args[1]))) {
                 switch (args[2]) {
                     case "victory" -> victory(run);
                     case "escape" -> escape(run, false);
@@ -41,7 +37,7 @@ class CampaignAmbushHandoffIntegrationTest {
                     case "captive" -> captive(run);
                     case "defeat", "defeat-with-loss" -> {
                         defeat(run, args[2].equals("defeat-with-loss"));
-                        if (run.lastScene != null) journey(run);
+                        if (run.packedScenes.size() > 1) journey(run);
                         if (args[2].equals("defeat-with-loss")) {
                             assertTrue(run.card(run.wizard).health().dead());
                             assertEquals(Ref.scene(run.scene), run.place(run.wizard).space());
@@ -52,7 +48,7 @@ class CampaignAmbushHandoffIntegrationTest {
             }
         }
 
-        static void victory(Run run) throws Exception {
+        static void victory(CampaignAdventureRun run) throws Exception {
             run.openCombat();
             UUID fighter = run.fighter;
             var startingResources = run.card(fighter).resources();
@@ -83,7 +79,7 @@ class CampaignAmbushHandoffIntegrationTest {
             assertEquals(Status.EXPLORATION, run.battle().status());
         }
 
-        static void escape(Run run, boolean interrupted) throws Exception {
+        static void escape(CampaignAdventureRun run, boolean interrupted) throws Exception {
             run.openCombat();
             UUID fleeing = run.south;
             Position stop = new Position(5, 6), exit = interrupted ? new Position(6, 6) : new Position(6, 7);
@@ -125,7 +121,7 @@ class CampaignAmbushHandoffIntegrationTest {
             for (UUID owner : run.party) assertEquals(Ref.scene(run.scene), run.place(owner).space());
         }
 
-        static void captive(Run run) throws Exception {
+        static void captive(CampaignAdventureRun run) throws Exception {
             captureAndRecover(run);
             String note = "主持裁定：看押并问询已恢复意识的俘虏，对方拒绝提供路线。";
             run.note(note);
@@ -134,7 +130,7 @@ class CampaignAmbushHandoffIntegrationTest {
             assertTrue(run.state().roots().stream().anyMatch(root -> root.kind().equals("note") && root.after().equals(note)));
         }
 
-        static void captureAndRecover(Run run) throws Exception {
+        static void captureAndRecover(CampaignAdventureRun run) throws Exception {
             run.openCombat();
             run.turn(run.fighter);
             run.command(Command.move(run.fighter, List.of(new Position(4, 4), new Position(4, 3))));
@@ -160,7 +156,7 @@ class CampaignAmbushHandoffIntegrationTest {
             assertNull(run.monster(run.north).stableRecoverySecond());
         }
 
-        static void defeat(Run run, boolean withLoss) throws Exception {
+        static void defeat(CampaignAdventureRun run, boolean withLoss) throws Exception {
             run.openCombat();
             UUID fighter = run.fighter;
             var original = run.card(fighter).equipment();
@@ -212,8 +208,8 @@ class CampaignAmbushHandoffIntegrationTest {
             assertEquals(expected, run.card(fighter).equipment());
         }
 
-        static void journey(Run run) throws Exception {
-            var scene = run.state().space().scenes().stream().filter(entry -> entry.name().equals(run.lastScene)).findFirst().orElseThrow();
+        static void journey(CampaignAdventureRun run) throws Exception {
+            var scene = run.state().space().scene(run.packedScenes.getLast());
             assertNotEquals(run.scene, scene.id());
             var recovered = run.card(run.fighter).equipment();
             var priorHistory = run.state().combats().stream().filter(history -> history.current().combatId().equals(run.scene)).findFirst().orElseThrow();
@@ -267,144 +263,6 @@ class CampaignAmbushHandoffIntegrationTest {
                 if (!occupied.contains(position)) return position;
             }
             throw new AssertionError("The last scene has no landing cell for the original party");
-        }
-
-        static final class Run implements AutoCloseable {
-            final CampaignStorageService host;
-            final UUID scene, anchor, fighter, cleric, rogue, wizard, north, south, sword;
-            final List<UUID> party, enemies;
-            UUID escort;
-            final String lastScene;
-            private final ArrayDeque<Integer> dice = new ArrayDeque<>();
-
-            Run(Path storage, Path pack) throws Exception {
-                byte[] bytes = Files.readAllBytes(pack);
-                var declaredScenes = CampaignJson.read(bytes).getAsJsonArray("scenes");
-                lastScene = declaredScenes.size() > 1 ? declaredScenes.asList().getLast().getAsJsonObject().get("name").getAsString() : null;
-                host = new CampaignStorageService(storage, boundary -> { }, sides -> {
-                    Integer roll = dice.pollFirst();
-                    assertNotNull(roll, "Unexpected d" + sides);
-                    assertTrue(roll >= 1 && roll <= sides, "Scripted result outside d" + sides);
-                    return roll;
-                });
-                host.loadPack(bytes);
-                assertEquals(Status.EXPLORATION, battle().status());
-                scene = battle().combatId();
-                anchor = state().space().scene(scene).nodeId();
-                fighter = character("fighter"); cleric = character("cleric");
-                rogue = character("rogue"); wizard = character("wizard");
-                party = List.of(fighter, cleric, rogue, wizard);
-                north = at(5, 2); south = at(5, 7);
-                enemies = List.of(north, south, at(10, 2), at(10, 7));
-                assertEquals(Set.copyOf(enemies), Set.copyOf(battle().monsters().stream().map(MonsterInstance::monsterId).toList()));
-                sword = card(fighter).equipment().stream().filter(item -> item.location().equals("MAIN_HAND")).findFirst().orElseThrow().itemId();
-            }
-
-            private UUID character(String type) {
-                return state().characters().stream().filter(card -> card.history().current().characterClass().ruleKey().equals("class." + type)
-                        && place(card.id()).space().equals(Ref.scene(scene))).findFirst().orElseThrow().id();
-            }
-            private UUID at(int x, int y) { return battle().combatants().stream().filter(actor -> actor.position().equals(new Position(x, y))).findFirst().orElseThrow().characterId(); }
-            CampaignDomainData.State state() { return host.accessSnapshot().snapshot().domains(); }
-            CampaignDomainData.Position place(UUID id) { return CampaignSpaceCommands.position(state(), id); }
-            Battle battle() { return CampaignSpaceCommands.currentBattle(state()).current(); }
-            Combatant actor(UUID id) { return battle().combatants().stream().filter(actor -> actor.characterId().equals(id)).findFirst().orElseThrow(); }
-            MonsterInstance monster(UUID id) { return battle().monsters().stream().filter(monster -> monster.monsterId().equals(id)).findFirst().orElseThrow(); }
-            long sceneSecond() { return state().space().clock(Ref.scene(scene)).second(); }
-            Schema2CharacterRuntime.State card(UUID id) { return state().characters().stream().filter(card -> card.id().equals(id)).findFirst().orElseThrow().history().current(); }
-            RuleIdentity rule(String type, String key) {
-                return state().material().restore().rule(type, key);
-            }
-            EntryIdentity monsterAction(UUID id, String action) {
-                var rule = monster(id).monster();
-                return new EntryIdentity(rule, "actions", rule.moduleKey(), action);
-            }
-
-            void openCombat() {
-                List<UUID> order = List.of(wizard, north, south, rogue, cleric, fighter, enemies.get(2), enemies.get(3));
-                command(Command.reenter(wizard, order), 20, 17, 15, 12, 9, 6, 3, 1);
-                assertEquals(wizard, battle().activeActor());
-                assertEquals(8, battle().initiative().size());
-            }
-            void turn(UUID id) {
-                for (int skipped = 0; skipped < 8 && !id.equals(battle().activeActor()); skipped++)
-                    command(Command.action(Kind.END_TURN, battle().activeActor()));
-                assertEquals(id, battle().activeActor());
-            }
-            void knockout(UUID attacker, int d4) {
-                var flow = battle().activeFlow();
-                assertNotNull(flow);
-                command(Command.knockout(Kind.KNOCK_OUT, attacker, flow.flowKey(), flow.leafFrameKey()), d4);
-            }
-            void ceasefire() {
-                command(Command.action(Kind.CONFIRM_CEASEFIRE, null));
-                assertEquals(Status.EXPLORATION, battle().status());
-                assertEquals(Ref.scene(scene), state().space().focus().space());
-            }
-            void investigate() {
-                var result = check(rogue, "ability.intelligence", "proficiency.skill.investigation", 10, "查看伏击地点的线索", 14);
-                assertTrue(result.success());
-                assertEquals(14, result.selectedD20());
-            }
-            Schema2CharacterRuntime.CheckResult check(UUID character, String ability, String skill, int dc, String subject, int roll) {
-                var check = new Schema2CharacterRuntime.CheckInput(rule("adventure.check", "check.srd2014"), "SKILL",
-                        ability, rule("character.proficiency", skill), dc, false, false, subject);
-                var command = new Schema2CharacterRuntime.Command("CHECK_RESOLVED", null, 0, null, null, null,
-                        Schema2CharacterRuntime.GrowthChoices.EMPTY, null, check);
-                characterCommand(character, command, roll);
-                return state().characters().stream().filter(card -> card.id().equals(character)).findFirst().orElseThrow()
-                        .history().events().getLast().checkResult();
-            }
-            void characterCommand(UUID character, Schema2CharacterRuntime.Command command, Integer... rolls) {
-                var input = fields("characterId", character.toString(), "characterVersion", Long.toString(card(character).version()));
-                input.add("command", CampaignDomainCodec.toJson(command));
-                assertTrue(dice.isEmpty());
-                dice.addAll(List.of(rolls));
-                send("character-command", input);
-                assertTrue(dice.isEmpty(), "Undrawn dice for " + command.kind());
-            }
-            void note(String text) { send("note", fields("text", text)); }
-            void command(Command command, Integer... rolls) {
-                assertTrue(dice.isEmpty());
-                dice.addAll(List.of(rolls));
-                var before = battle();
-                var input = fields("combatId", before.combatId().toString(), "combatVersion", Long.toString(before.version()));
-                input.add("command", CampaignDomainCodec.toJson(command));
-                if (command.kind() == Kind.RECOVER_DROPPED_ITEM)
-                    input.addProperty("characterVersion", Long.toString(card(command.actorId()).version()));
-                send("combat-command", input);
-                assertTrue(dice.isEmpty(), "Undrawn dice for " + command.kind());
-            }
-            void send(String action, JsonObject input) { CampaignSpaceFixtures.command(host, action, input); }
-            List<UUID> travelers() {
-                var traveling = new ArrayList<>(party.stream().filter(id -> !card(id).health().dead()).toList());
-                if (escort != null) traveling.add(escort);
-                return traveling;
-            }
-            JsonArray transferSubjects() {
-                var subjects = new JsonArray();
-                for (UUID id : travelers()) subjects.add(fields("id", id.toString(), "version", Long.toString(place(id).version())));
-                return subjects;
-            }
-            void leave() {
-                var input = new JsonObject(); input.add("subjects", transferSubjects());
-                send("scene-leave", input);
-            }
-            void reopen() {
-                var before = host.accessSnapshot();
-                host.save(UUID.randomUUID().toString(), before.epoch(), before.revision());
-                String key = host.end(UUID.randomUUID().toString(), before.epoch(), before.revision()).fileKey();
-                host.open(key);
-                assertEquals(before.snapshot(), host.accessSnapshot().snapshot());
-                assertNotEquals(before.epoch(), host.accessSnapshot().epoch());
-            }
-            @Override public void close() throws Exception { host.close(); }
-        }
-
-        private static JsonObject fields(String... pairs) {
-            var input = new JsonObject();
-            for (int i = 0; i < pairs.length; i += 2) input.addProperty(pairs[i], pairs[i + 1]);
-            return input;
         }
     }
 }
