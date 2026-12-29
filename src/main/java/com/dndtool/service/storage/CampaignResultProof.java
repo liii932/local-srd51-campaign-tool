@@ -133,7 +133,7 @@ final class CampaignResultProof {
     String finish(State checked, CampaignResultProof previous) {
         seed(checked, previous);
         if (digest != null) return digest;
-        byte[] projection = projection(checked, false);
+        byte[] projection = projection(checked);
         projectionBytes = projection.length;
         CampaignReplayBudget.requireWindow(activeBytes());
         String result = CampaignJson.digest("DND-CAMPAIGN-RESULT", projection);
@@ -144,32 +144,21 @@ final class CampaignResultProof {
         return digest;
     }
 
-    /** The format 4 reader must still check its original, unsegmented result projection. */
-    String legacy(State checked) {
-        byte[] projection = projection(checked, true);
-        if (usage.eventBytes() + projection.length > CampaignReplayBudget.MAX_WINDOW)
-            throw CampaignJson.bad("Legacy replay exceeds budget");
-        return CampaignJson.digest("DND-CAMPAIGN-RESULT", projection);
-    }
-
-    private byte[] projection(State checked, boolean legacy) {
+    private byte[] projection(State checked) {
         Map<Object, JsonElement> substituted = new IdentityHashMap<>();
         substituted.put(checked.material(), JsonNull.INSTANCE);
         substituted.put(checked.roots(), new JsonArray());
-        for (var card : checked.characters()) signatures(substituted, card.history().events(), legacy);
-        for (var battle : checked.combats()) signatures(substituted, battle.events(), legacy);
+        for (var card : checked.characters()) signatures(substituted, card.history().events());
+        for (var battle : checked.combats()) signatures(substituted, battle.events());
         return CampaignJson.canonical(CampaignDomainCodec.toJson(checked, substituted::get));
     }
 
-    private void signatures(Map<Object, JsonElement> substituted, List<?> history, boolean legacy) {
+    private void signatures(Map<Object, JsonElement> substituted, List<?> history) {
         var array = new JsonArray();
-        if (legacy) for (int i = 0; i < HistorySequence.archivedSize(history); i++)
-            array.add(CampaignJournal.index(history, i).digest());
-        for (var event : HistorySequence.active(history)) array.add(new JsonPrimitive(eventDigest(event)));
+        for (var event : HistorySequence.active(history)) array.add(new JsonPrimitive(events.get(event).digest()));
         substituted.put(history, array);
     }
 
-    String eventDigest(Object event) { return events.get(event).digest(); }
     byte[] rootDocument(Root root) { return inputs.get(root); }
     byte[] eventDocument(Object event) { return events.get(event).delta(); }
     String digest() { return java.util.Objects.requireNonNull(digest); }

@@ -4,7 +4,6 @@ import com.dndtool.persistence.storage.StorageSchemaCatalog;
 import com.dndtool.service.HistorySequence;
 import com.dndtool.service.storage.CampaignDomainData.Archive;
 import com.dndtool.service.storage.CampaignDomainData.Volume;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -193,7 +192,7 @@ public final class CampaignCodec {
         fields(root, "applicationModel", "campaign", "domains", "fileKey", "fileKind", "formatVersion", "integrity");
         if (!string(root, "fileKind").equals("RULE_BOUND_CAMPAIGN")
                 || !string(root, "applicationModel").equals(APPLICATION_MODEL)) throw bad("Unsupported campaign model");
-        boolean legacy = protocol(root, "formatVersion", 4, FORMAT) == 4;
+        protocol(root, "formatVersion", FORMAT);
         String key = uuid(string(root, "fileKey"));
         JsonObject integrity = object(root, "integrity"); fields(integrity, "algorithm", "canonicalVersion", "digest");
         protocol(integrity, "canonicalVersion", 1);
@@ -203,17 +202,12 @@ public final class CampaignCodec {
         if (!digest(FILE_DIGEST_DOMAIN, canonical(root)).equals(expected)) throw bad("Campaign integrity digest differs");
         JsonObject campaign = object(root, "campaign"); fields(campaign, "campaignKey", "eventTail", "name");
         try {
-            var domains = object(root, "domains");
-            if (legacy) {
-                if (domains.has("volumes")) throw bad("Unexpected legacy history volumes");
-                domains.add("volumes", new JsonArray());
-            }
-            var archive = CampaignDomainCodec.fromJson(domains, Archive.class);
+            var archive = CampaignDomainCodec.fromJson(object(root, "domains"), Archive.class);
             long count = archive.roots().size() + (archive.volumes().isEmpty() ? 0L : archive.volumes().getLast().last());
             if (integer(campaign, "eventTail") != count) throw bad("Event tail differs from complete domain history");
             var proof = new CampaignResultProof();
             var snapshot = CampaignDomainValidation.restore(string(campaign, "campaignKey"), string(campaign, "name"),
-                    archive, legacy, verifiedBase, proof, previous);
+                    archive, verifiedBase, proof, previous);
             previous = proof;
             return new Document(key, snapshot);
         } catch (StorageException invalid) {

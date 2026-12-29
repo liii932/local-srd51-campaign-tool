@@ -179,13 +179,7 @@ class CampaignSpacesIntegrationTest {
                 new CampaignDomainCommands(), new CampaignResultProof(), null);
         assertEquals(snapshot, replay.run());
 
-        // Format 4 binds the entire derived event sequence. Its old result must survive the new cut.
-        var legacy = CampaignJson.read(file);
-        legacy.addProperty("formatVersion", 4);
-        var flat = CampaignArchiveFixture.archive(CampaignDomainCodec.toJson(snapshot.domains()).getAsJsonObject());
-        flat.remove("volumes");
-        legacy.add("domains", flat);
-        assertEquals(document, codec.decode(CampaignArchiveFixture.seal(legacy)));
+        assertEquals(document, codec.decode(file));
 
         try (var service = new CampaignStorageService(temporary.resolve("window-next"), ignored -> {},
                 sides -> fail("Restoring or continuing an accepted reaction must not reroll"))) {
