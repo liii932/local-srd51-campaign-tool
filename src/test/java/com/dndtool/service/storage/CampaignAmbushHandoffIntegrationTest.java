@@ -104,9 +104,16 @@ class CampaignAmbushHandoffIntegrationTest {
                 assertTrue(run.battle().handoff().withdrawals().isEmpty());
             } else {
                 assertEquals(exit, run.place(fleeing).grid());
+                var before = run.state();
                 run.command(Command.action(Kind.WITHDRAW, fleeing));
+                var after = run.state();
+                assertEquals(before.roots().size() + 1, after.roots().size());
+                assertEquals(before.characters().size(), after.characters().size());
+                for (int i = 0; i < before.characters().size(); i++)
+                    assertTrue(before.characters().get(i) == after.characters().get(i), "Withdrawal changed a bystander's card");
                 var withdrawal = run.battle().handoff().withdrawals().getFirst();
                 assertEquals(fleeing, withdrawal.actorId());
+                assertEquals(after.roots().getLast().operationId(), withdrawal.operationId());
                 assertEquals(exit, withdrawal.position());
             }
             run.ceasefire();

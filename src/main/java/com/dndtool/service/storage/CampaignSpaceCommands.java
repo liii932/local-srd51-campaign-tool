@@ -349,7 +349,12 @@ public final class CampaignSpaceCommands {
         return new CampaignDomainData.State(before.material(), merge(before.characters(), result.characters()), combats, before.nodes(), positions, before.items(), before.roots(), before.manual(), before.participation(), space);
     }
     public static List<Character> merge(List<Character> original, List<CampaignDomainEngine.CharacterRecord> changes) {
-        return original.stream().map(c -> changes.stream().filter(r -> r.initial().characterId().equals(c.id())).findFirst().map(r -> new Character(c.name(), c.kind(), c.active(), c.initial(), r.history())).orElse(c)).toList();
+        // A combat result also lists participants whose character history did not change.
+        return original.stream().map(c -> changes.stream()
+                .filter(r -> r.initial().characterId().equals(c.id())).findFirst()
+                .filter(r -> r.history() != c.history())
+                .map(r -> new Character(c.name(), c.kind(), c.active(), c.initial(), r.history()))
+                .orElse(c)).toList();
     }
     private static List<Position> selected(CampaignDomainData.State state, JsonObject input, boolean grid) {
         JsonArray array = CampaignJson.array(input, "subjects");

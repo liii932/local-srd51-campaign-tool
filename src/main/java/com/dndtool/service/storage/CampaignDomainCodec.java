@@ -190,9 +190,9 @@ public final class CampaignDomainCodec {
         return object;
     }
 
-    /** Event facts share immutable state objects between consecutive versions and across owners.
+    /** Event and projection facts share immutable states between consecutive versions and across owners.
      * The same typed writer and canonical JSON still cover every field of every occurrence. */
-    static final class EventEncoder {
+    static final class FactEncoder {
         private final IdentityHashMap<Object, JsonElement> trees = new IdentityHashMap<>();
         private final CampaignJson.Fragments fragments = new CampaignJson.Fragments();
 
@@ -203,8 +203,19 @@ public final class CampaignDomainCodec {
             return fragments.encode(toJson(event, this::shared));
         }
 
+        /** History signatures belong to the current step. Only self-contained state can cross steps. */
+        byte[] projection(CampaignDomainData.State state, Map<Object, JsonElement> substitutions) {
+            if (fragments.full()) clear();
+            return fragments.encode(toJson(state, value -> selfContained(value) ? shared(value) : substitutions.get(value)));
+        }
+
+        private static boolean selfContained(Object value) {
+            return value instanceof Schema2InitialCharacterPlanService.InitialPlan
+                    || value instanceof Schema2CharacterRuntime.State || value instanceof Schema2CombatState.Battle;
+        }
+
         private JsonElement shared(Object value) {
-            if (!(value instanceof Schema2CharacterRuntime.State || value instanceof Schema2CombatState.Battle
+            if (!(selfContained(value)
                     || value instanceof Collection<?> rows && !rows.isEmpty()
                     || value instanceof Map<?, ?> map && !map.isEmpty())) return null;
             var previous = trees.get(value);

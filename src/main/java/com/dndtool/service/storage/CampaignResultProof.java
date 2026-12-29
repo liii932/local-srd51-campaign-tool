@@ -16,7 +16,8 @@ import static com.dndtool.service.storage.CampaignDomainData.*;
 /** Binds all derived facts without embedding the historical state of every combatant in the file. */
 final class CampaignResultProof {
     private record Stamp(String digest, byte[] delta) { }
-    private final CampaignDomainCodec.EventEncoder encoder = new CampaignDomainCodec.EventEncoder();
+    private final CampaignDomainCodec.FactEncoder encoder = new CampaignDomainCodec.FactEncoder();
+    private final CampaignDomainCodec.FactEncoder trialProjections;
     private final Map<Object, Stamp> events = new IdentityHashMap<>();
     private final Map<Root, byte[]> inputs = new IdentityHashMap<>();
     private CampaignReplayBudget usage = CampaignReplayBudget.EMPTY;
@@ -24,6 +25,11 @@ final class CampaignResultProof {
     private int projectionBytes;
     private State state;
     private String digest;
+
+    CampaignResultProof() { this(null); }
+    private CampaignResultProof(CampaignDomainCodec.FactEncoder trialProjections) {
+        this.trialProjections = trialProjections;
+    }
 
     // Charge newly produced events during untrusted replay, before expanding the next request.
     void account(State before, State after) {
@@ -99,7 +105,8 @@ final class CampaignResultProof {
 
     /** Handoff commands extend this exact candidate privately, one complete root at a time. */
     CampaignResultProof continuation(State next) {
-        var result = new CampaignResultProof();
+        // Only the private continuation chain shares these fragments. The accepted proof never owns them.
+        var result = new CampaignResultProof(trialProjections == null ? new CampaignDomainCodec.FactEncoder() : trialProjections);
         result.seed(state, this);
         result.account(state, next);
         return result;
@@ -150,6 +157,7 @@ final class CampaignResultProof {
         substituted.put(checked.roots(), new JsonArray());
         for (var card : checked.characters()) signatures(substituted, card.history().events());
         for (var battle : checked.combats()) signatures(substituted, battle.events());
+        if (trialProjections != null) return trialProjections.projection(checked, substituted);
         return CampaignJson.canonical(CampaignDomainCodec.toJson(checked, substituted::get));
     }
 
