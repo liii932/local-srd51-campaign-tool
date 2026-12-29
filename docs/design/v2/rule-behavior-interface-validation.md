@@ -1,23 +1,14 @@
-# 规则行为的接口承载验证
+# 16 个 SRD 规则示例与接口设计
 
-原评估固定接口后核对 16 条 SRD 5.1 轨迹，得到 **9 P、6 U、1 F**。第四阶段保留原判、
-原输入和原预期，再按修订后的权威合同复验。16 条原轨迹在各自列明的条件下均为设计 P；
-原先未证明的开放式铭文条件与任意神祇机械后果仍为 U。逐项范围见[缺口账本](#gap-ledger)。
+查一项玩法时，先看[样例矩阵](#样例矩阵)的“当前程序”列，再从编号进入具体步骤。每例给出规则来源、需要的事实、动作和成本、数值预期与程序入口。设计覆盖的范围通常比当前实现大。例如，偷袭示例用五级游荡者演算，当前程序支持一至二级。
 
-“原设计”引用的是原评估所读的边界；链接指向现在维护的权威合同。修订后的判定单列，
-当前程序采用仍以源码和现有测试所覆盖的准确分支为准。表中的骰值只供纸面复验和未来
-验收，不是客户端输入或应用测试结果。
+需要扩展机制时，可对照[分支设计](#gap-ledger)和[保存与失败用例](#retest-vectors)检查遗漏。示例中的骰点用于推演和编写测试。实际游戏由服务端取骰。
 
 ## 验证对象与判定方法
 
-行为从 [SRD 5.1 语义索引](../../semantics/srd-5.1/README.md)选取；原文通过各条语义链接的
-本地 SRD 页核对。`srd51.*` 是语义标识，不自动成为规则包键、执行算法或持久化类型。
-标注为 **Project interpretation** 的内容仍是项目解释，不能改称 SRD 明文。
+示例按 [SRD 5.1 语义索引](../../semantics/srd-5.1/README.md)标注来源。`srd51.*` 用于定位语义条目。标注 **Project interpretation** 的内容是项目对规则的解释。
 
-以下是原评估固定的合同边界。该轮可以引用已有扩展点，但不会用临时补写的接口提升原判。
-第四阶段可修订权威合同，并单独对修订后的同一轨迹判定。
-
-| 合同入口 | 原评估使用的边界 |
+| 接口 | 在示例中负责什么 |
 |---|---|
 | [模组分层](module-layering.md#模组到机制的接口)、[应用内契约](module-layering.md#应用内契约) | 规则只声明有限类型和参数；应用机制解释规则；候选、预检、求解、领域应用、共同提交、直接恢复分别负责 |
 | [模组接口](module-interface-baseline.md#阶段校验与执行资格) | 新行为先由应用提供明确 consumer 和完整支持合同；作者不能注册处理器、脚本、任意表达式或写状态指令 |
@@ -27,26 +18,21 @@
 | [空间与焦点](world-and-scene-spaces.md#执行焦点与冻结)、[角色经历时间](world-and-scene-spaces.md#角色累计经历时间) | 一处执行焦点；后台时间和游戏事实冻结；恢复资格随角色经历时间携带；缺少合同的跨主体/跨空间依赖拒绝交接 |
 | [类型化 DM 裁定](player-participation.md#dm-裁定代操作与暂停) | 有界裁定必须接真实领域消费者；叙事备注、任意状态覆盖不构成规则支持 |
 
-判定记号如下，P 只对逐例写明的前提及分支有效。
+矩阵保留两次设计判断，便于看出每个例子需要哪些接口。原设计只考虑当时已有的接口，扩展设计还包括各专题给出的补充规则。
 
-| 记号 | 含义 | 可以据此做什么 |
+| 记号 | 含义 | 例子 |
 |---|---|---|
-| **P** | 被评估的合同明确给出输入、阶段、唯一 owner、后果与恢复 | 可以据此设计并新增应用机制；程序采用需独立证据 |
-| **U** | 缺少必要事实、阶段或跨 owner 交接语义，当前无法证明轨迹闭合 | 先补设计决定，再单独验证修订后的接口；不能记为原设计通过 |
-| **F** | 指定轨迹要求违反原合同的一条明确不变量 | 必须调整行为范围或修订冲突边界；保留拒绝也不等于支持该轨迹 |
+| **P** | 设计已说明指定分支所需的输入、处理顺序、结果和恢复方式。 | 命中后选择是否追加偷袭伤害。 |
+| **U** | 缺少必要的事实或交接规则。 | 只给出一段自由叙述，无法判断铭文的触发时机。 |
+| **F** | 行为与该设计的明确约束冲突。 | 后台空间冻结时，直接向后台角色写入羁绊伤害。 |
 
-“以后可以新增机制”本身不构成 P。每例须找到已写明的扩展位置，并说明谁提供权威输入、
-谁决定结果、谁应用一次。若需要凭空增加跨领域交接，则记 U。下文的“声明”只是应由
-有限规则数据提供的内容清单，不是新定稿的 JSON schema；公式由应用机制计算，不接作者表达式。
+各例中的“声明”列出模组需要提供的数据。公式、执行顺序和允许的选择由应用解释。完整预检在取骰和写入前完成，同次操作的成本、骰点、状态、历史、版本和待决事项一起提交或回滚。
 
-所有样例共同保留：完整预检先于 RNG/业务写入；已接受成本、原骰、状态、历史、版本与
-待继续事项在同一调用方事务内提交；保存和打开不重做命令、不补骰、不扣第二次费用。
-未来选择只保存已发生前缀，继续时复验当前后缀。用户选择、空间切换、保存和恢复不自动
-消耗游戏时间。未知结果不能换请求键重试，后台空间不能为完成某条规则而偷偷推进。
+需要等待选择时，保存已经完成的步骤，继续时重新检查剩余条件。打开文件保留已付成本和原骰。选择、切换焦点、保存和恢复本身不消耗游戏时间。结果未知时用原请求查证，后台空间的时钟保持冻结。
 
 ## 样例矩阵
 
-| 样例 | 被验证的具体轨迹 | 原设计 | 修订后原轨迹 | 当前程序 |
+| 样例 | 具体行为 | 原设计 | 扩展设计 | 当前程序 |
 |---|---|---|---|---|
 | [V01](#v01) Bardic Inspiration | 攻击 d20 后、判定前选择消费灵感 | P，限攻击分支 | P | 未接入掷后选择 |
 | [V02](#v02) Sneak Attack | 命中后的额外骰、暴击与每 turn 用量 | P | P | 已接入单职业游荡者 1–2 级，5 级轨迹仍待采用 |
@@ -65,10 +51,9 @@
 | [V15](#v15) Divine Intervention | 百分骰／自动成功、有限 DM 后果与恢复资格 | P，限有限后果 | P，限有限后果 | 未接入；现有裁定入口只处理已支持的检定后果 |
 | [V16](#v16) Warding Bond | 前台受伤引发后台主体同步受伤 | F | P，真实距离与完整因果域 | 未接入；现行交接拒绝该依赖 |
 
-这些样例覆盖不同接口压力点，未穷举角色构筑、多职业、升级、感官/遮蔽、社交、三维
-空间、位面和全部怪物能力。P 的数量不表示完整规则覆盖率，U/F 也不证明整个分层方向不可用。
+这些例子分别讨论某一步或一组关联行为。完整机制的实现范围见[规则覆盖表](../../rules/srd-5.1-coverage.md)。
 
-## 原轨迹、原判依据与当前程序证据
+## 分例说明
 
 <a id="v01"></a>
 ### V01：Bardic Inspiration 的攻击掷后选择
@@ -133,7 +118,7 @@
 依据，继续时复验余额；拒绝失效选位不扣费/掷骰。Shield 后再选是既有协议下的机制结算
 策略，不是声称 SRD 为所有命中特性规定了普遍先后序。
 
-**程序。** 当前单一武器伤害分支未接此组合；不能借真正的 Wizard 施法入口冒充 Smite。
+**程序。** 当前武器命中后没有消耗法术位追加 Divine Smite 伤害的选项。
 [攻击](../../../src/main/java/com/dndtool/service/Schema2ActionFlowRules.java) · [施法](../../../src/main/java/com/dndtool/service/Schema2SpellRules.java)
 
 <a id="v04"></a>
@@ -145,23 +130,13 @@
 需空手、触及内、目标至多大一级；以 STR(Athletics) 对目标选择的 STR(Athletics) 或
 DEX(Acrobatics) 对抗，替代 Attack 动作中的一击。拖带通常使速度减半；释放无需动作。
 
-**轨迹。** 5 级 Fighter 有两击。第一击擒抱 `11+5=16` 对 `10+4=14` 成功，第一 ordinal
-已消费，第二击仍可用。目标后来花动作挣脱，双方各 14，平局保持擒抱。
-反例：初始对抗各 17 时维持未擒抱，但该一击仍已使用。拖带时两者位置须同事务变化。
+**示例。** 五级战士的一次攻击动作有两击。第一击改为擒抱，运动 `11+5=16` 胜过对方的 `10+4=14`，战士仍可进行第二击。目标后来花动作挣脱，双方各 14，擒抱继续。若初次对抗双方各 17，则这一击已用，擒抱未成立。
 
-**U 的原因。** [攻击序列 owner](action-continuation-protocol.md#各领域-owner-的继续责任)
-已有额度/ordinal，但其 ATTACK 合同以武器、攻击 audit、hit/critical 为基准，未规定
-“无攻击掷骰的对抗 attempt”如何消费同一序列。成对移动和“随时释放”进入当前等待写门的
-许可也未闭合。目标选技能时的保存须保留原 ordinal 与选择权，不能另建普通检定而丢掉序列。
-新增替代 attempt 或联动移动接口后只能验证新设计。
+**设计。** 只记录武器命中与重击，无法表达这一击的技能对抗。[攻击替代](action-continuation-protocol.md#grapple-attempt)在防守方选择技能前锁定当前一击，保存时保留攻击序号和决定者。对抗完成后消耗这一击。[拖带](action-continuation-protocol.md#coupled-move)逐段同时更新双方的位置，免费释放则结束对应关系并腾出手位。
 
-**程序。** 有限[战士 Extra Attack](../../rules/schema-2-extra-attack.md)现经严格作者声明、
-本机规则库准确接受和战役冻结、正常 5 级成长授予，接入
-[BEGIN_ATTACK](../../../src/main/java/com/dndtool/service/Schema2CombatRules.java)；
-支持范围内单职业战士 4 级额度为 1，取得特性的 5–6 级本人 Attack 动作额度为 2。
-两击、移动/反应、目标变化、放弃、原骰/成本及首击后的完整文件恢复由
-`CampaignExtraAttackIntegrationTest` 和 `browser-extra-attack.cjs` 验证，详见
-[验证入口](../../testing.md#extra-attack-verification)。擒抱替代、挣脱、拖带和释放的当前可执行范围和文件检查见[近战控制验证](../../testing.md#melee-control-verification)。
+**程序。** 单职业战士在四级时每个攻击动作有一击，五级通过成长取得[额外攻击](../../rules/schema-2-extra-attack.md)，五至六级每个攻击动作有两击。[开始攻击](../../../src/main/java/com/dndtool/service/Schema2CombatRules.java)和[近战控制](../../rules/schema-2-melee-control.md)共用攻击序列。当前可用单格中型规则角色验证这个例子。
+
+`CampaignExtraAttackIntegrationTest` 和 `browser-extra-attack.cjs` 覆盖[两击之间的选择与重开](../../testing.md#extra-attack-verification)。`CampaignMeleeControlIntegrationTest` 和 `CampaignGrappleMovementIntegrationTest` 覆盖[技能选择、挣脱、拖带与释放](../../testing.md#melee-control-verification)。
 
 <a id="v05"></a>
 ### V05：嵌套 Counterspell
@@ -205,9 +180,7 @@ D 普通成功，有两个火抗来源，仍是 `31→15→7`，不会再次减�
 临时 HP/HP，专注 owner 消费对应实际伤害。保存保留共享原骰和每目标进度；最后一个目标
 版本失效也须在新骰和部分写入前拒绝。合法成功无伤害与非法目标不同。
 
-**原未证明部分。** 球体/绕角/可燃物、没有生物但有对象时的效果原为 U。
-当前[共享链](../../../src/main/java/com/dndtool/service/Schema2SaveDamageRules.java)接的是
-Burning Hands 的有限锥体；未知区域/特定落地装备分支关闭，角色抗性 reader 尚无本例消费者。
+**程序。** [共享伤害](../../../src/main/java/com/dndtool/service/Schema2SaveDamageRules.java)已用于 Burning Hands 的锥形区域。Fireball 还涉及球体、绕角、可燃物，以及范围内只有物件时的结算，见 G06.1–2。
 
 <a id="v07"></a>
 ### V07：Spirit Guardians 的进入与回合触发
@@ -226,10 +199,9 @@ B 同 turn 离开再进入不再次产生进入伤害。到 B 以后一次 START
 空间 owner 提供真实 entry，效果 owner 保管源、豁免集合、holder、期限、逐触发游标；
 检定/健康 owner 消费本次伤害。保存不重置 entry/turn 游标，不能给不可见目标补豁免身份。
 
-**原未证明部分。** 施放时已有生物在区内、区域扫过静止者、同 turn 的 START 后首次进入、
-压制解除及探索模式触发仍待具体语义和边界决定；不能用一个“本 turn 已处理”布尔值合并
-不同触发。当前[持续效果实现](../../../src/main/java/com/dndtool/service/Schema2OngoingEffectRules.java)
-没有该真实移动区域或周期消费者。
+**扩展设计。** 施放时已在区内、区域扫过静止者和生物实际入区有不同后果。回合开始与首次进入分别记录，因此本回合在区内开始、离开后再进入，可能触发两次。压制恢复和探索时的处理见 G07.1–5。
+
+**程序。** [持续效果实现](../../../src/main/java/com/dndtool/service/Schema2OngoingEffectRules.java)尚未提供 Spirit Guardians 的移动区域与周期触发。
 
 <a id="v08"></a>
 ### V08：Polymorph 的形态健康交接
@@ -242,11 +214,7 @@ B 同 turn 离开再进入不再次产生进入伤害。到 B 以后一次 START
 形态，回转后将溢出 6 应用于本体，HP 18，装备贡献恢复。中间形态归零不能先产生本体
 倒地/掉落装备事件。中途保存必须同时保留本体和当前形态健康、装备实例及来源。
 
-**U 的原因。** [唯一健康 owner](module-layering.md#权威事实与身份)、
-[专注及结束义务](ongoing-effect-protocol.md#专注结束范围与一次性回调)并未规定上述
-“形态耗尽→回转→溢出→最终健康观察”交接。普通 HealthPlan 或结束回调的存在不能证明
-下游不会提前看到死亡。尺寸/占位、抗魔压制后形态恢复也缺具体合同。非自愿目标成功豁免
-是合法付费无效果，不能与非法形态/CR 的前置拒绝混为一谈。
+**设计。** [健康状态](module-layering.md#权威事实与身份)与[专注结束](ongoing-effect-protocol.md#专注结束范围与一次性回调)需要约定共同的结算点。先耗尽形态 HP，回转后将剩余伤害交给本体，再判断死亡和专注。合法目标豁免成功会消耗施法成本，形态或挑战等级不合法则在支付前拒绝。装备、尺寸和压制见 G08.1–3。
 
 **程序。** [角色事实](../../../src/main/java/com/dndtool/service/Schema2CharacterRuntime.java)
 与[健康规则](../../../src/main/java/com/dndtool/service/Schema2CharacterHealthRules.java)
@@ -269,10 +237,7 @@ B 同 turn 离开再进入不再次产生进入伤害。到 B 以后一次 START
 无贡献与永久结束。效果 owner 管两份 cause/episode，时间 owner 推进原期限，检定 owner
 只消费当前合法贡献。保存保留两个原因；解除一个不能清空全部原因，到期不能被抗魔暂停。
 
-**原未证明部分。** 原轨迹不含完整球体、魔法武器使用情境、例外来源、召唤暂隐后占位
-和传送门。当前[固定 DM 区域](../../../src/main/java/com/dndtool/service/Schema2OngoingEffectRules.java)
-能影响有限 Bless/Shield 消费者，[测试源码](../../../src/test/java/com/dndtool/service/Schema2OngoingEffectRulesTest.java)
-包含多个独立原因与期限结束；这条运行链没有真实 8 环法术。
+**程序。** [固定 DM 区域](../../../src/main/java/com/dndtool/service/Schema2OngoingEffectRules.java)可以压制 Bless 和 Shield 的效果。[测试](../../../src/test/java/com/dndtool/service/Schema2OngoingEffectRulesTest.java)覆盖多个压制原因和期限结束。八环 Antimagic Field 还涉及球形范围、魔法武器、例外来源、召唤物和传送门，见 G09 各分支。
 
 <a id="v10"></a>
 ### V10：Conjure Animals 的生成、群组先攻与退场
@@ -286,14 +251,9 @@ B 同 turn 离开再进入不再次产生进入伤害。到 B 以后一次 START
 组先攻只掷一次 `12+2=14`。W1 受 11 伤害后消失，释放占位；W2 保留，专注结束才退场。
 保存后 W1 不重生、先攻不重掷。友善与口令关系不自动授予玩家账号控制权。
 
-**U 的原因。** [有限施法子计划](spellcasting-extension-contract.md#效果分派与公共领域-owner)
-与来源结束义务可描述上层原因，但[空间命令](world-and-scene-spaces.md#空间和模式命令)
-尚未闭合战斗中原子生成/退场、群组插入轮次、当前成员消失及 pending 重验的交接。
-不能先在世界创建，再伪装成战斗内合法生成。任一初始格非法应使整次声明在付费/RNG 前拒绝。
+**设计。** [施法计划](spellcasting-extension-contract.md#效果分派与公共领域-owner)决定召唤数量和来源，[空间命令](world-and-scene-spaces.md#空间和模式命令)负责同时安置全部成员。声明时若有一格非法，在扣费和取骰前拒绝。群组加入先攻、当前成员消失和未决动作的处理见 G10.1–3。
 
-**程序。** [monster-create/applyScene](../../../src/main/java/com/dndtool/service/storage/CampaignSpaceCommands.java)
-只允许在世界节点创建，场景回写要求主体已经安置；[初始先攻](../../../src/main/java/com/dndtool/service/Schema2CombatRules.java)
-按每只怪物独立结算，不提供本例的群组生命周期。
+**程序。** [空间命令](../../../src/main/java/com/dndtool/service/storage/CampaignSpaceCommands.java)支持在世界节点创建怪物。[遭遇开场](../../rules/schema-2-combat.md#encounter-opening)允许同阵营、同一怪物条目的实例共用先攻骰，各自保留回合。战斗中召唤、插入群组和随法术结束退场还需要额外处理。见[先攻分组](../../../src/main/java/com/dndtool/service/Schema2EncounterOpeningRules.java)和[开场测试](../../../src/test/java/com/dndtool/service/Schema2EncounterOpeningTest.java)。
 
 <a id="v11"></a>
 ### V11：强行军、食水与自然日
@@ -309,11 +269,7 @@ B 总值 11 成功。第十小时 DC 12，A 已受豁免劣势，原骰 `[15,9]`
 B 总值 12 成功。两次检定须消费各自时点的当前力竭，不能按出发时状态一次算完。
 另一个反例：食水不足来源的力竭在未吃喝足量前不能借普通休息直接清除。
 
-**U 的原因。** 语义文档对未指定重置的 per-day 采用 DM 建立的世界自然日，这是明确标注
-的项目解释。[当前角色时钟](world-and-scene-spaces.md#角色累计经历时间)则携带实际经历秒，
-奥术回想当前用 `floor(个人经历秒/86400)`；两者并不等价。接口还缺每日活动归集、跨空间
-日界和食水欠量的事实边界。时间服务可推进秒，不代表已有“旅行了多久/哪一天”的 reader。
-保存须保留活动日、逐小时已消费前缀和各类力竭来源，否则重开会补骰或错误恢复。
+**设计。** 项目将没有另行规定重置时机的每日活动归入 DM 建立的自然日。[角色经历时间](world-and-scene-spaces.md#角色累计经历时间)只记录个人经历的秒数，例如奥术回想取 `floor(个人经历秒/86400)`。强行军和食水消耗还需要按日记录旅行、进食和饮水。跨空间或重新打开文件时，应保留活动日、已结算的小时和力竭来源，见 G11.1–3。
 
 **程序。** [旅行入口](../../../src/main/java/com/dndtool/service/storage/CampaignSpaceCommands.java)
 按 DM 裁定分钟推进源域并执行空间交接；[时钟测试源码](../../../src/test/java/com/dndtool/service/storage/CampaignSpaceTimeBoundaryTest.java)
@@ -353,10 +309,7 @@ B 总值 12 成功。两次检定须消费各自时点的当前力竭，不能�
 若合法黎明发生，恢复骰 d6=5，受上限限制只回 3，余额 7。末次充能后 d20=1 的已毁物件
 不能到黎明再恢复。保存必须保留物件 ID、持有/同调、余额、毁坏和已消费黎明身份。
 
-**U 的原因。** [物品施法授权](spellcasting-extension-contract.md#类型化授权与真实资格)
-已给出机制方向，但完整物件生命周期、黎明事件与场景暂停没有闭合的时间合同。
-与同调者相距超过 100 尺持续 24 小时的边界还需要跨空间距离/计时定义。V06 的完整 Fireball 几何
-缺口也传递到这里。不能拿角色每日恢复或墙钟替代黎明，也不能把转交物件实现为复制新资源。
+**设计。** [物品施法授权](spellcasting-extension-contract.md#类型化授权与真实资格)来自具体物件。转交时保留该实例的充能，恢复由黎明事件触发。与同调者相距超过 100 尺还要记录连续离身时间，达到 24 小时才结束同调。见 G13.1–3。火球的范围和对象处理沿用 V06。
 
 **程序。** 当前[施法实现](../../../src/main/java/com/dndtool/service/Schema2SpellRules.java)
 和[应用支持门](../../../src/main/java/com/dndtool/service/storage/CampaignRuleSupport.java)
@@ -374,11 +327,7 @@ B 总值 12 成功。两次检定须消费各自时点的当前力竭，不能�
 储存法术分支须保留铭刻时的真实授权和成本，释放不再收同一成本；原需专注的效果按全时长
 存在，无人维持专注。存档须保留原位置、物件、条件、储存声明及一次性触发事实。
 
-**U 的原因。** 现有[效果发生/结束](ongoing-effect-protocol.md#时钟资格变化与重新求值)
-可保管已定义来源，但缺少真实表面/物件身份、开合/阅读/口令等事件事实与有限条件语义。
-[封闭施法授权](spellcasting-extension-contract.md#类型化授权与真实资格)也没有储存符文
-释放这种授权，不能伪装成角色重新施法或 Ready。稳定等待未来触发不应永久占用活动 flow；
-只有实际触发后尚未完成的义务进入当前流。爆炸球体/绕角还受 V06 同类缺口约束。
+**设计。** [持续效果](ongoing-effect-protocol.md#时钟资格变化与重新求值)保管铭文来源，物件记录宿主、位置和开合、阅读、口令等互动。等待触发期间可进行其他动作。条件满足后，[储存施法授权](spellcasting-extension-contract.md#item-and-stored-grants)只释放一次，后续待决事项进入动作流程。具体条件、移动失效、爆炸和储存见 G14.1–5。
 
 **程序。** [空间命令](../../../src/main/java/com/dndtool/service/storage/CampaignSpaceCommands.java)
 提供主体网格，[施法规则](../../../src/main/java/com/dndtool/service/Schema2SpellRules.java)
@@ -400,13 +349,11 @@ DM 决定帮助内容。成功后等 7 天再用，失败后须完成长休。
 **P 的依据。** [有限阶段和选择](action-continuation-protocol.md#封闭登记与完整预检)、
 [类型化 DM 裁定](player-participation.md#dm-裁定代操作与暂停)及
 [个人恢复资格](world-and-scene-spaces.md#角色累计经历时间)能连接本例。特性机制解释成功率，
-DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 保管恢复条件。未知后果拒绝，
-不能提交任意 JSON 修改世界；不是每种神祇干预都由此通过。百分骰后另起无关联的裁定根
-不能取代该未决特性的继续责任。
+DM 从预检过的后果中选择，健康规则应用治疗，资源规则记录恢复条件。需要等待 DM 时，选择与原百分骰属于同一项待决特性。
 
 **程序。** [现有 DM 裁定](../../../src/main/java/com/dndtool/service/storage/CampaignAdjudicationCommands.java)
 只调用受支持的检定后果；[职业支持](../../../src/main/java/com/dndtool/service/storage/CampaignRuleSupport.java)
-也没有该高等级特性。因此这是设计可承载的有限轨迹，不是当前自由卡/备注的自动能力。
+也未提供该高等级特性。
 
 <a id="v16"></a>
 ### V16：Warding Bond 跨空间传递伤害
@@ -420,10 +367,7 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 现在要求目标在前台受伤、施法者在后台且羁绊仍有效：必须同步更新后台施法者 HP，可能还
 引发其归零、专注或其他后果。把后果排到切回时补算不能实现同一次伤害的原子因果。
 
-**F 的原因。** 原[后台冻结](world-and-scene-spaces.md#执行焦点与冻结)禁止该写入，
-原[空间交接](world-and-scene-spaces.md#空间和模式命令)关闭未接合的跨主体影响。
-两个场景锚定同一世界节点不提供物理距离，不能自动推定“超过 60 尺所以结束”。
-拒绝携带该依赖转移是合法现行守卫，但不等于支持本例的跨空间羁绊行为。
+**设计冲突。** [后台冻结](world-and-scene-spaces.md#执行焦点与冻结)阻止普通动作改写后台角色。两处场景锚定同一世界节点也无法证明双方在 60 尺内。扩展设计要求可核验的距离，并在[同一次结算](world-and-scene-spaces.md#cross-space-apply)中处理两端的伤害及后续选择。详见 G16.1–3。
 
 **程序。** 当前没有 Warding Bond 消费者。[空间入口](../../../src/main/java/com/dndtool/service/storage/CampaignSpaceCommands.java)
 对后台主体返回 `SPACE_FROZEN`，并拒绝携带活动场景依赖的交接；
@@ -432,11 +376,9 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 
 <a id="gap-ledger"></a>
 
-## 缺口账本
+## 分支设计与程序支持
 
-原判 P 只覆盖前表指定的片段；P 样例的额外分支在本表用原 U 登记。每个编号独立追踪，
-结论只适用于表中列明的生产者与消费条件。程序列链接到对应样例的源码证据，所有 P
-仍需按[接入责任清单](mechanism-integration-checklist.md)取得运行采用资格。
+每个 G 编号对应同号 V 示例下的一个具体分支。箭头左侧是原设计判断，右侧是补充接口后的判断。要实现其中一个分支时，可按[机制接入指南](mechanism-integration-checklist.md)选择相关检查。
 
 ### 检定、攻击和施法
 
@@ -473,8 +415,8 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 | G09.3 神器及直接神祇来源 | U→P | 冻结神器本身、由它实际创建的效果及直接神祇因果可例外；普通信仰、名称或客户端标记不通过。恢复核对来源链，缺证不默认放行。[来源分类](ongoing-effect-protocol.md#antimagic-field) | [V09](#v09)；无完整来源分类 |
 | G09.4 召唤暂隐、复现与终结 | U→P | 解除最后原因才在原场景/时间域找安置；无合法格保存 `WAITING_PLACEMENT`。获准的因果 scope 中再次压制使原返回为 `CANCELLED_RESUPPRESSED`，仍暂隐且保同一 ID、HP 和先攻；再次解除最后原因才开新 episode。源终止优先 `CANCELLED_SOURCE_ENDED` 永久退场。恢复只装载取消事实及准确新叶子，不等待已取消的 RETURN。[抗魔暂隐](ongoing-effect-protocol.md#antimagic-field)、[安置](spatial-and-area-contract.md#placement-transition) | [V09](#v09)；无主体暂隐 |
 | G09.5 传送、位面旅行与门户 | U→P | 传送任一端覆盖，无转移/焦点变化；门户实际开口交叠关闭通路，物理门仍可开。移场解除时不补传；过期端点版本或错继续点不改两端。[抗魔旅行](ongoing-effect-protocol.md#antimagic-field) | [V09](#v09)；无该消费者 |
-| G10.1 原子生成及环级 | U→P | 两狼全体预检和生成；选 2 档在 5/7/9 环为 4/6/8 只，6/8 环仍 2。声明任一非法格零成本；已付后被占为 NO_SPAWN，真实抗魔阻断单格另记，不以失败回写冒充已出生。[生成](character-state-and-history.md#summon-turn) | [V10](#v10)；仅世界创建 |
-| G10.2 群组先攻与游标 | U→P | 只掷 12+2=14，中途按稳定项及本轮关闭前缀插入；已消费轮次不补发。保存组骰/当前成员，错游标拒绝，恢复不重掷。[群组回合](character-state-and-history.md#summon-turn) | [V10](#v10)；单怪先攻 |
+| G10.1 原子生成及环级 | U→P | 两狼全体预检和生成；选 2 档在 5/7/9 环为 4/6/8 只，6/8 环仍 2。声明任一非法格零成本；已付后被占为 NO_SPAWN，抗魔阻断的格位单独记录，写入失败时整组回滚。[生成](character-state-and-history.md#summon-turn) | [V10](#v10)；仅世界创建 |
+| G10.2 群组先攻与游标 | U→P | 只掷 12+2=14，中途按稳定项及本轮关闭前缀插入；已消费轮次不补发。保存组骰/当前成员，错游标拒绝，恢复不重掷。[群组回合](character-state-and-history.md#summon-turn) | [V10](#v10)，开场可共用先攻骰，战斗中插入召唤组尚待实现 |
 | G10.3 指令、控制与退场 | U→P | 可听口令零 action，友善无账号控制；W1 归零消失、W2 留场，源结束连同暂隐成员收束。若恰为当前成员，保存原骰并结一次关闭余集，迟到旧候选拒绝；成员写失败不留孤立安置。[召唤生命周期](character-state-and-history.md#summon-lifecycle) | [V10](#v10)；无群组生命周期 |
 
 ### 日历、疾病和真实物件
@@ -484,7 +426,7 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 | G11.1 独立自然日、迁移和个人资格 | U→P | 已旅行 8 小时、摄入半份，交接保留账本和游标，只绑定目的严格未来日界；后台不补日或个人秒。空间存续期固定定义及 episode，活动空间改制、移动黎明或重新绑定的请求不能制造同日恢复。日界不改变长休间隔或 Arcane Recovery 个人日档。[日历发生](time-and-calendar.md#calendar-events)、[个人资格](time-and-calendar.md#personal-eligibility) | [V11](#v11)；有独立秒与恢复相邻测试 |
 | G11.2 逐小时旅行 | U→P | 真实参加者 9/10 小时末各结一次；A 2→3 后下一次按劣势，不提前冻结。正逢日界先结额外小时；恢复原小时游标及余集，虚报旅时或旧发生不能补骰。[旅行账本](time-and-calendar.md#daily-activity) | [V11](#v11)；仅 DM 计时 |
 | G11.3 食水与力竭归因 | U→P | CON+0，六个半份日欠粮刚好 3 日不加、第七日超过才加；热日恰 1 加仑走 DC 15，低于半量零骰，已有力竭再加 2。足量解除恢复限制，未足量长休不清该来源；重复日界不扣第二份库存。[食水账本](time-and-calendar.md#daily-activity) | [V11](#v11)；无摄入、欠量消费者 |
-| G12.1 感染迁移与真实暴露 | U→P | d4=2 的 172800 个人秒跨快慢时钟不变，已过 3600 则余 169200。真实暴露免疫/已感染零新潜伏骰，未知接触不冒充免疫；未结豁免不迁叶子。[暴露与迁移](ongoing-effect-protocol.md#疾病进展石化与休息) | [V12](#v12)；无感染 owner |
+| G12.1 感染迁移与真实暴露 | U→P | d4=2 的 172800 个人秒跨快慢时钟不变，已过 3600 则余 169200。真实暴露免疫/已感染零新潜伏骰，接触事实不明时保留未决状态；未结豁免不迁叶子。[暴露与迁移](ongoing-effect-protocol.md#疾病进展石化与休息) | [V12](#v12)；无感染 owner |
 | G12.2 石化独立原因 | U→P | 两个有效原因保同一暂停余量，解除首个仍冻结，末因解除后同 episode 继续；余量零仅一次 onset。暂停中无补长休疾病骰，已有力竭保留，治愈后解除不恢复。[石化](ongoing-effect-protocol.md#disease-progression) | [V12](#v12)；无疾病暂停 |
 | G12.3 同一长休的多病及归因 | U→P | 先固定 HP 恢复资格，再逐感染义务，最后食水减级。Sewer Plague 成功按真实可减 credit 降一级，主体总力竭仍≥1 不治愈；第三种来源不能借“治愈”一并删。恢复已结清治疗与休息队列，不补 HP。[长休与归因](ongoing-effect-protocol.md#多疾病与力竭归因) | [V12](#v12)；无多病后继 |
 | G12.4 Sight Rot 的治愈 | U→P | 真实污染饮水 DC 15，失败后 86400 个人秒到 −1，真实长休逐级到 −5 并带自己 BLINDED。合法 Eyebright 剂量防一次恶化，第三剂终结自己的感染/失明；错误剂量、别人的 infection 或同键重放无第二剂效果。[疾病义务](ongoing-effect-protocol.md#多疾病与力竭归因) | [V12](#v12)；无此症状及剂量 |
@@ -502,16 +444,13 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 | G16.2 前后台原子伤害及后继 | F→P | 原 14 火→7 与 relay 7→3 的健康同阶段；前置后台选择时两端未伤，后置专注等待时两端已伤。后台归零或再伤害照真实 owner 及 scope 叶子结算，不开放普通流；第二端写失败共同回滚。[共同提交](world-and-scene-spaces.md#cross-space-apply)、[伤害接点](multi-target-save-damage.md#causal-damage-apply) | [V16](#v16)；无同阶段跨空间写入 |
 | G16.3 调度、递归与直接恢复 | F→P | 完整无环图、唯一边和受限继续。已登记的关系重验、区域覆盖、实物触发可分别消费真实同调离身、覆盖变化、Glyph 互动或位移；切焦点、普通后台 MOVE/开箱与旧后台叶子不产生这些事实。环或未知后果首骰前拒绝。恢复仅保当前 scope 叶子及原冻结流，不自动 PASS、不重传 7；之后切回重验原后缀。[受限入口](world-and-scene-spaces.md#causal-scope)、[恢复](world-and-scene-spaces.md#scope-recovery) | [V16](#v16)；无因果域/恢复 |
 
-共 49 项，原缺口为 46 U、3 F。修订后 47 项在所列范围为 P，G14.5 与 G15.1 仍为 U。
-这与 16 条原始轨迹的 9 P、6 U、1 F 是不同计数。原始的每条轨迹均保留，未用有限子集
-替代原 F；新的跨空间合同仍结算原例要求的后台伤害及真实后果。
+仍需设计决定的两项是 G14.5 的开放式铭文条件与 G15.1 的任意神祇援助。已有方案可以处理指定口令或预先定义的治疗。
 
 <a id="retest-vectors"></a>
 
-## 修订合同的纸面复验
+## 保存与失败用例
 
-逐行把原轨迹和账本里的变体代入现行合同。保存/故障列区分已提交前缀与失败事务本身；
-每个向量都应在对应真实运行切片重复验证，当前结果只是预期和读码证据。
+下表给出各例的测试预期。一次操作失败时，已经提交的步骤保持原状，本次操作的写入一起回滚。
 
 | 样例 | 正常与关键例外的预期 | 非法、重复及过期 | 保存位置与失败边界 |
 |---|---|---|---|
@@ -526,7 +465,7 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 | [V09](#v09) | Bless 秒 100–160；T1 被 F1/F2 压制、T2 仍有 d4；120 去 F1 不恢复，140 去 F2 恢复，160 结束。F2 晚于 160 移开不复活。完整类别见 G09.1–5。 | 未知来源或覆盖拒绝，不能用名号声明神器；重复移开同一原因不清另一个，旧端点不开放门户。被取消的安置叶子不能提交旧 RETURN。 | 保存两个原因、期限与暂隐安置；再压制或源结束使待返回按 G09.4 收束，恢复无复活或旧计划重放。取消写失败回滚本次 cause、叶子与位置状态，原骰/成本保留。 |
 | [V10](#v10) | 同组两狼各 HP11、组先攻 14。W1 受 11 消失，无尸体；W2 留至专注结束。环级、插入、命令见 G10.1–3。 | 最后一格非法付费前拒绝；过期成员命令或无听觉证据不写；重复生成/退场不再掷先攻或关闭两次。 | 保存 W1 已结束、W2 仍在及真实组游标；回读不复活。任一成员、占位或组项写失败无半组。 |
 | [V11](#v11) | 第九小时 DC11，A 10 失败 2→3，B 11 成功；第十小时 A 取 [15,9] 中 9，DC12 失败至 4，B 12 成功。食水不足不因普通休息清除。 | 伪造参与/食水、旧账本或旧日界拒绝；重复额外小时不重骰、不重复加级，转移不清旧游标。 | 第十小时与日界同刻时，到点时钟、个人时间前缀、完整 occurrence 和未决义务同事务落库。恢复先结待办强行军，再日界；发生集写失败不留独立时钟，后续失败保先前已提交的时钟与准确余集。[同刻边界](time-and-calendar.md#boundary-order) |
-| [V12](#v12) | 潜伏 d4=2=172800 秒；症状一次。生命骰 7→3；HP8 的长休仍为 8，CON11 成功，力竭 1→0 治愈；同次长休不补 HP。其他病/迁移/暂停见 G12.1–5。 | 假暴露、等待八小时冒充真实休息、错感染或过期叶子不结算；重复 rest/onset 不补骰或加级。 | 保存原潜伏、暂停原因、HP 固定阶段及疾病休息余集；当前疾病写失败回滚本次治愈/力竭变化，已真实提交治疗不重算。 |
+| [V12](#v12) | 潜伏 d4=2=172800 秒；症状一次。生命骰 7→3；HP8 的长休仍为 8，CON11 成功，力竭 1→0 治愈；同次长休不补 HP。其他病/迁移/暂停见 G12.1–5。 | 暴露无效、只经过八小时但未完成长休、感染标识不符或待决选择已过期时不结算；重复 rest/onset 不补骰或加级。 | 保存原潜伏、暂停原因、HP 固定阶段及疾病休息余集；当前疾病写失败回滚本次治愈/力竭变化，已真实提交治疗不重算。 |
 | [V13](#v13) | 同一已同调实物 7→4，五环 10d6 无角色位；黎明 d6=5 余额到 7；另案末次 d20=1 销毁，未来黎明不能恢复。 | 非同调/未持有、非法花费或错物件版本零骰；改日历定义、黎明秒或 episode 不产生新恢复，重放原 DAWN/LAST_CHARGE 不再骰。 | 到黎明的时钟与完整 occurrence 及待结余集共同保存。若前序边界尚在等待，恢复仅接该后缀和原 DAWN，不补第二次黎明；付款或余额写失败不留单独原骰、余额或已消费标记。[同刻边界](time-and-calendar.md#boundary-order) |
 | [V14](#v14) | 对口令箱开不触发；移动 10 尺不终止，15 尺永久结束。爆炸共享 23/11；储存释放不重复支付并使用全持续时长。开放谓词仍 U。 | 假口令、未登记条件、坏宿主/储存收据或过期事件拒绝；已消费铭文不因重开再次触发。 | 保存已结束来源、触发收据和未执行的释放叶子；触发接受事务失败不留单独收据，后续 APPLY 失败只回滚本次释放后果，已接受前缀保留。 |
 | [V15](#v15) | Cleric 10，d100=10 成功、11 失败；有限治疗 5，HP8→13（上限20），同逻辑秒无位。成功个人 604800 秒，失败真长休恢复；20 级零骰。 | 非 DM、过期叶子、临时未预检后果拒绝；重复治疗不加 5 第二次。NARRATIVE 可记叙事、消耗真实成功资格，任意机械援助仍 U。 | 保存百分骰、已付动作、WAITING_DM；决定/效果/冷却写失败共同回滚，恢复不重新尝试或代选。 |
@@ -537,25 +476,15 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 [实物](objects-and-magic-items.md#object-recovery)及[跨空间](world-and-scene-spaces.md#纸面验证向量)
 的权威接口解释。纸面算式中的假定仅用于该向量，运行时须由相应事实 reader 证明。
 
-## 独立有限切片：勇士 Improved Critical
+## 程序实例一 · 勇士精通重击
 
-此切片不属于上面 16 条原轨迹的替代验收。规则来源为
-[精通重击语义](../../semantics/srd-5.1/classes-fighter-monk.md#srd51-class-fighter-improved-critical)，
-具体声明、解释和采用范围见[有限机制合同](../../rules/schema-2-improved-critical.md)。
+[精通重击语义](../../semantics/srd-5.1/classes-fighter-monk.md#srd51-class-fighter-improved-critical)给出规则来源。[精通重击](../../rules/schema-2-improved-critical.md)说明声明、解释和使用范围。
 
-当前消费者从单职业战士 3–6 级的正常勇士授予派生武器重击资格；普通近战、[短弓](../../rules/schema-2-ranged-attacks.md)及近战 OA、Ready
-沿同一攻击路径使用最终选中 d20。19/20 重击，固定修正不加倍；19 的自动命中是明确的
-项目解释，反应后也适用。它不改变 Attack 额度或普通检定、豁免、法术的规则。
-此前特性仅为 OPTION 目录，不能凭既有声明或“P”取得执行资格；现由严格声明、组合、
-支持检查、真实成长和生产消费者共同接通，不增加独立重击状态或通用 handler 层。
+单职业战士在三级选择勇士并取得特性后，普通近战、[短弓](../../rules/schema-2-ranged-attacks.md)、近战借机攻击和预备近战攻击都使用最终选中的 d20。19 或 20 构成重击，固定修正只加一次。按项目解释，19 在反应结算后也自动命中。攻击次数保持不变。
 
-`CampaignImprovedCriticalIntegrationTest` 和 `browser-improved-critical.cjs` 从真实原包、
-准确接受与有序选择开始，定位正常取得、执行、反应继续和完整文件链证据。
-定向运行方法及内部集成/浏览器/部署的区别见
-[测试指南](../../testing.md#improved-critical-verification)。投掷、法术攻击、
-多职业和 Superior Critical 仍不在应用支持范围内；本节不改判原 V02/V03/V04 或整类攻击机制。
+现有范围是战士三级至六级。投掷、法术攻击、多职业和 Superior Critical 尚未接入。`CampaignImprovedCriticalIntegrationTest` 和 `browser-improved-critical.cjs` 覆盖取得特性、攻击、反应和重开。见[测试指南](../../testing.md#improved-critical-verification)。
 
-## 独立有限切片：倒地姿态生命周期
+## 程序实例二 · 倒地姿态
 
 [Being Prone](../../semantics/srd-5.1/combat.md#srd51-core-being-prone) 与
 [Prone](../../semantics/srd-5.1/conditions.md#srd51-condition-prone)形成同一状态生命周期：
@@ -570,38 +499,17 @@ DM 只选择已预检的有限后果，健康 owner 应用治疗，资源 owner 
 | 探索爬行 | `Schema2ExplorationRules` 以当前速度和权威姿态预检完整路径；30 尺速度最多三格，25 尺最多两格。沿原移动入口逐格核对区域，末尾推进六秒并处理到期，同事务保留旧战斗移动、Dash、动作和反应余额。 |
 | 起身与攻防 | ACTIVE 半尺移动 owner 精确扣速度的一半；探索起身以独立六秒活动解除。普通/OA/Ready 攻击读取同一姿态，不重置攻击序列；战斗交接和完整文件 END 重开保留姿态，尚未死亡的倒地规则角色离场或关闭场景拒绝。 |
 
-这些是 B 类应用能力修改，`DROP_PRONE`、`EXPLORATION_MOVE`、`STAND_UP` 的入口与 owner
-复用边界见[有限倒地合同](../../rules/schema-2-prone.md#应用与模组责任)，作者参数、原 ZIP、版本、准确依赖及结构不变。
-探索的六秒活动是应用策略，主动卧倒没有新增耗时。`CampaignProneIntegrationTest`
+卧倒、探索移动和起身沿用原有模组声明。[应用与模组责任](../../rules/schema-2-prone.md#应用与模组责任)说明各命令的处理。探索移动与起身各耗时六秒，主动卧倒不耗时。`CampaignProneIntegrationTest`
 覆盖原包接受、有序冻结、正常取得、实际命令、战斗/探索交接与完整文件；规则和玩家测试以及
 `browser-prone.cjs` 分别提供数值边界、控制权限和真实页面证据，见[验证入口](../../testing.md#prone-verification)。
 [推倒与擒抱](../../rules/schema-2-melee-control.md)另有战斗对抗消费者。怪物主动姿态、复杂地形和一般搬运仍待接入。
 
-## 独立有限切片：战士 Second Wind
+## 程序实例三 · 战士回气
 
-[一级回气语义](../../semantics/srd-5.1/classes-fighter-monk.md#srd51-class-fighter-second-wind)
-现由严格特性声明、实际授予、准确资源和 SQLite 战斗命令消费，
-见[有限回气合同](../../rules/schema-2-second-wind.md)。
-原来的资源额度与恢复本身没有治疗执行资格；新增消费者在本人回合用附赠动作
-恢复 `1d10＋战士等级` HP，资源和健康后果、原骰及历史共同提交。
+战士在本人回合花费一个附赠动作和一次[回气](../../rules/schema-2-second-wind.md)，恢复 `1d10＋战士等级` HP。资源、原骰、实际治疗和历史共同提交。二级战士的[动作如潮](../../rules/schema-2-fighter-actions.md)使用独立次数，增加一次普通动作。规则来源见[战士职业特性](../../semantics/srd-5.1/classes-fighter-monk.md#srd51-class-fighter-second-wind)。
 
-回气分别消耗战斗的附赠动作余额和角色的休息资源。二级战士的[动作如潮](../../rules/schema-2-fighter-actions.md)消耗独立次数，向当前回合增加一个普通动作。
-`CampaignSecondWindIntegrationTest` 和 `browser-second-wind.cjs` 定位正常取得、实际执行、
-失败回滚、标准休息及完整文件链证据；[测试指南](../../testing.md#second-wind-verification)
-区分服务集成、浏览器和部署。MySQL INTERNAL、战斗外和多职业回气仍未采用。
-本切片不改判上面 16 条原轨迹或任何整类机制。
+`CampaignSecondWindIntegrationTest` 与 `browser-second-wind.cjs` 覆盖特性取得、战斗中使用、失败回滚、休息恢复和重新打开文件。当前适用于单职业战士的战斗回合。见[测试指南](../../testing.md#second-wind-verification)。
 
-## 证据与复验边界
+## 如何验证实现
 
-本页设计结论来自逐例语义、相关 SRD 原文、现有设计条款和当前源码的纸面核对。
-除 V04 程序列单独关联的有限 Extra Attack 实现与验证入口外，其余原轨迹未取得这里
-声明的运行通过结论。测试源码、过去结果与文档检查不能代替实际运行证据，也不授予规则
-发布、真实数据库变更或部署资格。
-
-程序列区分有限 INTERNAL 场景消费者和当前 SQLite 可移植 `RULE_BOUND_CAMPAIGN`
-format 5。后者的原有运行、检查点与直接打开证据仍按[采用边界](adoption-boundaries.md)
-判定，不能将本文新设计的业务图算作已经由该文件格式读写。
-
-复验时先固定待验证的合同内容和样例范围，再逐项核对声明、权威输入、阶段/成本、随机、
-后果、时间及恢复。内容变化须重审相关结论；不以文档哈希代替实际阅读。实现之后另行增加
-定向正常、拒绝、重复/过期、保存直接恢复及事务失败测试，程序支持列只有取得对应证据后才更新。
+先按例子选择一个可操作的分支。例如检查擒抱时，分别在等待防守方选择技能和第一击结束后保存。重新打开文件，核对当前行动者、攻击余量、双方位置及擒抱关系，再继续原动作。对照[领域索引](domain-integration.md)找到实际命令和测试，按[测试指南](../../testing.md)运行相关用例。

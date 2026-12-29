@@ -1,11 +1,8 @@
 # v2 多目标豁免伤害公共结算合同
 
-状态：公共目标合同及独立验收推演。已采用的有限 INTERNAL 怪物动作、来源／镜像、
-共享伤害批次和局部历史恢复以[怪物吐息合同](../../rules/schema-2-monster-breath.md)为准。
-当前 SQLite Host 已接入有限吐息，战役的完整状态、原骰和待继续动作随 format 5 文件保存。下文更广的空间体积和反应／法术仍须各自接入并验证保存、恢复及清理。现行范围见[领域接合表](domain-integration.md)。
-本文遵循[模组接口基线](module-interface-baseline.md)、[机制接入责任清单](mechanism-integration-checklist.md)、
-[动作继续协议](action-continuation-protocol.md)、[持续效果协议](ongoing-effect-protocol.md)、
-[运行与事务](runtime-and-transactions.md)及[保存与恢复](save-and-recovery.md)。
+本页用地狱犬吐息推演多个目标如何共享一次伤害掷骰，并分别处理豁免、减免、生命值和专注。工作台已在[地狱犬吐息](../../rules/schema-2-monster-breath.md)和[燃烧之手](../../rules/schema-2-spell-save-damage.md)中使用共享伤害批次。下面涉及三维体积、伤害骰后的新反应和其他法术的样例用于扩展设计。
+
+[动作继续](action-continuation-protocol.md) · [持续效果](ongoing-effect-protocol.md) · [运行与事务](runtime-and-transactions.md) · [保存与恢复](save-and-recovery.md)
 
 ## 吐息实例、原文和支持范围
 
@@ -472,37 +469,17 @@ consumer 宣称完成。当前文档核对不代替测试、真实 SQL／权限�
 `SAVE_DAMAGE_RULE_UNSUPPORTED`、`SAVE_DAMAGE_FROZEN_DATA_INVALID`、
 `SAVE_DAMAGE_LIMIT_EXCEEDED`、`SAVE_DAMAGE_RESERVATION_INSUFFICIENT`、
 `SAVE_DAMAGE_IDEMPOTENCY_CONFLICT`；状态/当前叶子错误沿动作协议，生命周期/未决沿运行守卫。
-诊断含真实阶段、可取得的batch/target/check/packet及规则/事实位置，不虚构作者路径。
-合法豁免成功、免疫、NO_TARGETS、目标失去creature资格和集中结束是有证据的业务结果，
-坏冻结数据不能冒充这些结果。
+诊断记录发生阶段及可定位的批次、目标、检定、伤害分量与规则位置。合法豁免成功、免疫、`NO_TARGETS`、目标失去生物资格和专注结束分别记录。冻结数据损坏时返回校验错误。
 
-## 17项责任落点与采用判定
+## 工作台中的结算与验证
 
-本表列出公共目标及[原 MySQL INTERNAL 吐息链路](../../rules/schema-2-monster-breath.md)的证据。SQLite Host 与 format 5 文件的验收使用当前战役入口。
+验证这项设计时，先选具体来源。吐息和燃烧之手共享目标与伤害结算，二者的触发条件和成本分别由怪物动作与施法规则决定。
 
-| 项 | 负责者 | 本文合同与独立证据；实施边界 |
+| 步骤 | 工作台中的行为 | 核对方式 |
 |---|---|---|
-| 1 原文/范围 | 怪物领域设计者、内容作者 | 火焰吐息、火免疫与易伤进入有限消费者；原 golden 的 PFE／Cutting Words 仍为目标 oracle，不取得执行资格。 |
-| 2 身份/支持映射 | 领域设计者、应用维护者 | 两个机制标识、准确怪物／actions 条目、启用／来源及封闭 profile 已接合；其他动作只有 BLOCKED_METADATA 或各自消费者。 |
-| 3 类型化作者字段/修改 | 领域模型及作者实现者 | `adventure.monster.stat_block` 与 `actions.action_profile` 作为完整复合原子接入作者、组合及覆盖链；不开放任意 DC／damage／handler。 |
-| 4 离线/来源 | 来源reader/离线工具实现者 | 来源 V011 保存准确类型化材料并和原包逐列核对；安装资格门、独立接受、真实 MySQL／权限仍为各自检查点。 |
-| 5 组合/快照 | 组合及初始化实现者 | 镜像 V039 连接准确规则绑定与完整字段链；不创建完整战役，不改变五类摘要的责任域。 |
-| 6 输入/目标 | 空间、命令及HTTP实现者 | 服务端有限方向、真实场景全 roster、membership 及排序；当前点格政策不等于本节三维体积、遮挡、非 initiative 全场景或 Host 输入全部采用。 |
-| 7 时机/资源/进度 | 怪物动作、turn/rest、flow owner | 真实 action／recharge-use、raw PENDING、准确 CONTINUE_FLOW、本人 turn START recharge、有限短／长休及准确动作完成后的 Ready 已接合；未登记反应仍关闭。 |
-| 8 纯计划/真实消费 | 规则作者、命令协调者 | 真实共享骰 → DEX → 全体 APPLY → 强制结束 → 共同 CON → 失败结束由场景协调者消费；未知健康／效果／反应分支不得默认为零。 |
-| 9 接纳/事务 | Service、JDBC实现者 | 共用业务事务、完整预检、版本与容量预留、真实角色子历史和场景根；JDBC 代理故障证据不替代真实 MySQL 并发／锁验收。 |
-| 10 幂等/提交 | 结果持久化及故障实现者 | 共用不可变接受结果、准确意图比较和 UNKNOWN 原操作只读查证；新阶段不会重掷原 raw 或重付 release。 |
-| 11 状态/历史/版本 | batch、健康、资源、检定、专注/effect owner | V040 类型化怪物、batch／proof／checks／packets／obligations 与原健康／holder owner 共同保存；没有新增第二份角色 HP 或 holder。 |
-| 12 保存/恢复 | 各owner、codec、恢复协调者 | 内部 Save／restore 核完整图和原骰后直接恢复真实 pending／完成前缀；公共 S0/S1/S2、可移植字节及完整 format 2 仍须各自采用。 |
-| 13 END/清理 | 保存结束、各领域及清理实现者 | SQLite 战役按[保存与恢复](save-and-recovery.md)完成 FINAL、发布、接受及私有目录清理。新批次类型须证明其全部引用在 END 与重开后仍可核验。 |
-| 14 容量/增长 | 预算、batch/effect及保存owner | 有限场景按准确可达后缀预留，工程场景上限与本节公共 64-target／T 外闭包责任分开；完整文件及物理峰值未由设计预算证明。 |
-| 15 独立验收 | 各实现作者、主审者 | 保留原 12／13-draw 目标推演；有限真实机制另以实际合法来源、骰流和独立数值核验调用、存储、故障与恢复，不引用历史测试计数。 |
-| 16 真实Host/可读结果 | 命令及Host实现者 | SQLite Host 提供有限怪物吐息操作，format 5 保存其批次事实、历史与未决动作。更广的法术和怪物动作须各自接入命令、显示与恢复。 |
-| 17 同步/采用 | 领域维护者、集成者、主审者 | 本文、正式有限怪物合同、入口、采用边界和测试方法同步；局部真实链与公共未采用责任分开，安装／接受、完整文件、Host、跨域发布及外部操作各过自己的门。 |
+| 声明 | 吐息读取冻结怪物的 `stat_block`、`action_profile`、当前动作和充能。燃烧之手核对法术书、准备、环级、施法条件及塑形选择。 | 分别检查错误来源、资源不足、非法方向与失效选择。动作或法术位只支付一次。 |
+| 确定目标 | `Schema2SaveDamageRules` 按来源格和方向枚举场景名单，记录每位候选的位置与纳入原因。 | 核对原点、边界、免疫目标、尸体和被俘旁观者。目标顺序按种类和身份固定。 |
+| 共享伤害 | 保存共享原骰和待继续的批次。继续时按冻结规则处理各自的敏捷豁免、减免和生命值，再处理强制结束与专注检定。 | 手算每个目标的伤害、临时 HP、剩余 HP 与专注结果。让最后一次写入失败，检查本阶段整体回滚，先前已提交的成本和原骰保持不变。 |
+| 保存与重开 | format 5 文件保留目标、原骰、动作进度和历史。重新打开后从原等待点继续。 | `CampaignDomainsCombatIntegrationTest` 覆盖祝福术和吐息的中途保存。`CampaignSculptSpellsIntegrationTest` 核对保护对象、共享伤害和已付成本。 |
 
-选定实例确定公共结算接口和独立验收输入；有限 INTERNAL 分支按正式怪物合同执行，
-更广目标须补足各行实际字段／规范字节、完整文件、恢复清理、预留实证和 Host 证据，
-再分别判断端到端和发布资格。本专题采用当前模组／动作／持续效果协议；新需求或证据
-要求调整接口时，同步修订相关协议、消费者和验证。局部接入不代表实现全域怪物或法术，
-不放宽作者内容安装资格或激活 archive format 2。
-SQLite 标准战役使用 WAR 随附四包。原 MySQL 简化规则 `dnd5e2014_srd51_se_v1` 保留其 RELEASED 身份，完整 SRD 规则族仍为 DRAFT。
+[吐息测试样例](../../rules/schema-2-monster-breath.md#独立验证边界)使用当前可取得的祝福术、预备法术和怪物防御。本文含 Protection from Energy 或 Cutting Words 的 12 次、13 次取骰示例用于检验扩展方案。接入这些能力时，按[机制接入指南](mechanism-integration-checklist.md)增加对应的时机、资源、容量和中途恢复用例。

@@ -1,25 +1,17 @@
 # v2 持续效果生效、压制、恢复贡献与结束协议
 
-状态：公共生命周期、责任、时序和验收合同已确定；[有限 INTERNAL 施法与场景](../../rules/schema-2-spells.md)
-已采用 Bless 的真实来源、固定目标、攻击/CON/死亡豁免贡献、专注/到期与同强 SHADOWED 恢复，
-Shield 的个人回合期限、Bless／Ready spell 的唯一专注 holder，以及固定 DM 抗魔区域对
-Bless／Shield 目标应用的独立多原因 SUPPRESSED。场景 owner 保留战外效果、原因和类型化历史／直接恢复。
-其他效果族、完整文件及 Host 仍待采用；
-公共协议与这一封闭消费者不代表完整持续效果引擎已经实现。
-它沿用[模组接口基线](module-interface-baseline.md)、[机制接入责任清单](mechanism-integration-checklist.md)、
-[动作继续协议](action-continuation-protocol.md)、[运行与事务](runtime-and-transactions.md)、
-[保存与恢复](save-and-recovery.md)及[玩家步骤](player-steps-and-auto-save.md)。
-legacy RELEASED v1、完整 SRD DRAFT 和 archive format 2 未激活的边界不变。
+效果仍在持续时，某个目标可能暂时得不到它的加值。判断结果要分别看效果是否结束、该目标是否受压制，以及同名效果中哪一个生效。
 
-当前 Bless 以场景内一致的角色秒值判定到期，落选来源保留原期限和专注，不因恢复贡献重复施法或退款。
-`END_COMBAT` 可将同一场景转为 `EXPLORATION` 并保留尚存效果；未结动作流和 Shield／Ready
-回合期限仍须先处理，不能猜成秒数。当前 owner 仅覆盖封闭场景内的时间、移动、施法、
-健康与 Bless 到期。下文的空间时钟、冻结和期限迁移是[世界与场景](world-and-scene-spaces.md)
-的目标接合，完整周期义务与结束回调仍按具体效果采用。
-固定十尺 `DM_ANTIMAGIC_ZONE_V1` 是环境机制；真实八环 Antimagic Field、Dispel Magic
-及其他压制来源的采用范围与此切片分别验收。本文进一步确定
-[移动区域](#spirit-guardians)、[真实抗魔](#antimagic-field)、[疾病](#disease-progression)、
-[神祇干预](#divine-intervention)和[同伤害因果](#warding-bond)的目标合同。
+## 当前实现和扩展方向
+
+工作台的[施法与场景规则](../../rules/schema-2-spells.md)已有以下行为。
+
+- 祝福术按场景时钟记录起点和 60 秒期限，对适用的攻击和豁免提供加值。同强度的来源中，较早者优先。落选的来源标为 `SHADOWED`，保留原期限和专注。恢复贡献时沿用原实例。
+- 护盾术到施法者的下回合开始时结束。祝福术和预备法术使用同一角色的专注记录。结束战斗前须处理未决动作和仍按回合计时的护盾术或预备动作，转入探索后其余效果按原期限继续。
+- DM 可放置半径十尺的固定抗魔区域 `DM_ANTIMAGIC_ZONE_V1`。每个区域分别记录对祝福术和护盾术目标的压制原因。移除一个区域后，仍受其他区域压制的目标保持 `SUPPRESSED`。
+- 场景历史和完整战役文件保存来源、目标、期限、专注、压制原因及待决动作。原库恢复和文件重开都沿用这些事实。见[领域索引](domain-integration.md#可重复验收索引)和[保存与恢复](save-and-recovery.md)。
+
+下文讨论如何扩展到[移动区域](#spirit-guardians)、[八环法术 Antimagic Field](#antimagic-field)、[疾病](#disease-progression)、[神祇干预](#divine-intervention)和[伤害传递](#warding-bond)。动作时序见[动作继续](action-continuation-protocol.md)，跨空间的时钟与期限见[世界与场景](world-and-scene-spaces.md)。
 
 ## 范围与原文边界
 
@@ -751,11 +743,9 @@ P0—P3 发布、实际读验并登记封存，覆盖实例/原因/订阅/义务
 动作流忙、自动保存暂停、提交未决及执行资格失效继续使用共同守卫与动作协议的对应
 错误，不建立效果专用绕行资格。字段、类型、未知/重复/过量输入在业务计划前严格拒绝。
 
-## 独立验收矩阵与采用门
+## 按效果选择验证场景
 
-以下是实施必须观测的独立预期，**不是已运行测试结果**。每项须指向真实 producer →
-plan → consumer、状态/历史/版本、文件/恢复/清理映射及实际证据，按责任清单分别判断
-设计责任完整、内部可测、端到端和正式发布，不能以一张效果表或纯函数代替完整接入。
+下表给出各分支的预期结果。调整同名效果叠加时，先查强弱、同强度、共同到期和恢复贡献。改动持续时间时，再查时钟、暂停与重开。对涉及的状态核对来源、实际加值、历史和版本。
 
 | 场景 | 独立预期 |
 |---|---|
@@ -793,11 +783,6 @@ plan → consumer、状态/历史/版本、文件/恢复/清理映射及实际�
 | 坏文件/清理/容量 | 修改一 source/期限/原因/义务次数/holder/episode 即拒绝；最坏合法闭包实际费用有界；FINAL/B 失败保完整源，无半套删除，不借结束预留接受普通增长。 |
 | 重复 tick 的有限准入 | 无限期来源只预留已确定终结/当前收尾；每次有限时间窗口首写前计全后果及后缀，超额度零推进，持久 pending 的必需后缀仍有额度且可保存/END。 |
 
-本文确定公共协议；各具体类型采用时仍须交付准确 typed 字段、原子作者参数、规范字节及
-独立向量、真实来源/快照/贡献与转换消费者、SQL/锁/权限、完整存档分区/恢复映射、持久
-预留/物理峰值、故障注入和真实 Host 验收。字段义务不能由空集合或 N/A 掩盖。
-Bless、Shield、固定 DM 区域的独立压制及战外保留的有限内部采用见
-[施法合同](../../rules/schema-2-spells.md)。本文的新增具体合同与 Aid/Haste、Dispel Magic
-及其他效果一样，须以实际入口、独立文件恢复和运行验收判定采用。有限场景 owner 不代替统一战役时间
-及跨场景效果责任，也不改变
-[采用边界](adoption-boundaries.md)和[完整 SRD 跨领域发布门](../../rules/srd-5.1-complete.md#6-完成判定)。
+例如，验证两个区域同时压制祝福术时，先解除一个区域，确认加值仍被压制。再解除另一个区域，分别检查祝福术尚在期限内和已到期时的结果。中途保存后重开，应保留原期限、压制原因和专注状态。
+
+祝福术、护盾术和固定 DM 区域的当前行为见[施法合同](../../rules/schema-2-spells.md)。引入新的声明、跨命令状态或跨场景效果时，按[机制接入指南](mechanism-integration-checklist.md)补充相关的编码、事务、容量和恢复验证。

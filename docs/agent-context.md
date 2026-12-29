@@ -1,33 +1,26 @@
 # Agent 项目地图
 
-只负责定位，不替代 [AGENTS.md](../AGENTS.md) 或下表的权威合同。按任务选择下表入口并按需读取，
-不要递归加载全部链接。本地可选的 `dnd-project-start` skill 只提供导航便利；项目 skill 位于
-不跟踪的 `.agents/skills/`，缺失时直接使用本地图。
-当前进度以 Git、代码、测试和经授权的外部证据为准，文件存在不证明功能发布、迁移执行或部署完成。
+从下表搜索用户操作、领域名或类名。先读命中行的说明，再跟到受影响的调用方和测试。仓库工作约定见 [AGENTS.md](../AGENTS.md)，本地可选的 `dnd-project-start` 提供同一路径的导航。
 
 ## 最小项目识别
 
-- DM 固定 `http://127.0.0.1:8080`；SQLite 有默认关闭的独立 HTTPS 玩家原型，配置不创建监听；边界见[安全说明](security.md)，公网与公开 API 不在范围内。
-- Java 21 / Maven WAR / Tomcat 10.1 / Servlet / 原生 JavaScript / SQLite-JDBC（唯一 Web 运行库）/ MySQL 8（离线来源与旧库维护）/ Gson。
-- 原型阶段只保证当前版本，不承诺跨版本战役延续或旧存档支持；设计修订按 [AGENTS.md](../AGENTS.md#prototype-design-and-compatibility) 与[产品说明](product.md)处理。
-- SQLite 标准战役默认组合 WAR 内的四个准确原包，自定义战役绑定本机接受的有序成员。两者写出 `RULE_BOUND_CAMPAIGN` 格式 5，可读取同一应用模型的格式 4 文件。成员与重开核验见[运行合同](storage-vitality-loop.md#有限-schema-2-规则材料)。
-- `dnd5e2014_srd51_se` release 1、canonical/archive 2：仍为 `DRAFT`；可协调演进，跨领域发布门前不可绑定战役或激活存档。发布门见 [完整规则目标](rules/srd-5.1-complete.md)。
-- [产品说明](product.md)与 [v2 设计导航](design/v2/README.md)记录当前可修订的目标，和实现分开阅读；理解项目不依赖本地 Agent 目录。
-- 请求解析 → `web`；校验/事务 → `service/storage`；工作库与规则账本 → `persistence/storage`；冻结目录/规范编码 → `module`；入口安全 → `security`。随机结果、版本推进与审计由服务器拥有，事务不得部分提交。
+- Java 21、Maven WAR、Tomcat 10.1、Servlet、原生 JavaScript、Gson 和 SQLite JDBC。应用构建和运行使用 SQLite。历史 MySQL 资料见[数据库说明](database.md)。
+- DM 入口为 `http://127.0.0.1:8080`。玩家 HTTPS 入口默认关闭，需单独配置监听、邀请并批准。见[安全说明](security.md)。
+- 标准战役使用 WAR 随附的四个原包，自定义战役绑定本机已接受的有序成员。两者都只读写当前应用模型的 `RULE_BOUND_CAMPAIGN` 格式 5 文件。[规则与重开](storage-vitality-loop.md#有限-schema-2-规则材料)
+- [产品说明](product.md)列出当前能力和目标。[领域索引](design/v2/domain-integration.md)连接实现与测试。[v2 设计导航](design/v2/README.md)按主题解释选择和待解决的问题。
+- 处理请求从 `web` 进入，服务与事务在 `service/storage`，领域规则在 `service`，仓储在 `persistence/storage`，规则组合和编码在 `module`。服务端在取骰前校验请求，业务结果和历史共同提交。
 
 ## 任务路由（只选相关行）
 
-下表 Java 入口相对 `src/main/java/com/dndtool/`。测试从 `src/test/java/com/dndtool/` 下的
-同包同名 `*Test.java` 开始。没有同名测试时按表中测试族搜索。可运行模组按内容选择[独立行为场景](../rule-packages/srd51-runtime/scenarios/README.md)。DRAFT 语言与工具作者源用[独立目录向量](rules/language-author-package.md#独立验证)。
-原 MySQL 资料按数据持有者的匹配版本保管，SQLite 聚合与事务直接调用纯规则，采用范围见[领域接合表](design/v2/domain-integration.md)。
+Java 路径相对 `src/main/java/com/dndtool/`。测试在 `src/test/java/com/dndtool/` 下，优先查表中列出的测试类。规则内容按[作者场景](../rule-packages/srd51-runtime/scenarios/README.md)或 [DRAFT 目录向量](rules/language-author-package.md#独立验证)验证，应用改动按[测试指南](testing.md)选择用例。
 
 | 任务关键词 | 先读合同的相关部分 | 生产入口 / 测试定位 |
 |---|---|---|
 | SRD 5.1 原文、规则条款、章节与页码 | 先用[本地主题索引与分页文本](references/srd-5.1/README.md)，按主题或搜索结果只读相关页；歧义核对[本地 PDF](references/srd-5.1.pdf) | 重建与官方回源条件见[参考说明](references/README.md)；原文不替代冻结合同或证明项目已实现 |
 | SRD 5.1 English semantic definitions and source coverage | [Semantic specification](semantics/srd-5.1/README.md), [coverage and review](semantics/srd-5.1/coverage.md) | Source behavior and labeled interpretations; semantic completeness and source review are independent of application contracts and runtime support |
-| 产品范围、v2 总体设计、规则版本与存储方向 | [产品说明](product.md)、[v2 设计导航](design/v2/README.md)；按主题选一篇 | 区分当前设计选择、待细化与实际实现；按需求证据修订，不从设计记录推断迁移、发布或部署已完成 |
-| v2 模组分层、应用机制与接口采用 | [模组分层](design/v2/module-layering.md)、[模组接口](design/v2/module-interface-baseline.md)、[采用边界](design/v2/adoption-boundaries.md) | 核心/机制/内容/UI、战役绑定、单一事实 owner。外部内容按应用模板和现有机制闭包校验 |
-| 第四阶段的规则行为接口 | [行为接口验证](design/v2/rule-behavior-interface-validation.md) | 分开阅读 16 个样例的原接口判定、修订合同的纸面复验和当前程序证据 |
+| 产品范围、规则版本与存储方向 | [产品说明](product.md)、[v2 设计导航](design/v2/README.md) | 用[领域索引](design/v2/domain-integration.md)定位当前实现，查对应设计了解需求和依赖。 |
+| 扩展模组或应用机制 | [模组分层](design/v2/module-layering.md)、[模组接口](design/v2/module-interface-baseline.md)、[机制接入指南](design/v2/mechanism-integration-checklist.md) | 区分已有能力的内容变更和新增执行语义。沿组合、候选、命令、状态与恢复检查受影响的路径。 |
+| 规则行为设计示例 | [行为接口验证](design/v2/rule-behavior-interface-validation.md) | 16 个 SRD 场景的设计推演、预期结果和当前支持范围。 |
 | v2 本机规则库、准确接受与移机打开 | [本机规则库](design/v2/local-rule-library.md)、[规则存储](design/v2/rule-storage-and-versioning.md) | `LocalRuleLibrary`、`LocalRuleLibraryLedger`、`HostStorageServlet`。原包、本机独立接受、未知查证、新建和打开复核由 `LocalRuleLibraryTest`、`CampaignRuleBindingIntegrationTest` 定位 |
 | 内置规则包身份清单与损坏处理 | [随附规则材料](storage-vitality-loop.md#有限-schema-2-规则材料)、[WAR 审计](testing.md#6-war-审计) | `BundledRuleManifestGenerator` 生成清单，`BundledCampaignRules` 核验候选和组合。建档、重开与写入拒绝见 `CampaignRuleBundleIsolationTest`、`StorageHttpIntegrationTest` |
 | v2 世界节点、局部网格与多场景焦点 | [空间与焦点](design/v2/world-and-scene-spaces.md)、[运行与事务](design/v2/runtime-and-transactions.md) | `CampaignSpaceData/Commands`、`CampaignDomainEngine`；多场景单焦点、DM 旅行、独立时钟、唯一安置、全 pending 恢复。测试见 `CampaignSpacesIntegrationTest` |
@@ -36,7 +29,8 @@
 | v2 实物、魔法物件与符文 | [物件与魔法物品](design/v2/objects-and-magic-items.md)、[施法扩展](design/v2/spellcasting-extension-contract.md) | 目标实物位置与互动、同调与来源、Wand/Glyph 的实例资源、触发、施法和恢复 |
 | v2 schema 2 作者包、最小组合链路、字段覆盖与失败向量 | [最小组合链路验证](design/v2/schema-2-composition-validation.md)，再读模组接口基线 | `module/composition/Schema2CompositionKernel.java`；测试在 `module/composition/`，独立向量在 `src/test/resources/schema2-composition/`；有限纯内核不授予安装或运行资格 |
 | 规则 ZIP、组合及准确接受 | [制品](rules/schema-2-rule-artifacts.md)、[本机规则库](design/v2/local-rule-library.md) | `ProductionRuleArtifact`、`Schema2CompositionKernel`、`LocalRuleLibrary` 与 `CampaignRuleBindingIntegrationTest` |
-| 角色成长、检定、装备、健康、休息与初始授予 | [角色基础](rules/schema-2-character-foundations.md)、[成长](rules/schema-2-character-statistics.md)、[初始计划](rules/schema-2-proficiency-grants.md) | `CampaignDomainEngine`、`CampaignRuleContext`、`Schema2InitialCharacterPlanService`；查看相应纯规则及 SQLite 集成用例 |
+| 角色成长、检定、装备、健康与初始授予 | [角色基础](rules/schema-2-character-foundations.md)、[成长](rules/schema-2-character-statistics.md)、[初始计划](rules/schema-2-proficiency-grants.md) | `CampaignDomainEngine`、`CampaignRuleContext`、`Schema2InitialCharacterPlanService`。查看相应规则及 SQLite 集成用例。 |
+| 角色休息、多人时间推进、恢复期限 | [休息规则](rules/schema-2-character-rest.md)、[空间与时钟](design/v2/world-and-scene-spaces.md) | `CampaignSpaceCommands`、`CampaignDomainEngine`、`Schema2CharacterRestRules`。见 `CampaignDomainEngineTest`、`CampaignSpaceTimeBoundaryTest` 和 `Schema2CombatTimeRulesTest`。 |
 | 规则角色步速、重甲门槛及豁免 | [步行来源与作者字段](rules/schema-2-combat-authoring.md#步行来源)、[装备](rules/schema-2-foundation-authoring.md#装备字段与完整引用) | `Schema2CharacterEquipmentRules.walkingSpeed` 供战斗、探索和玩家卡片共用。见 `Schema2DwarfMovementCompositionTest` 和 `CampaignProneIntegrationTest` |
 | 击昏、场景撤出与停战交接 | [裁定与交接](rules/schema-2-combat.md#combat-handoff)、[验收入口](testing.md#combat-handoff-verification) | `Schema2KnockoutRules`、`Schema2CombatHandoffRules`、`CampaignSpaceCommands`、`CampaignCombatHandoffIntegrationTest` |
 | 回合预算、角色和规则怪物移动、动作继续、法术与范围 | [战斗](rules/schema-2-combat.md)、[法术](rules/schema-2-spells.md)、[怪物吐息](rules/schema-2-monster-breath.md)、[怪物与借机攻击](rules/schema-2-monster-attacks.md) | `Schema2CombatRules`、`Schema2ActionFlowRules`、`CampaignDomainCommands`。怪物按冻结步速移动见作者场景 `monster-turn-movement`，个人反应及存档恢复见 `PlayerParticipationAcceptanceTest` 和 `browser-player-monsters.cjs --movement`。 |
@@ -82,14 +76,10 @@
 | loopback、Session、CSRF、安全头 | [架构](architecture.md)；[安全](security.md) | `security/HostBoundaryFilter.java`、`security/HostRequestSecurityFilter.java`；API 注册见 `src/main/webapp/WEB-INF/web.xml`（仓库根） |
 | 构建、测试、WAR、部署、备份 | [测试](testing.md)；实际部署才读 [部署](deployment.md) / [备份恢复](backup-and-restore.md) | 仓库根 `pom.xml`、`config/`、`tools/`；使用独立临时 SQLite 根与候选容器 |
 | Windows 桌面启动、换包与战役根 | [桌面启动器](deployment.md#windows-dm-launcher)、[受管实例](deployment.md#windows-managed-tomcat)、[离线验证](testing.md#dm-launcher-checks) | `tools/storage/start-dm.ps1` 选择 WAR 并核对实例，`dm-war-deployment.ps1` 管理备份、应用与指定战役根的替换和回退，`dm-managed-tomcat.ps1` 同步固定 WAR、部署记录和运行身份。 |
-| MySQL 退役准备与单路线实施 | [批次与关联责任](design/v2/mysql-retirement.md)、[依赖清单](design/v2/storage-data-map-and-rollout.md#mysql-dependency-inventory)、[能力映射](design/v2/domain-integration.md#sqlite-retained-capabilities)、[测试处置与验收](testing.md#mysql-free-acceptance) | 从 `pom.xml`、`CampaignDomainEngine` 和 `CampaignDomainCodec` 追到实际调用者与 WAR 条目；按批次验证默认构建、SQLite 业务和跨环境文件恢复 |
-| 新增完整规则领域、覆盖差距、发布门 | [机制覆盖矩阵](rules/srd-5.1-coverage.md)、[完整规则目标](rules/srd-5.1-complete.md)；[架构](architecture.md) | 按机制族核对数据、真实执行和状态/恢复；只提升有实际消费者和证据的准确范围，不为未来领域编造类名 |
-| Agent、skill、项目导航、文档 | [AGENTS.md](../AGENTS.md)、本文 | 先选本文相关入口；本地 `dnd-project-start` 可辅助导航；不预读业务源码 |
+| 无 MySQL 的构建验收与旧资料保管 | [交付范围](design/v2/mysql-retirement.md)、[依赖清单](design/v2/storage-data-map-and-rollout.md#mysql-dependency-inventory)、[对应能力](design/v2/domain-integration.md#sqlite-retained-capabilities)、[候选验收](testing.md#mysql-free-acceptance) | 核对 `pom.xml`、WAR 条目、SQLite 运行和跨环境文件恢复。旧库查匹配版本的维护资料。 |
+| SRD 支持范围与完整规则发布 | [机制覆盖表](rules/srd-5.1-coverage.md)、[完整规则目标](rules/srd-5.1-complete.md) | 按玩法区分目录、执行和保存恢复。完整规则族 `dnd5e2014_srd51_se` release 1 为 DRAFT，canonical/archive 2 仅指该规则族。 |
+| Agent、skill、项目导航、文档 | [AGENTS.md](../AGENTS.md)、[贡献指南](../CONTRIBUTING.md) | 按内容核对事实、链接和格式。入口、路径或适用范围变化时更新本表。 |
 
 ## 使用与维护
 
-- 按 [AGENTS.md](../AGENTS.md) 恢复上下文并从本文选择相关入口；本地存在 `dnd-project-start` 时可辅助定位，缺失时直接使用本文。skill 不是自动执行的启动脚本。
-- 入口变化时同步修正表中路径。规则正文、安全/事务不变量、账号职责、验证方法只在对应权威文档维护，不在 skill 中复制第二份。
-- 产品和跨领域设计通过 [v2 设计导航](design/v2/README.md) 定位相关专题；历史提案、任务状态和测试报告不能覆盖正式设计或证明已实现。
-- 分域 JSON 作者包与维护流程按任务查阅[规则制品](rules/schema-2-rule-artifacts.md)、[安装与接受](rules/schema-2-installation-and-acceptance.md)及[测试指南](testing.md)，不从本地 Agent 工作区补充合同或验证步骤。
-- 动态 Issue/PR、分支、历史测试结果和部署状态不缓存于本文。
+本表保留稳定的查找路径。规则细节写在领域文档，操作步骤写在相应指南。一次执行的测试结果、部署记录和协作进度写入变更说明或相应议题。
