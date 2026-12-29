@@ -5,9 +5,7 @@ import com.dndtool.service.Schema2CharacterRuntime.GrowthChoices;
 import com.dndtool.service.Schema2CharacterRuntime.RestInput;
 import com.dndtool.service.Schema2CombatState.*;
 import com.dndtool.service.storage.CampaignAmbushHandoffIntegrationTest.HandoffProbe;
-import com.dndtool.service.storage.CampaignAmbushHandoffIntegrationTest.HandoffProbe.Run;
 import com.dndtool.service.storage.CampaignSpaceData.Ref;
-import com.google.gson.JsonObject;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Map;
@@ -32,7 +30,7 @@ class CampaignJourneyIntegrationTest {
     public static final class JourneyProbe {
         public static void main(String[] args) throws Exception {
             boolean guide = args[2].equals("guide"), rest = args[2].equals("track");
-            try (var run = new Run(Path.of(args[0]).resolve(args[2]), Path.of(args[1]))) {
+            try (var run = new CampaignAdventureRun(Path.of(args[0]).resolve(args[2]), Path.of(args[1]))) {
                 var initial = run.state();
                 assertEquals(3, initial.nodes().size());
                 assertEquals(4, initial.nodes().stream().mapToInt(node -> node.adjacent().size()).sum());
@@ -40,7 +38,7 @@ class CampaignJourneyIntegrationTest {
                 assertEquals(4, run.party.size());
                 assertTrue(initial.roots().stream().allMatch(root -> root.rolls().isEmpty()));
                 assertTrue(initial.combats().stream().allMatch(h -> h.current().status() == Status.EXPLORATION));
-                var last = initial.space().scenes().stream().filter(s -> s.name().equals(run.lastScene)).findFirst().orElseThrow();
+                var last = initial.space().scene(run.packedScenes.getLast());
                 var watch = initial.space().scenes().stream().filter(s -> !s.id().equals(last.id()) && !s.id().equals(run.scene))
                         .findFirst().orElseThrow();
                 assertEquals(last.nodeId(), watch.nodeId());
@@ -74,7 +72,7 @@ class CampaignJourneyIntegrationTest {
                     restCommand(run, "REST_STARTED", "SHORT_REST", null, 0);
                     var before = run.host.accessSnapshot();
                     assertEquals("SPACE_OBLIGATION_PENDING", assertThrows(StorageException.class,
-                            () -> travel(run, midway, 10)).code());
+                            () -> run.travel(midway, 10)).code());
                     assertEquals(before, run.host.accessSnapshot());
                     restCommand(run, "TIME_ADVANCED", null, "LIGHT", 60);
                     restCommand(run, "REST_COMPLETED", null, null, 0);
@@ -88,7 +86,7 @@ class CampaignJourneyIntegrationTest {
                 var slots = run.card(run.cleric).resources();
                 var spent = slots.stream().filter(resource -> resource.identity().equals(slot)).findFirst().orElseThrow();
                 assertEquals(spent.maximum() - 1, spent.current());
-                travel(run, midway, 10);
+                run.travel(midway, 10);
                 assertEquals(source + (rest ? 4200 : 600), clock(run, run.anchor));
                 if (!rest) assertEquals(resources, run.card(run.fighter).resources());
                 if (!guide) {
@@ -103,26 +101,26 @@ class CampaignJourneyIntegrationTest {
                 run.reopen();
                 assertTrue(run.state().roots().getLast().after().contains("下一步走第二段"));
                 assertEquals(Ref.world(midway), run.state().space().focus().space());
-                advance(run, 10);
+                run.advance(10);
                 if (!guide) {
                     var check = run.check(run.cleric, "ability.wisdom", "proficiency.skill.perception", 15, "主动搜索第二段", 19);
                     assertTrue(check.success());
                     assertEquals(19, run.state().roots().getLast().rolls().getFirst().value());
                 }
                 run.note(guide ? "向导带队绕过第二处危险。" : "已发现第二处危险并绕行。");
-                travel(run, last.nodeId(), 70);
+                run.travel(last.nodeId(), 70);
                 assertEquals(4800, clock(run, midway));
-                enter(run, watch.id());
+                run.enter(watch.id());
                 if (guide) {
                     assertTrue(run.monster(run.escort).captured());
                     run.note("守卫警觉，暂退后重新接近。");
                     run.leave();
-                    enter(run, watch.id());
+                    run.enter(watch.id());
                     assertTrue(run.state().positions().containsAll(guards));
                 }
                 run.note("已通过前哨。");
                 run.leave();
-                enter(run, last.id());
+                run.enter(last.id());
                 assertEquals(0, clock(run, last.nodeId()));
                 assertEquals(inventory, run.card(run.fighter).equipment());
                 assertEquals(hp, run.card(run.fighter).hitPoints());
@@ -151,9 +149,9 @@ class CampaignJourneyIntegrationTest {
                 assertEquals(slots, run.card(run.cleric).resources());
                 if (guide) assertTrue(run.monster(run.escort).captured());
                 run.leave();
-                travel(run, midway, 70);
-                travel(run, run.anchor, 20);
-                enter(run, run.scene);
+                run.travel(midway, 70);
+                run.travel(run.anchor, 20);
+                run.enter(run.scene);
                 run.reopen();
                 assertEquals(firstHistory, CampaignSpaceCommands.currentBattle(run.state()).events().subList(0, firstHistory.size()));
                 assertTrue(run.state().roots().contains(discovery));
@@ -171,46 +169,11 @@ class CampaignJourneyIntegrationTest {
             }
         }
 
-        private static void restCommand(Run run, String kind, String rest, String activity, int minutes) {
+        private static void restCommand(CampaignAdventureRun run, String kind, String rest, String activity, int minutes) {
             run.characterCommand(run.fighter, new Schema2CharacterRuntime.Command(kind, null, 0, null, null, null,
                     GrowthChoices.EMPTY, new RestInput(rest, activity, minutes, 0, Map.of())));
         }
 
-        private static long clock(Run run, UUID node) { return run.state().space().clock(Ref.world(node)).second(); }
-
-        private static JsonObject elapsed(int minutes) {
-            var input = new JsonObject();
-            input.addProperty("minutes", Integer.toString(minutes));
-            input.addProperty("adjudication", "主持人按当前路况裁定耗时");
-            return input;
-        }
-
-        private static void advance(Run run, int minutes) { run.send("space-time", elapsed(minutes)); }
-
-        private static void travel(Run run, UUID destination, int minutes) {
-            var input = elapsed(minutes);
-            input.addProperty("targetNodeId", destination.toString());
-            input.add("subjects", run.transferSubjects());
-            run.send("travel", input);
-            assertEquals(Ref.world(destination), run.state().space().focus().space());
-            for (var id : run.travelers()) assertEquals(Ref.world(destination), run.place(id).space());
-        }
-
-        private static void enter(Run run, UUID scene) {
-            var input = new JsonObject();
-            input.addProperty("sceneId", scene.toString());
-            var subjects = run.transferSubjects();
-            for (int i = 0; i < subjects.size(); i++) {
-                var row = subjects.get(i).getAsJsonObject();
-                row.addProperty("x", Integer.toString(1 + i));
-                row.addProperty("y", "4");
-                row.addProperty("side", "0");
-            }
-            input.add("subjects", subjects);
-            run.send("scene-enter", input);
-            assertEquals(Ref.scene(scene), run.state().space().focus().space());
-            assertEquals(Status.EXPLORATION, run.battle().status());
-            for (var id : run.travelers()) assertEquals(Ref.scene(scene), run.place(id).space());
-        }
+        private static long clock(CampaignAdventureRun run, UUID node) { return run.state().space().clock(Ref.world(node)).second(); }
     }
 }

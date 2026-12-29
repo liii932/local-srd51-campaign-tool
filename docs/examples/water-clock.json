@@ -1,0 +1,103 @@
+{
+  "format": 2,
+  "name": "旧天文台的水钟",
+  "nodes": [
+    {"key": "road", "name": "山口驿道"},
+    {"key": "paths", "name": "岔路石堆"},
+    {"key": "hill", "name": "山顶天文台"}
+  ],
+  "links": [
+    {"from": "road", "to": "paths"},
+    {"from": "paths", "to": "hill"}
+  ],
+  "openingScene": "bend",
+  "scenes": [
+    {"key": "bend", "name": "弯道", "node": "road", "width": 14, "height": 10,
+      "observationCells": [
+        {"x": 5, "y": 2, "hideAllowed": true, "blocksSight": false, "cover": "NONE"},
+        {"x": 5, "y": 7, "hideAllowed": true, "blocksSight": false, "cover": "NONE"},
+        {"x": 10, "y": 2, "hideAllowed": true, "blocksSight": false, "cover": "NONE"},
+        {"x": 10, "y": 7, "hideAllowed": true, "blocksSight": false, "cover": "NONE"},
+        {"x": 8, "y": 1, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 8, "y": 8, "hideAllowed": false, "blocksSight": false, "cover": "HALF"}
+      ],
+      "withdrawalCell": {"x": 11, "y": 1}
+    },
+    {"key": "approach", "name": "观星台前庭", "node": "hill", "width": 12, "height": 8,
+      "observationCells": [
+        {"x": 7, "y": 2, "hideAllowed": true, "blocksSight": false, "cover": "THREE_QUARTERS"},
+        {"x": 8, "y": 3, "hideAllowed": true, "blocksSight": false, "cover": "THREE_QUARTERS"},
+        {"x": 5, "y": 2, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 6, "y": 4, "hideAllowed": false, "blocksSight": false, "cover": "HALF"}
+      ],
+      "withdrawalCell": {"x": 11, "y": 4}
+    },
+    {"key": "hall", "name": "星盘室", "node": "hill", "width": 10, "height": 7,
+      "observationCells": [
+        {"x": 7, "y": 1, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 6, "y": 5, "hideAllowed": false, "blocksSight": false, "cover": "HALF"}
+      ],
+      "withdrawalCell": {"x": 0, "y": 3}
+    },
+    {"key": "gallery", "name": "鸣管长廊", "node": "hill", "width": 13, "height": 9,
+      "observationCells": [
+        {"x": 5, "y": 2, "hideAllowed": true, "blocksSight": false, "cover": "HALF"},
+        {"x": 6, "y": 3, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 6, "y": 5, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 8, "y": 6, "hideAllowed": true, "blocksSight": false, "cover": "NONE"}
+      ],
+      "withdrawalCell": {"x": 12, "y": 4}
+    },
+    {"key": "archive", "name": "水尺库", "node": "hill", "width": 12, "height": 10,
+      "observationCells": [
+        {"x": 4, "y": 2, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 7, "y": 2, "hideAllowed": true, "blocksSight": false, "cover": "THREE_QUARTERS"},
+        {"x": 4, "y": 6, "hideAllowed": true, "blocksSight": false, "cover": "HALF"},
+        {"x": 7, "y": 7, "hideAllowed": false, "blocksSight": true, "cover": "NONE"}
+      ],
+      "withdrawalCell": {"x": 0, "y": 4}
+    },
+    {"key": "sluice", "name": "双轮闸", "node": "hill", "width": 14, "height": 9,
+      "observationCells": [
+        {"x": 3, "y": 2, "hideAllowed": true, "blocksSight": false, "cover": "NONE"},
+        {"x": 6, "y": 2, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 8, "y": 5, "hideAllowed": false, "blocksSight": false, "cover": "HALF"},
+        {"x": 10, "y": 6, "hideAllowed": true, "blocksSight": false, "cover": "HALF"}
+      ],
+      "withdrawalCell": {"x": 5, "y": 6}
+    },
+    {"key": "foundry", "name": "铸铃坊", "node": "hill", "width": 11, "height": 10,
+      "observationCells": [
+        {"x": 3, "y": 3, "hideAllowed": true, "blocksSight": false, "cover": "HALF"},
+        {"x": 5, "y": 3, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 5, "y": 5, "hideAllowed": false, "blocksSight": true, "cover": "NONE"},
+        {"x": 8, "y": 7, "hideAllowed": true, "blocksSight": false, "cover": "NONE"}
+      ],
+      "withdrawalCell": {"x": 10, "y": 4}
+    }
+  ],
+  "characters": [
+    {"name": "飞栎", "classKey": "rogue", "backgroundKey": "custom_artisan", "scene": "bend", "x": 3, "y": 4},
+    {"name": "星灯", "classKey": "cleric", "backgroundKey": "acolyte", "scene": "bend", "x": 2, "y": 5},
+    {"name": "青岚", "classKey": "wizard", "backgroundKey": "acolyte", "scene": "bend", "x": 2, "y": 4},
+    {"name": "砾岩", "classKey": "fighter", "backgroundKey": "custom_artisan", "scene": "bend", "x": 4, "y": 5}
+  ],
+  "monsters": [
+    {"name": "北坡地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 5, "y": 2},
+    {"name": "南坡地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 5, "y": 7},
+    {"name": "树后地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 10, "y": 2},
+    {"name": "岩后地精", "ruleKey": "monster.goblin", "scene": "bend", "x": 10, "y": 7},
+    {"name": "石阶守卫", "ruleKey": "monster.goblin", "scene": "approach", "x": 0, "y": 0},
+    {"name": "走廊巡守", "ruleKey": "monster.goblin", "scene": "approach", "x": 7, "y": 2},
+    {"name": "夜巡犬", "ruleKey": "monster.wolf", "scene": "hall", "x": 5, "y": 3},
+    {"name": "灰影", "ruleKey": "monster.wolf", "scene": "hall", "x": 6, "y": 2},
+    {"name": "铜管哨", "ruleKey": "monster.goblin", "scene": "gallery", "x": 5, "y": 2},
+    {"name": "风箱哨", "ruleKey": "monster.goblin", "scene": "gallery", "x": 8, "y": 6},
+    {"name": "左轮闸工", "ruleKey": "monster.goblin", "scene": "sluice", "x": 3, "y": 2},
+    {"name": "右轮闸工", "ruleKey": "monster.goblin", "scene": "sluice", "x": 10, "y": 6},
+    {"name": "送信跑手", "ruleKey": "monster.goblin", "scene": "sluice", "x": 5, "y": 4},
+    {"name": "熔炉看守", "ruleKey": "monster.goblin", "scene": "foundry", "x": 3, "y": 3},
+    {"name": "铃架看守", "ruleKey": "monster.goblin", "scene": "foundry", "x": 8, "y": 7},
+    {"name": "炭灰", "ruleKey": "monster.wolf", "scene": "foundry", "x": 6, "y": 7}
+  ]
+}
