@@ -2969,7 +2969,9 @@
     return state;
   }
   async function load(preferredFile = null) {
-    const response = await fetch(endpoint + 'state', {credentials: 'same-origin', cache: 'no-store'});
+    const response = await fetch(endpoint + 'state', {
+      credentials: 'same-origin', cache: 'no-store', headers: {Prefer: 'active-saves'}
+    });
     const body = await response.json();
     if (!response.ok) throw new Error(body.code || 'STORAGE_UNAVAILABLE');
     restoreEventViews(body.campaign?.domain); view = body; render(preferredFile);
@@ -3032,7 +3034,7 @@
     try {
       const request = await signedPost(action, epoch, revision, fields, upload, crypto.randomUUID());
       const refreshSession = ['recover', 'open', 'pack-load', 'pack-upload'].includes(action);
-      if (refreshSession) request.headers.Prefer = 'return=minimal';
+      request.headers.Prefer = refreshSession ? 'return=minimal' : 'active-saves';
       submitted = true;
       const response = await fetch(endpoint + action, request);
       rejected = !response.ok && response.status < 500;

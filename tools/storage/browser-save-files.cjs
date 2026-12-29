@@ -59,11 +59,41 @@ async function exercise(browser) {
   const originalA = await download(page, '#storage-last-download', a);
   const same = await save();
   const duplicate = saveByKey(same, same.savedFile);
+  assert.deepEqual(same.savedCampaigns.map(file => file.fileKey), [same.savedFile]);
+  assert.ok(same.storage.saveFiles.includes(a.fileKey));
   assert.notEqual(duplicate.fileKey, a.fileKey);
   assert.equal(duplicate.name, a.name);
   assert.equal(duplicate.eventTail, a.eventTail);
   assert.equal(same.storage.lastSavedFileKey, duplicate.fileKey);
   assert.ok(Number.isFinite(Date.parse(duplicate.savedAt)));
+
+  const tab = await browser.newPage();
+  tab.on('pageerror', error => errors.push(error.message));
+  const api = origin + '/api/host/storage/';
+  const reads = [];
+  tab.on('request', request => {
+    if (request.url().startsWith(api)) reads.push(request);
+  });
+  await tab.clock.install();
+  const [reply] = await Promise.all([tab.waitForResponse(api + 'state'), visit(tab)]);
+  assert.equal(reply.headers()['preference-applied'], 'active-saves');
+  const resumed = await reply.json();
+  assert.deepEqual(resumed.campaign, same.campaign);
+  assert.deepEqual(resumed.savedCampaigns, [duplicate]);
+  assert.equal(resumed.storage.runId, same.storage.runId);
+  assert.equal(await tab.locator('#storage-last-download').isVisible(), true);
+  await tab.locator('#host-players-message').filter({hasText: '尚未配置'}).waitFor({state: 'attached'});
+  await tab.clock.fastForward(9000);
+  await tab.waitForLoadState('networkidle');
+  for (const path of ['state', 'players/state'])
+    assert.equal(reads.filter(request => request.url() === api + path).length, 1, path);
+  await Promise.all([tab.waitForResponse(api + 'players/state'), tab.locator('#host-players-refresh').click()]);
+  await tab.clock.fastForward(9000);
+  await tab.waitForLoadState('networkidle');
+  assert.equal(reads.filter(request => request.url() === api + 'players/state').length, 2);
+  assert.equal(reads.filter(request => request.url() === api + 'state').length, 1);
+  assert.ok(reads.every(request => request.method() === 'GET'));
+  await tab.close();
 
   const world = await createNode(page, action, '存档验证营地');
   await focusSpace(page, action, 'WORLD', world);

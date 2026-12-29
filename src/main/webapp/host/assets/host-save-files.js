@@ -99,7 +99,8 @@
       storage = view.storage;
       files = new Map(view.savedCampaigns.map(file => [file.fileKey, file]));
       countByPrefix = new Map();
-      const known = new Set([...files.keys(), storage.lastSavedFileKey, storage.sourceFileKey, storage.runSavedFileKey].filter(Boolean));
+      const known = new Set([...(storage.saveFiles || []), ...files.keys(),
+        storage.lastSavedFileKey, storage.sourceFileKey, storage.runSavedFileKey].filter(Boolean));
       for (const key of known) {
         const prefix = shortKey(key);
         countByPrefix.set(prefix, (countByPrefix.get(prefix) || 0) + 1);

@@ -127,6 +127,13 @@ async function run() {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth
       && document.getElementById('workspace-center-scroll').clientHeight >= 100));
     await page.locator('#storage-last-download').click({trial: true});
+    // Active responses can omit the details of another file with the same short key.
+    state.storage.saveFiles = [source, saved, saved.replace(/2$/, '3')];
+    state.savedCampaigns = [{...state.savedCampaigns[1], fileKey: saved}];
+    state.storage.runSavedFileKey = state.storage.lastSavedFileKey = saved;
+    await page.goto(origin);
+    await page.getByText('战役已就绪。', {exact: true}).waitFor();
+    assert.ok((await page.locator('#storage-last-download').textContent()).includes(saved));
     await page.setViewportSize({width: 1280, height: 720});
     await page.goto(origin);
     await page.getByText('战役已就绪。', {exact: true}).waitFor();
