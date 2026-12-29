@@ -257,13 +257,10 @@ public final class CampaignJson {
         if (!NONNEGATIVE_INTEGER.matcher(s).matches()) throw bad("Expected canonical nonnegative integer: " + key);
         try { return Long.parseLong(s); } catch (NumberFormatException e) { throw bad("Integer overflow: " + key); }
     }
-    public static int protocol(JsonObject o, String key, int... supported) {
+    public static void protocol(JsonObject o, String key, int version) {
         JsonElement e = o.get(key);
-        if (e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) {
-            String token = e.getAsString();
-            for (int version : supported) if (token.equals(Integer.toString(version))) return version;
-        }
-        throw bad("Unsupported protocol: " + key);
+        if (e == null || !e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()
+                || !e.getAsString().equals(Integer.toString(version))) throw bad("Unsupported protocol: " + key);
     }
     public static String uuid(String value) {
         if (value == null || !UUID_V4.matcher(value).matches()) throw bad("Expected canonical UUIDv4");

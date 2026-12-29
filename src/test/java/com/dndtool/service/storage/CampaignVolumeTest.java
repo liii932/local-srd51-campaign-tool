@@ -129,7 +129,7 @@ class CampaignVolumeTest {
         var last = bad.removeLast();
         bad.add(new Volume(last.first(), last.last(), last.rawBytes(), last.digest(), "0".repeat(64), last.payload()));
         var forged = new CampaignReplay.Source(sealed.campaignId(), sealed.name(), sealed.domains().material(),
-                bad, HistorySequence.active(sealed.history()), true);
+                bad, HistorySequence.active(sealed.history()));
         assertTrue(forged.extendsPrefix(hot));
         assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> new CampaignReplay(forged,
                 hot.domains(), new CampaignDomainCommands(), new CampaignResultProof(), null).run()).code());
@@ -186,11 +186,11 @@ class CampaignVolumeTest {
         return HexFormat.of().formatHex(sha.digest(raw));
     }
 
-    @Test void byteCutIsAfterTheCompleteRequestAndLegacyFactsAreVerifiedBeforeUpgrade() {
+    @Test void byteCutRetainsTheCompleteRequestAndRoundTripsTheVolume() {
         var source = append(start(), 55, "行".repeat(4050));
         var document = new Document(id(), source);
         var codec = new CampaignCodec();
-        var file = CampaignJson.read(codec.encode(document));
+        var bytes = codec.encode(document);
         var volumes = CampaignJournal.volumes(source.history());
         assertEquals(1, volumes.size());
         Volume volume = volumes.getFirst();
@@ -208,27 +208,31 @@ class CampaignVolumeTest {
         assertTrue(volume.rawBytes() - CampaignDomainCodec.encode(last).length - 1 < CampaignVolumes.TARGET_BYTES);
         assertEquals(last, source.history().get(volume.last() - 1));
 
-        var legacy = CampaignArchiveFixture.archive(CampaignDomainCodec.toJson(source.domains()).getAsJsonObject());
-        legacy.remove("volumes");
-        file.add("domains", legacy);
-        file.addProperty("formatVersion", 4);
-        var bytes = CampaignArchiveFixture.seal(file);
-        var decoded = codec.decode(bytes);
+        var decoded = new CampaignCodec().decode(bytes);
         assertEquals(document, decoded);
-        var upgraded = CampaignJson.read(codec.encode(decoded));
-        assertEquals(5, upgraded.get("formatVersion").getAsInt());
-        assertEquals(1, upgraded.getAsJsonObject("domains").getAsJsonArray("volumes").size());
-        legacy.addProperty("resultDigest", "0".repeat(64));
-        assertInvalid(codec, CampaignArchiveFixture.seal(file));
-        legacy.add("volumes", new JsonArray());
-        assertInvalid(codec, CampaignArchiveFixture.seal(file));
+        assertArrayEquals(bytes, codec.encode(decoded));
+    }
+
+    @Test void importRejectsUnsegmentedFormatBeforePublishingASave(@TempDir Path root) throws Exception {
+        byte[] current = CampaignLifecycleFixture.fileBytes();
+        var old = CampaignJson.read(current);
+        old.addProperty("formatVersion", 4);
+        old.getAsJsonObject("domains").remove("volumes");
+        byte[] rejected = CampaignArchiveFixture.seal(old);
+        try (var service = new CampaignStorageService(root)) {
+            assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> service.importFile(rejected)).code());
+            try (var files = Files.list(root.resolve("saves"))) {
+                assertEquals(0, files.count());
+            }
+            assertEquals(CampaignLifecycleFixture.FILE, service.importFile(current).fileKey());
+        }
     }
 
     @Test void aResignedEnvelopeCannotChangeOrderingPayloadBoundariesCheckpointsOrResults() {
         var codec = new CampaignCodec();
         var source = append(start(), 513, "记录 ");
         var file = CampaignJson.read(codec.encode(new Document(id(), source)));
-        for (int unsupported : List.of(1, 2, 3, 6)) {
+        for (int unsupported : List.of(1, 2, 3, 4, 6)) {
             var changed = file.deepCopy();
             changed.addProperty("formatVersion", unsupported);
             assertInvalid(codec, CampaignArchiveFixture.seal(changed));

@@ -53,18 +53,18 @@ public final class CampaignJournal {
         }
     }
 
-    record EventIndex(UUID operationId, String digest, boolean check, boolean health, boolean recovery,
+    record EventIndex(UUID operationId, boolean check, boolean health, boolean recovery,
             Kind kind, UUID leaf, boolean separated, List<UUID> frames) {
-        static EventIndex of(Object event, String digest) {
+        static EventIndex of(Object event) {
             if (event instanceof Schema2CharacterRuntime.Event e) {
                 var rest = e.command().restInput();
-                return new EventIndex(e.operationId(), digest, e.checkResult() != null, e.healthResult() != null,
+                return new EventIndex(e.operationId(), e.checkResult() != null, e.healthResult() != null,
                         rest != null && !rest.recoveredSpellSlots().isEmpty(), null, null, false, List.of());
             }
             var e = (Schema2CombatHistory.Event) event;
             boolean separated = e.before() != null && e.before().combatants().size() > e.after().combatants().size();
             var frames = e.after().flows().stream().flatMap(f -> f.attacks().stream()).map(a -> a.frameKey()).toList();
-            return new EventIndex(e.operationId(), digest, false, false, false, e.command().kind(),
+            return new EventIndex(e.operationId(), false, false, false, e.command().kind(),
                     e.command().leafKey(), separated, frames);
         }
     }
@@ -117,7 +117,7 @@ public final class CampaignJournal {
             this.predecessor = sections(events).isEmpty() ? null : sections(events).getLast();
             this.start = archivedSize(events);
             var tail = active(events);
-            this.index = tail.stream().map(e -> EventIndex.of(e, proof.eventDigest(e))).toList();
+            this.index = tail.stream().map(EventIndex::of).toList();
             this.pages = ColdHistory.Page.pack(start, tail, type, proof, actors);
             this.first = start == 0 ? tail.getFirst() : null;
             this.last = tail.getLast();
@@ -268,7 +268,7 @@ public final class CampaignJournal {
 
     static EventIndex index(List<?> events, int position) {
         var range = (Events<?>) section(events, position);
-        return range == null ? EventIndex.of(events.get(position), null) : range.index.get(position - range.start());
+        return range == null ? EventIndex.of(events.get(position)) : range.index.get(position - range.start());
     }
 
     static <E> Stream<E> matching(List<E> events, Predicate<EventIndex> include) {

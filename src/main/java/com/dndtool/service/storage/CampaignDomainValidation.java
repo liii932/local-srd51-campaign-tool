@@ -128,13 +128,12 @@ public final class CampaignDomainValidation {
     }
 
     /** Files omit derived projections. Verify their independent digest before publishing a new prefix. */
-    static CampaignData.Snapshot restore(String id, String name, Archive archive, boolean legacy,
+    static CampaignData.Snapshot restore(String id, String name, Archive archive,
             CampaignData.Snapshot verifiedBase, CampaignResultProof proof, CampaignResultProof previous) {
-        var source = new Source(id, name, archive.material(), archive.volumes(), archive.roots(), !legacy);
+        var source = new Source(id, name, archive.material(), archive.volumes(), archive.roots());
         var replay = session(source, verifiedBase, new CampaignDomainCommands(), proof, previous);
         var checked = replay.run();
-        String digest = legacy ? proof.legacy(checked.domains()) : proof.finish(checked.domains(), previous);
-        if (!archive.resultDigest().equals(digest))
+        if (!archive.resultDigest().equals(proof.digest()))
             throw CampaignJson.bad("Complete facts differ from retained root consequences");
         remember(checked, replay);
         return checked;
@@ -148,7 +147,7 @@ public final class CampaignDomainValidation {
     /** The local copy also has to match every physical projection before a checkpoint is reusable. */
     public static <T, E extends Exception> T restoreLocal(String id, String name, Material material, List<Volume> volumes,
             List<Root> tail, ProjectionCheck<T, E> check) throws E {
-        var source = new Source(id, name, material, volumes, tail, true);
+        var source = new Source(id, name, material, volumes, tail);
         var replay = session(source, null, new CampaignDomainCommands(), new CampaignResultProof(), null);
         var checked = replay.run();
         T verified = check.verify(checked.domains());

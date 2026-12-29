@@ -104,7 +104,7 @@ Java 责任类型，也不要求为每个叶字段保留旧 MySQL 子表。
 | schema-2 战斗/动作/效果/怪物叶表 | 完整场景 History 聚合及关系投影，同一角色健康/资源 owner；保留全部已完成/未决事实 |
 | v1 检定/成功失败效果/物品/位置/消息 | `check-effects` 和 `manual-check` 对已支持的生命、物品、位置及消息后果完整预检，按序与根历史同事务提交，并随完整文件保存。旧 MySQL 直接定位和 `effect.set_entity_position` 的业务写入路径已移除。SQLite 的遭遇内直放与检定分支原子定位见[领域接合表](domain-integration.md#支持边界和设计修订) |
 | 永久业务守卫/内部操作 | 当前独占根锁+BEGIN IMMEDIATE，状态/根/接受一次提交；未知显式恢复核库/全部收据，独立 C0/NOT_COMMITTED 方案已替换 |
-| 旧 format 1/内部 format 2 片段 | 按原发行物和离线合同保管。当前 SQLite 工作台打开格式 5 和同模型格式 4 完整文件 |
+| 旧 format 1/内部 format 2 片段 | 按原发行物和离线合同保管。当前 SQLite 工作台只打开当前应用模型的格式 5 完整文件 |
 
 ## 按当前合同交付与验收
 

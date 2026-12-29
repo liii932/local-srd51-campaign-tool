@@ -24,7 +24,13 @@ final class CampaignReplay {
                     CampaignJournal.volumes(snapshot.history()), HistorySequence.active(snapshot.history()), false);
         }
 
-        Source(String campaignId, String name, Material material, List<Volume> volumes, List<Root> tail,
+        // Persisted histories must already contain every completed cut. Only a live snapshot
+        // can reach a cut during validation of its latest command.
+        Source(String campaignId, String name, Material material, List<Volume> volumes, List<Root> tail) {
+            this(campaignId, name, material, volumes, tail, true);
+        }
+
+        private Source(String campaignId, String name, Material material, List<Volume> volumes, List<Root> tail,
                 boolean requireCuts) {
             this.campaignId = CampaignJson.uuid(campaignId);
             this.name = CampaignJson.name(name);
@@ -51,9 +57,6 @@ final class CampaignReplay {
         boolean extendsPrefix(Snapshot prefix) {
             int count = commonVolumes(prefix);
             if (count < 0) return false;
-            // A legacy file presents its complete unsegmented root list. Compare the actual roots
-            // against the verified prefix even when that prefix has since been compacted.
-            if (!requireCuts && volumes.isEmpty()) return HistorySequence.startsWith(tail, prefix.history());
             if (count != HistorySequence.sections(prefix.history()).size()) return false;
             var active = HistorySequence.active(prefix.history());
             if (active.isEmpty()) return true;
@@ -111,7 +114,7 @@ final class CampaignReplay {
             if (HistorySequence.archivedSize(current.roots()) != expected.last())
                 throw bad("Missing history checkpoint");
         }
-        int offset = source.volumes.isEmpty() ? current.roots().size() : HistorySequence.active(current.roots()).size();
+        int offset = HistorySequence.active(current.roots()).size();
         for (Root root : source.tail.subList(offset, source.tail.size())) advance(root, null);
         checkState();
         proof.finish(current, null);

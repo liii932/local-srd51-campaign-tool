@@ -379,7 +379,7 @@ ZIP 原始身份和 SQLite 冻结投影。纯规则、应用消费者和独立�
 | DRAFT 语言与工具作者目录 | `catalog-vector.py --check rule-packages/srd51-complete`，配合 `CharacterCatalogAuthorPackageReaderTest`、`ToolAuthorPartitionTest` 核对合法字段、重复/错误内容、规范字节和纯分区投影。DRAFT 目录遵守其原有发布门。 |
 | 可运行 ZIP、组合和字段覆盖 | `ProductionRuleArtifactTest`、`ProductionSchema2StoredProjectionTest`、`Schema2CompositionGoldenTest`、`Schema2CompositionParsingTest`、`Schema2CompositionRejectionTest`。按主题另选 `Schema2*CompositionTest` 测机制和拒绝边界。 |
 | 冻结规则的业务接合 | `CampaignRuleSupportTest`、`CampaignRuleBundleIsolationTest`、`CampaignRuleBindingIntegrationTest`、`LocalRuleLibraryTest`。用真实 SQLite 核对原包接受、缺损、篡改、准确绑定、使用和文件重开。 |
-| 完整文件支持范围 | `CampaignFileVectorTest`、`CampaignCodecTest`、`CampaignVolumeTest`、`StorageHttpIntegrationTest` 验证 `RULE_BOUND_CAMPAIGN` 格式 5 的读写和同模型格式 4 的读取，拒绝不支持的格式、坏投影和敏感字段。继续点及同版残留按对应业务方验证。 |
+| 完整文件支持范围 | `CampaignFileVectorTest`、`CampaignCodecTest`、`CampaignVolumeTest`、`StorageHttpIntegrationTest` 验证 `RULE_BOUND_CAMPAIGN` 格式 5 的读写，拒绝不支持的格式、坏投影和敏感字段。继续点及同版残留按对应业务方验证。 |
 
 固定规则身份、摘要向量及本版支持/拒绝范围见[模组作者向量与成品行为](#模组作者向量与成品行为)
 和[领域验收索引](design/v2/domain-integration.md#可重复验收索引)。独立通过的 DRAFT 作者向量给出
@@ -840,7 +840,7 @@ node tools/storage/browser-journey.cjs --fresh-root "$store" --pack docs/example
 
 对同一候选快照分别提供和省略已核前缀，核对文件计量一致。重复试算同一条交接路径，每次从候选重新起算。校验拒绝后，核对工作库、收据和活动快照仍与提交前相同。
 
-- 用长便笺越过原文 1 MiB，检查完整根归入前卷。用短记录越过 256 条，核对热尾、两卷交界、原游标、分支和重复请求。格式 4 的原结果摘要须独立通过，另存为格式 5 后再打开。
+- 用长便笺越过原文 1 MiB，检查完整根归入前卷。用短记录越过 256 条，核对热尾、两卷交界、原游标、分支和重复请求。核对格式 5 的完整往返。将文件改为格式 4 并移除 `volumes`，重新计算外层摘要后导入，预期 `INVALID_FILE`，保存目录没有新增文件。
 - 修改卷范围、顺序、字节数、压缩内容、末尾数据、检查点或结果摘要，重算文件完整性后仍应拒绝。卷声明给出的额外原文下界已超限时，应在展开前拒绝。短根不能抵扣长根，跨卷也不能清空额外用量。临时工作库中删掉只含笔记的整卷，独立历史头也要检出缺失。
 - 让连续探索在第 511 条战役根后重开，下一步封存第二卷。验证工作库中卷、角色和场景热行、收据、当前状态一起更新或回滚。按每步六秒核对同场个人经历、版本、旧路径和旧修订拒绝，恢复后离场并回访。改变局部段边界、体积、前序号、跨角色引用或相邻版本，冷热读取均须拒绝。
 - 反复修订地形，让整个场景的逻辑子行超过 65,536，当前卷内按字节分段。读回每段独立满足限制，冷历史仍可访问，继续移动不受旧段余量影响。对比第一次进入工作台、展开和跨卷翻页的冷页计数。
