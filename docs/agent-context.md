@@ -81,6 +81,7 @@
 | 四席连续冒险与中途恢复 | [隔离验收](testing.md#continuous-adventure) | `browser-ambush.cjs` 覆盖开场，`browser-journey-reaction.cjs` 处理借机攻击掷骰前后的保存点，`browser-journey.cjs` 核对途中及终点的四席视图。`CampaignClues` 从已提交的观察和离场记录投影线索，定向验证见 `PlayerParticipationAcceptanceTest`。被俘怪物的参战资格、占格和恢复见 `CampaignCaptiveIntegrationTest`。 |
 | loopback、Session、CSRF、安全头 | [架构](architecture.md)；[安全](security.md) | `security/HostBoundaryFilter.java`、`security/HostRequestSecurityFilter.java`；API 注册见 `src/main/webapp/WEB-INF/web.xml`（仓库根） |
 | 构建、测试、WAR、部署、备份 | [测试](testing.md)；实际部署才读 [部署](deployment.md) / [备份恢复](backup-and-restore.md) | 仓库根 `pom.xml`、`config/`、`tools/`；使用独立临时 SQLite 根与候选容器 |
+| Windows 桌面启动、换包与战役根 | [桌面启动器](deployment.md#windows-dm-launcher)、[受管实例](deployment.md#windows-managed-tomcat)、[离线验证](testing.md#dm-launcher-checks) | `tools/storage/start-dm.ps1` 选择 WAR 并核对实例，`dm-war-deployment.ps1` 管理备份、应用与指定战役根的替换和回退，`dm-managed-tomcat.ps1` 同步固定 WAR、部署记录和运行身份。 |
 | MySQL 退役准备与单路线实施 | [批次与关联责任](design/v2/mysql-retirement.md)、[依赖清单](design/v2/storage-data-map-and-rollout.md#mysql-dependency-inventory)、[能力映射](design/v2/domain-integration.md#sqlite-retained-capabilities)、[测试处置与验收](testing.md#mysql-free-acceptance) | 从 `pom.xml`、`CampaignDomainEngine` 和 `CampaignDomainCodec` 追到实际调用者与 WAR 条目；按批次验证默认构建、SQLite 业务和跨环境文件恢复 |
 | 新增完整规则领域、覆盖差距、发布门 | [机制覆盖矩阵](rules/srd-5.1-coverage.md)、[完整规则目标](rules/srd-5.1-complete.md)；[架构](architecture.md) | 按机制族核对数据、真实执行和状态/恢复；只提升有实际消费者和证据的准确范围，不为未来领域编造类名 |
 | Agent、skill、项目导航、文档 | [AGENTS.md](../AGENTS.md)、本文 | 先选本文相关入口；本地 `dnd-project-start` 可辅助导航；不预读业务源码 |

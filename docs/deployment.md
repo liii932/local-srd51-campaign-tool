@@ -159,6 +159,15 @@ Tomcat 服务、替换该服务的 ROOT WAR 与展开目录、读取最新日志
 
 ## 4. 可回滚替换
 
+使用 Windows [桌面启动器](#windows-dm-launcher)时，先执行 `-CheckOnly`。
+直接调用 [`Install-DmWar`](../tools/storage/dm-war-deployment.ps1) 的维护脚本应在停机前
+调用同一文件中的 `Resolve-DmDeploymentPaths`，传入实际的 `CandidateWar`、`CatalinaBase`、
+`StorageRoot`、`BackupRoot` 和可选的 `AdditionalBackupPaths`。把返回的路径参数传给安装器，
+安装时会重新校验。使用[受管的 DM 实例](#windows-managed-tomcat)时，优先由桌面启动器完成换包。
+直接维护需在确认管理脚本已停止实例后，用同一组路径和 `JavaHome` 调用 `Open-DmManagement`，
+核对返回的管理目录，并把管理对象传给 `Install-DmWar -Management`。在 `AssertStopped` 中复查
+进程和端口，结束时在 `finally` 释放管理对象的 `Lock`，再调用管理脚本启动。
+
 1. 停止目标 Tomcat，确认 Java 进程和该实例的 8005、8080 以及已启用的 8443 退出。
 2. 备份活动 `webapps\ROOT.war`、完整 `webapps\ROOT`、ROOT Context、`server.xml`
    和启动配置，记录原本不存在的对象。仓库外整体保管该实例实际使用的 SQLite 根，
@@ -193,7 +202,8 @@ loopback。应用启用了玩家入口时核对精确 8443 地址，并执行设
 
 ### 日常打开与关闭
 
-将 `http://127.0.0.1:8080` 保存为书签。Windows 交互启动使用已配置的
+将 `http://127.0.0.1:8080` 保存为书签。受管的 Windows 实例用[桌面启动器或管理脚本](#windows-managed-tomcat)
+启动，日常停机用管理脚本。独立的 Windows 交互启动使用已配置的
 `CATALINA_HOME`、`CATALINA_BASE`、`JAVA_HOME` 和对应的 `startup.bat`；
 服务方式使用已配置的服务。需要结束运行时在战役桌执行 END，核对保存完成和空闲状态，
 再操作 `shutdown.bat` 或停止服务。直接关浏览器或服务后，原 run 按残留流程处理。
@@ -208,15 +218,76 @@ loopback。应用启用了玩家入口时核对精确 8443 地址，并执行设
 -NoLogo -NoProfile -File "<项目目录>\tools\storage\start-dm.ps1" -CatalinaBase "<Tomcat 目录>" -JavaHome "<JDK 目录>" -BackupRoot "<仓库外备份目录>" -Python "<Python 解释器>" -Desktop
 ```
 
-如果现有玩家入口的证书保存在 Tomcat 目录外，在参数中加上 `-AdditionalBackupPaths "<证书目录>"`。在 PowerShell 终端将 `-Desktop` 换成 `-CheckOnly`，可核对选中的 WAR、活动 WAR 和实例状态。
+换包时默认备份活动 WAR、展开的 ROOT、完整战役根和整个 `conf` 目录。启动器还会备份
+`bin` 下的 `setenv.bat`、`startup.bat`、`shutdown.bat` 和 `catalina.bat`。
+本次备份目录内 `deployment.json` 的 `originals` 记录各项的原路径、备份路径和是否存在。
 
-启动器按当前 `pom.xml` 选择 `target` 内的构建产物。请先打包希望使用的版本。候选与活动 WAR 的 SHA-256 相同时，启动器复用已运行的实例，或在实例停止时启动它。WAR 有变化时，启动器执行项目 WAR 审计，按上面的可回滚替换流程备份应用、配置和存储根，然后安装并再次核对哈希。正在运行战役时需要先在工作台保存并结束，再次双击即可更新。更新出错时按输出的备份位置执行下节回滚。
+`-AdditionalBackupPaths` 只接收独立的外部文件或目录。若玩家证书保存在 Tomcat 目录外，
+可加上 `-AdditionalBackupPaths "<证书目录>"`。Tomcat 目录、战役根、仓库外备份目录、候选 WAR
+和每个额外路径两两不得相同或互相包含。若提示 `Overlapping WAR deployment paths`，
+先核对报错中的两条路径。移除重复指定的内置备份项，或为备份选择独立目录。
+
+在 PowerShell 终端将 `-Desktop` 换成 `-CheckOnly`，可只读核对候选和活动 WAR 的 SHA-256、
+`UpdateRequired`、战役根、`HasRunEntries`、`WillResetStorage`、实例和玩家监听状态。
+即使两个 WAR 相同，预检也会检查备份路径。实际换包在停机前执行相同检查。
+预检不创建备份，不执行 WAR 内容审计或停启操作。实例停止时没有 HTTP 就绪结果。
+
+启动器按当前 `pom.xml` 选择 `target` 顶层的指定构建产物。先打包并核对选中的文件，子目录里的候选需要单独确认并发布到这个位置。启动器不编译源码。**判断换包只看 WAR 的 SHA-256**，相同版本号重新打包也可能触发更新。哈希相同时复用已运行的实例，或在停止时启动它，保留全部进度。
+
+换包前，正在运行的工作台必须报告 `IDLE`。有活动战役时先保存并结束，遇到残留时先用已安装的版本处理。启动器审计候选，在实例停止后按上面的流程完整备份应用、配置和存储根，再安装并核对哈希。默认保留战役根，停机时发现 `runs` 非空会拦截普通换包。
+
+**换包即清空的验收环境**可在已获授权的快捷方式中追加以下参数。该设置对以后每次换包持续生效，包括没有活动 WAR 的首次安装。
+
+```text
+-ResetStorageOnUpdate "<允许清空的战役根绝对路径>"
+```
+
+路径必须和外部 ROOT Context 的实际战役根相符，与备份目录互不包含且同属一个本地 NTFS 卷。启用后，停机时原有的未结束运行、全部保存、本机选档标签 `save-metadata/` 和自定义规则库都会随整个根移出，应用从新的私有空目录启动。同版本重新打包也可能改变 WAR 哈希并触发换包。请先用 `-CheckOnly` 核对目标及本次是否会清空。配置和证书保持原位。更改授权范围或停止自动清空时，修改或移除快捷方式中的这个参数。
 
 启动器最多等待 5 分钟供 Tomcat 展开应用并就绪，工作台通过 HTTP 检查后打开 `http://127.0.0.1:8080/host/storage`。遇到需要恢复的战役，由 DM 在页面上选择下一步。当前网卡没有配置的玩家地址时，DM 仍可使用本机工作台，玩家 HTTPS 入口在对应网络上可用时再行核对。
+
+<a id="windows-managed-tomcat"></a>
+
+### Windows 受管的 DM 实例
+
+使用外部 `tomcat.ps1` 管理的 `DM_ONLY` 实例时，将私有的 `operations` 目录放在战役根或备份根的同级。
+管理目录和固定 WAR 所在的备份目录都必须在 Git 工作区外。不要将管理目录加入额外备份路径。
+启动器识别该目录中的管理脚本、记录、待写文件或锁，使用已有的 `operation.lock` 与管理脚本互斥。
+它只读写协议文件，不执行发现的脚本。未发现这些标记时走独立启动流程。
+受管实例没有玩家 Connector。若预检未显示 `Managed=True`，或发现多个管理目录、记录缺失、锁被占用、
+未完成写入或身份不符，停止操作并核对目录、运行账号和实例。不要通过移动管理目录绕开检查。
+
+| 对象 | 核对方式 |
+| --- | --- |
+| `operations/deployment.json` | `schema=1`，核对模式、Windows SID、Tomcat、JDK 与战役根。记录的 `candidateWar` 是 `backup` 内的固定副本，其 SHA-256 和活动 `ROOT.war` 都须等于 `warSha256`。 |
+| 项目 `target` 下的 WAR | 它是下次桌面换包的候选。换包成功后，管理记录指向本次私有备份中的 `candidate.war`，先前的固定副本保留。清理备份时保留当前和仍需回滚的固定副本。 |
+| `operations/runtime.json` | 启动前记录本次独有的 `launchId` 和最早启动时间。核对 Java、实例目录、账号以及进程参数中的启动标识后补齐 PID 和创建时间。桌面启动还记录 WAR 摘要。正常停机确认进程和监听均退出后才移除运行记录。 |
+
+`-CheckOnly` 同时显示 `PinnedWar`、`PinnedSha256` 和 `RuntimeRecorded`。受管实例运行时，
+检查 `RuntimeRecorded=True`、PID、监听和就绪状态，停机时应无 PID 和运行记录。
+桌面启动会清理子进程继承的 Java 选项、数据库和玩家配置，设置实例目录、JDK、战役根和
+`-Ddndtool.launch.id`。本机 `setenv.bat` 应保留传入的 `CATALINA_OPTS` 中唯一的启动标识。
+管理脚本的
+`Status` 可能为已验证的启动补写 PID，且不核验 WAR 摘要。只读检查用桌面预检。
+发现残留或不完整的运行记录时先核对进程、端口和启动日志。确定实例已退出后，
+由获授权的管理脚本 `Stop` 完成清理。不要手工填 PID 或把旧记录用于另一次启动。
 
 ## 6. 回滚
 
 桌面启动器将每次更换的原路径、备份位置及 WAR 哈希写入备份目录的 `deployment.json`。替换期间，Tomcat 根目录的 `.dm-war-deployment-pending.json` 记录同一组路径。看到该标记时，保持实例停止，按记录核对活动 WAR、展开目录、备份和暂存的旧应用。恢复到选定的完整部署并核验哈希后，再移走标记并启动。
+
+受管换包还在备份目录保留 `previous-management.json` 和 `next-management.json`，
+对应摘要在备份清单的 `management` 中。应用及可选的战役根切换完成后才发布新管理记录。
+安装期间失败时，启动器确认仍停机后尝试一起还原应用和原管理记录。
+外部管理脚本的 `Start` 不检查桌面换包标记。存在中断标记或 `.pending` 文件时，先处理现场，禁止直接启动。
+若应用已启动过、发现新的展开目录、记录被独立改写或旧固定副本损坏，先保管现场并人工核对。
+手工回退需独占管理锁并保持停机，另存失败包的展开目录，恢复匹配的旧应用，
+再用经校验的 `previous-management.json` 恢复 `operations/deployment.json`。
+确认旧固定副本、活动 WAR 和原记录中的 `warSha256` 一致，
+处理完待写文件与标记后释放锁，用管理脚本重新启动并确认生成新的运行记录。
+回滚不会改写项目的 `target`。若预检仍显示 `UpdateRequired=True`，双击快捷方式会再次尝试换包。
+
+若记录中 `resetStorage` 为真，`storage` 是逐文件校验的备份，`previous-storage` 是切换时移出的原目录（原本存在时）。检查 `storageRoot`、`previousStorage` 和 `emptyStorage` 的实际位置。安装期间异常会尝试一并恢复应用和原目录，发现新根已有内容时停止自动恢复。启动后的故障按下述人工恢复流程处理。
 
 停止实例并保管失败候选及日志。在仓库外另外保管当前 SQLite 根，恢复相匹配的旧 WAR、
 展开目录、外部配置和已有备份，按恢复版本的合同校验活动 WAR 哈希和数据库或存储根。

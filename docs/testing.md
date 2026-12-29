@@ -691,14 +691,32 @@ db/journal、保存文件或本地根。浏览器、真实 SQLite/HTTP、纯规�
   模型/计划与部分结构；断言无补表、重 seed、重掷或重复授予。独占锁与一个业务/根/接受
   事务、未知 commit/rollback 的阻断及显式新 epoch、P0—P3、END 和封存/墓碑均按 SQLite
   [生命周期](design/v2/runtime-and-transactions.md)做真实中断验证。
-- 领域接合：每个现行 owner 覆盖正常/边界/坏冻结数据/版本/幂等/共同回滚，以及
-  完整文件字段和直接恢复的独立期望。不能仅对编码器与读取器的自洽往返宣称数据无遗漏。
-- 打包与模式：当前必需项包括应用结构 JSON、编译/验证类、领域消费者、五个受控内置
-  原包、构建生成的身份清单和 SQLite JDBC。验证生产描述符仅注册 SQLite 入口，排除旧 MySQL 网页、Servlet、Connector/J、
-  两条迁移链和第 6 节列出的离线核验类。其他作者原包、离线写入类、真实 DB/journal/档案、
-  配置秘密和本地材料均留在 WAR 外。审计字节数、SHA-256、条目数、必需/禁止文件及资源内容。
+- 领域状态按独立样例核对字段、历史、恢复结果和必要的失败回滚。共享契约影响多个调用方时，补跑相关测试组。
+- 生产代码或打包资源变化时，按[第 6 节](#6-war-审计)检查 WAR 的大小、摘要、条目数、必需资源和禁止内容。
 
-默认按改动及共享依赖运行定向测试。Host 切换按实际改变的持久化与事务路径选择测试。具体跨域覆盖缺口按第 2 节补选受影响的应用组。真实文件系统耐久/进程中断验收独立执行。
+<a id="dm-launcher-checks"></a>
+
+### Windows 桌面启动器离线验证
+
+在原生 Windows PowerShell 7.3+ 使用本地 NTFS 临时目录运行以下测试。两者均使用模拟应用和战役根，不启动 Tomcat。
+
+```powershell
+pwsh -NoProfile -File tools/storage/test-dm-launcher.ps1
+pwsh -NoProfile -File tools/storage/test-dm-managed-tomcat.ps1
+```
+
+第一个脚本检查路径重叠、仓库内备份、预检后的路径变化、
+四个批处理文件和独立外部目录的备份，以及路径错配、非空运行、未知目录项、候选变化、
+同包保留和失败恢复。
+
+第二个脚本检查[受管实例](deployment.md#windows-managed-tomcat)的独占锁、部署身份、固定 WAR、
+启动环境、运行记录和 PID 复用。模拟换包、构建产物变化、停启、还原和重新启动，并在管理记录被占用、
+发布后出错、旧副本损坏或出现新展开目录时核对拒绝或恢复后的文件。全过程应保留原保存文件。
+
+对实际快捷方式按[桌面启动器](deployment.md#windows-dm-launcher)运行 `-CheckOnly`。
+获授权的换包完成后，复查候选和活动 WAR 哈希相等，`UpdateRequired` 和 `WillResetStorage` 均为假。
+受管实例还须核对固定副本的哈希与路径、PID、创建时间、启动标识和端口归属。回滚后再查一次，
+此时项目候选可以和回滚版本不同。实际 HTTP 验收按部署指南另行完成。
 
 ### 原生 Windows 外部 Tomcat 候选验收
 
