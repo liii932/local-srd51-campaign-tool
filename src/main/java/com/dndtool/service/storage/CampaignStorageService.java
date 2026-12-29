@@ -920,8 +920,9 @@ public final class CampaignStorageService implements AutoCloseable {
             if (battle.status() == Schema2CombatState.Status.ENDED
                     || (!focused && battle.status() != Schema2CombatState.Status.ACTIVE)) continue;
             var roster = CampaignCombatView.roster(state, battle, material.projection());
+            var candidates = new Schema2CombatRules().sceneCandidates(roster, battle);
             if (focused && battle.activeFlow() == null)
-                view.add("castChoices", json.toJsonTree(CampaignCombatView.castChoices(roster, battle, material.projection())));
+                view.add("castChoices", json.toJsonTree(CampaignCombatView.castChoices(candidates, material.projection())));
             if (battle.status() == Schema2CombatState.Status.ACTIVE) {
                 JsonObject budgets = new JsonObject();
                 for (var actor : battle.combatParticipants())
@@ -930,16 +931,16 @@ public final class CampaignStorageService implements AutoCloseable {
                 view.add("weaponTargets", json.toJsonTree(CampaignCombatView.weaponTargets(battle)));
                 if (focused) {
                     view.add("monsterAttackChoices", json.toJsonTree(CampaignCombatView.monsterAttackChoices(roster, battle, metadata)));
-                    view.addProperty("withdrawAvailable", CampaignCombatView.withdrawAvailable(roster, battle));
-                    view.addProperty("actionSurgeAvailable", CampaignCombatView.actionSurgeAvailable(roster, battle));
-                    view.addProperty("turnUndeadAvailable", CampaignCombatView.turnUndeadAvailable(roster, battle));
+                    view.addProperty("withdrawAvailable", CampaignCombatView.withdrawAvailable(candidates));
+                    view.addProperty("actionSurgeAvailable", CampaignCombatView.actionSurgeAvailable(candidates));
+                    view.addProperty("turnUndeadAvailable", CampaignCombatView.turnUndeadAvailable(candidates));
                     view.add("preserveLifeTargets", json.toJsonTree(CampaignCombatView.preserveLifeTargets(roster, battle)));
                     view.addProperty("preserveLifeLimit", Schema2ChannelDivinityRules.MAX_HEALING_POOL);
-                    view.add("cunningActions", json.toJsonTree(CampaignCombatView.cunningActions(roster, battle)));
+                    view.add("cunningActions", json.toJsonTree(CampaignCombatView.cunningActions(candidates)));
                     Set<UUID> participants = new HashSet<>();
                     battle.combatants().forEach(actor -> participants.add(actor.characterId()));
-                    view.add("cantripChoices", json.toJsonTree(CampaignCombatView.cantripChoices(roster, battle, participants)));
-                    view.add("sculptSpellChoices", json.toJsonTree(CampaignCombatView.sculptSpellChoices(roster, battle)));
+                    view.add("cantripChoices", json.toJsonTree(CampaignCombatView.cantripChoices(candidates, participants)));
+                    view.add("sculptSpellChoices", json.toJsonTree(CampaignCombatView.sculptSpellChoices(candidates)));
                     view.addProperty("sculptSpellLimit", Schema2CombatState.MAX_SCULPT_TARGETS);
                 }
             }

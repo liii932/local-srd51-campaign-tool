@@ -280,16 +280,68 @@ public final class Schema2CombatRules {
     }
 
     public Prepared preflight(UUID operationId, UUID combatId, UUID campaignId, Map<UUID,Context> roster, Battle before, Command command) {
-        return preflight(operationId, combatId, campaignId, roster, before, command, null);
+        return preflight(operationId, combatId, campaignId, roster, before, command, null, null);
     }
 
     /** Checks candidate eligibility using the actor's view of positions. It cannot authorize execution. */
     public void preflightCandidate(UUID operationId, Map<UUID,Context> roster, Battle before, Command command,
             Set<UUID> knownPositions) {
         Objects.requireNonNull(knownPositions);
-        boolean complete = before.combatants().stream().allMatch(actor -> knownPositions.contains(actor.characterId()));
         preflight(operationId, before.combatId(), before.campaignId(), roster, before, command,
-                complete ? null : knownPositions);
+                candidatePositions(before, knownPositions), null);
+    }
+
+    private static Set<UUID> candidatePositions(Battle battle, Set<UUID> known) {
+        return battle.combatants().stream().allMatch(actor -> known.contains(actor.characterId())) ? null : known;
+    }
+
+    /** One scene per view. Only the checks independent of the command and audience are shared. */
+    public final class SceneCandidates {
+        private final Map<UUID, Context> roster;
+        private final Battle battle;
+        private boolean sceneChecked;
+
+        private SceneCandidates(Map<UUID, Context> roster, Battle battle) {
+            this.roster = roster instanceof Schema2SceneRoster
+                    ? new Schema2SceneRoster(roster, Schema2SceneRoster.material(roster),
+                            Schema2SceneRoster.second(roster), Schema2SceneRoster.grid(roster))
+                    : Map.copyOf(roster);
+            this.battle = battle;
+        }
+
+        public Map<UUID, Context> roster() { return roster; }
+        public Battle battle() { return battle; }
+        public CastCandidates casts(Set<UUID> known) { return new CastCandidates(this, known); }
+
+        public void check(Command command) { check(command, null); }
+
+        private void check(Command command, Set<UUID> positions) {
+            // A projection must never hand a caller an executable plan.
+            preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle, command, positions, this);
+        }
+    }
+
+    public SceneCandidates sceneCandidates(Map<UUID, Context> roster, Battle battle) {
+        return new SceneCandidates(roster, battle);
+    }
+
+    /** Every spell list retains its own immutable audience, including remembered positions. */
+    public final class CastCandidates {
+        private final SceneCandidates scene;
+        private final Set<UUID> positions;
+
+        private CastCandidates(SceneCandidates scene, Set<UUID> known) {
+            this.scene = scene;
+            positions = known == null ? null : candidatePositions(scene.battle, Set.copyOf(known));
+        }
+
+        public void check(UUID actor, CastInput cast) {
+            scene.check(Command.cast(actor, cast), positions);
+        }
+    }
+
+    public CastCandidates castCandidates(Map<UUID, Context> roster, Battle battle, Set<UUID> knownPositions) {
+        return sceneCandidates(roster, battle).casts(knownPositions);
     }
 
     /** Projects targets from a verified scene using the ordinary monster attack command checks. */
@@ -320,23 +372,27 @@ public final class Schema2CombatRules {
     }
 
     private Prepared preflight(UUID operationId, UUID combatId, UUID campaignId, Map<UUID,Context> roster,
-            Battle before, Command command, Set<UUID> knownPositions) {
+            Battle before, Command command, Set<UUID> knownPositions, SceneCandidates candidates) {
         uuid(operationId); uuid(combatId); uuid(campaignId);
         if (operationId.equals(combatId) || operationId.equals(campaignId) || combatId.equals(campaignId)) throw invalid("S2_COMBAT_IDENTITY");
         if (roster == null || command == null || roster.isEmpty() && !(roster instanceof Schema2SceneRoster) && command.kind() != Kind.SET_OBSERVATION_CELL || roster.size() > MAX_COMBATANTS) throw invalid("S2_COMBAT_ROSTER");
         if (placementCommand(command)) throw invalid("S2_COMBAT_COMMAND");
-        validateContexts(campaignId, roster);
+        boolean checkScene = candidates == null || !candidates.sceneChecked;
+        if (checkScene) validateContexts(campaignId, roster);
         validateCommand(command);
         if (before != null) {
-            validateState(before);
-            if (!before.combatId().equals(combatId) || !before.campaignId().equals(campaignId))
-                throw invalid("ACTION_FLOW_TARGET_MISMATCH");
-            if (!roster.isEmpty() || roster instanceof Schema2SceneRoster) {
-                Schema2MonsterRules.validate(roster,before);
-                validateAttackAllowances(roster,before);
-                validateOngoing(roster,before);
-                Schema2MeleeControlRules.validateActive(before, roster);
-                Schema2TurnUndeadRules.validateFrozen(roster, before);
+            if (checkScene) {
+                validateState(before);
+                if (!before.combatId().equals(combatId) || !before.campaignId().equals(campaignId))
+                    throw invalid("ACTION_FLOW_TARGET_MISMATCH");
+                if (!roster.isEmpty() || roster instanceof Schema2SceneRoster) {
+                    Schema2MonsterRules.validate(roster,before);
+                    validateAttackAllowances(roster,before);
+                    validateOngoing(roster,before);
+                    Schema2MeleeControlRules.validateActive(before, roster);
+                    Schema2TurnUndeadRules.validateFrozen(roster, before);
+                }
+                if (candidates != null) candidates.sceneChecked = true;
             }
             requireCommandAvailable(roster, before, command, knownPositions);
         } else if (command.kind() != Kind.START) throw invalid("S2_COMBAT_NOT_FOUND");

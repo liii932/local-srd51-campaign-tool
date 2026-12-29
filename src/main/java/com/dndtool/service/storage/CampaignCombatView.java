@@ -7,6 +7,7 @@ import com.dndtool.module.composition.Schema2CompositionKernel.FinalSpell;
 import com.dndtool.module.composition.Schema2CompositionKernel.RuleIdentity;
 import com.dndtool.service.Schema2ChannelDivinityRules;
 import com.dndtool.service.Schema2CombatRules;
+import com.dndtool.service.Schema2CombatRules.SceneCandidates;
 import com.dndtool.service.Schema2CombatState.AttackAttempt;
 import com.dndtool.service.Schema2CombatState.Battle;
 import com.dndtool.service.Schema2CombatState.CastInput;
@@ -39,10 +40,11 @@ final class CampaignCombatView {
     record CastChoice(UUID actorId, CastInput input, int maxTargets) { }
 
     // Enumerate single-target options, never the power set. The full selection is rechecked on submission.
-    static List<CastChoice> castChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle,
-                                        ProductionSchema2Projection material) {
+    static List<CastChoice> castChoices(SceneCandidates scene, ProductionSchema2Projection material) {
+        var roster = scene.roster();
+        var battle = scene.battle();
         var choices = new ArrayList<CastChoice>();
-        var rules = new Schema2CombatRules();
+        var candidates = scene.casts(null);
         for (var member : roster.entrySet()) {
             var actor = member.getKey();
             if (battle.status() == Status.ACTIVE && !actor.equals(battle.activeActor())) continue;
@@ -55,15 +57,15 @@ final class CampaignCombatView {
                     var implementsHeld = caster.equipment().stream().filter(item -> item.item().equals(profile.materialItem())
                             && Set.of("MAIN_HAND", "OFF_HAND").contains(item.location())).toList();
                     for (var target : roster.keySet()) {
-                        offer(choices, rules, roster, battle, actor,
+                        offer(choices, candidates, actor,
                                 new CastInput(row.identity(), profile.cureWounds(), List.of(target), null), 1);
-                        for (var item : implementsHeld) offer(choices, rules, roster, battle, actor,
+                        for (var item : implementsHeld) offer(choices, candidates, actor,
                                 new CastInput(row.identity(), profile.bless(), List.of(target), item.itemId()), 3);
                     }
                 } else if (row instanceof FinalSpell spell && Schema2SpellRules.BURNING_HANDS.equals(spell.definition().algorithm())
                         && caster.spellbook() != null && caster.spellbook().prepared().contains(row.identity())) {
                     for (int level = 1; level <= 3; level++) for (int direction = 0; direction < 8; direction++)
-                        offer(choices, rules, roster, battle, actor,
+                        offer(choices, candidates, actor,
                                 new CastInput(caster.spellbook().castingRule(), row.identity(), List.of(), null, level, null, direction), 0);
                 }
             }
@@ -71,10 +73,10 @@ final class CampaignCombatView {
         return List.copyOf(choices);
     }
 
-    private static void offer(List<CastChoice> choices, Schema2CombatRules rules, Map<UUID, Schema2CombatRules.Context> roster,
-                              Battle battle, UUID actor, CastInput cast, int maxTargets) {
+    private static void offer(List<CastChoice> choices, Schema2CombatRules.CastCandidates candidates,
+                              UUID actor, CastInput cast, int maxTargets) {
         try {
-            rules.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle, Command.cast(actor, cast));
+            candidates.check(actor, cast);
             choices.add(new CastChoice(actor, cast, maxTargets));
         } catch (IllegalArgumentException unavailable) {
             // No dice or state changes. Reaction spells have their own window-specific candidates.
@@ -82,14 +84,15 @@ final class CampaignCombatView {
     }
 
     record CantripChoice(RuleIdentity castingRule, RuleIdentity spell, UUID target) {
-        Command command(UUID actor) {
-            return Command.cast(actor, new CastInput(castingRule, spell, List.of(target), null, 0, null));
-        }
+        CastInput input() { return new CastInput(castingRule, spell, List.of(target), null, 0, null); }
+        Command command(UUID actor) { return Command.cast(actor, input()); }
     }
 
     record SculptSpellChoice(RuleIdentity castingRule, RuleIdentity spell, int direction, List<UUID> targets) { }
 
-    static List<SculptSpellChoice> sculptSpellChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+    static List<SculptSpellChoice> sculptSpellChoices(SceneCandidates scene) {
+        var roster = scene.roster();
+        var battle = scene.battle();
         if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return List.of();
         UUID actor = battle.activeActor();
         if (actor == null) return List.of();
@@ -97,15 +100,14 @@ final class CampaignCombatView {
         if (context == null || context.character().spellbook() == null) return List.of();
         var book = context.character().spellbook();
         var choices = new ArrayList<SculptSpellChoice>();
-        var rules = new Schema2CombatRules();
+        var candidates = scene.casts(null);
         for (var spell : book.prepared()) {
             for (int direction = 0; direction < 8; direction++) {
                 var cast = new CastInput(book.castingRule(), spell, List.of(), null, 1, null, direction);
                 try {
                     var targets = Schema2SpellRules.sculptSpellTargets(roster, battle, actor, cast);
                     if (targets.isEmpty()) continue;
-                    rules.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle,
-                            Command.cast(actor, cast));
+                    candidates.check(actor, cast);
                     choices.add(new SculptSpellChoice(book.castingRule(), spell, direction, targets));
                 } catch (IllegalArgumentException unavailable) {
                     // The generic form still submits through the normal cast validation.
@@ -192,20 +194,20 @@ final class CampaignCombatView {
                 .toList();
     }
 
-    static boolean actionSurgeAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
-        return actionAvailable(roster, battle, Kind.ACTION_SURGE);
+    static boolean actionSurgeAvailable(SceneCandidates scene) {
+        return actionAvailable(scene, Kind.ACTION_SURGE);
     }
 
-    static boolean turnUndeadAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
-        return actionAvailable(roster, battle, Kind.TURN_UNDEAD);
+    static boolean turnUndeadAvailable(SceneCandidates scene) {
+        return actionAvailable(scene, Kind.TURN_UNDEAD);
     }
 
-    static boolean withdrawAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
+    static boolean withdrawAvailable(SceneCandidates scene) {
+        var battle = scene.battle();
         UUID actor = battle.activeActor();
         if (actor == null || battle.activeFlow() != null || !battle.handoff().arrivals().contains(actor)) return false;
         try {
-            new Schema2CombatRules().preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster,
-                    battle, Command.action(Kind.WITHDRAW, actor));
+            scene.check(Command.action(Kind.WITHDRAW, actor));
             return true;
         } catch (IllegalArgumentException unavailable) {
             return false;
@@ -221,25 +223,24 @@ final class CampaignCombatView {
         }
     }
 
-    private static boolean actionAvailable(Map<UUID, Schema2CombatRules.Context> roster, Battle battle, Kind kind) {
+    private static boolean actionAvailable(SceneCandidates scene, Kind kind) {
+        var battle = scene.battle();
         UUID actor = battle.activeActor();
-        if (actor == null || !roster.containsKey(actor) || battle.activeFlow() != null) return false;
+        if (actor == null || !scene.roster().containsKey(actor) || battle.activeFlow() != null) return false;
         try {
-            new Schema2CombatRules().preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster,
-                    battle, Command.action(kind, actor));
+            scene.check(Command.action(kind, actor));
             return true;
         } catch (IllegalArgumentException unavailable) {
             return false;
         }
     }
 
-    static List<Kind> cunningActions(Map<UUID, Schema2CombatRules.Context> roster, Battle battle) {
-        if (!mayOfferCunningActions(roster, battle)) return List.of();
-        var rules = new Schema2CombatRules();
+    static List<Kind> cunningActions(SceneCandidates scene) {
+        var battle = scene.battle();
+        if (!mayOfferCunningActions(scene.roster(), battle)) return List.of();
         return List.of(Kind.CUNNING_DASH, Kind.CUNNING_DISENGAGE, Kind.CUNNING_HIDE).stream().filter(kind -> {
             try {
-                rules.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster,
-                        battle, Command.action(kind, battle.activeActor()));
+                scene.check(Command.action(kind, battle.activeActor()));
                 return true;
             } catch (IllegalArgumentException unavailable) { return false; }
         }).toList();
@@ -263,6 +264,12 @@ final class CampaignCombatView {
 
     static List<CantripChoice> cantripChoices(Map<UUID, Schema2CombatRules.Context> roster, Battle battle,
             Set<UUID> audience) {
+        return cantripChoices(new Schema2CombatRules().sceneCandidates(roster, battle), audience);
+    }
+
+    static List<CantripChoice> cantripChoices(SceneCandidates scene, Set<UUID> audience) {
+        var roster = scene.roster();
+        var battle = scene.battle();
         if (battle.status() != Status.ACTIVE || battle.activeFlow() != null) return List.of();
         UUID caster = battle.activeActor();
         if (caster == null) return List.of();
@@ -271,12 +278,12 @@ final class CampaignCombatView {
         var actors = battle.combatants();
         if (actors.stream().noneMatch(actor -> actor.characterId().equals(caster) && actor.actionAvailable()))
             return List.of();
-        var rules = new Schema2CombatRules();
         var seen = new HashSet<UUID>();
         for (var actor : actors) {
             UUID id = actor.characterId();
             if (audience.contains(id) && Schema2ObservationRules.visible(battle, caster, id)) seen.add(id);
         }
+        var candidates = scene.casts(seen);
         var choices = new ArrayList<CantripChoice>();
         for (var known : context.character().knownCantrips()) {
             var profile = context.material().classCantrips(known.characterClass()).orElseThrow();
@@ -288,7 +295,7 @@ final class CampaignCombatView {
                 if (!audience.contains(target) || Schema2ObservationRules.knownPosition(battle, caster, target) == null) continue;
                 var choice = new CantripChoice(known.cantripProfile(), known.spell(), target);
                 try {
-                    rules.preflightCandidate(UUID.randomUUID(), roster, battle, choice.command(caster), seen);
+                    candidates.check(caster, choice.input());
                     choices.add(choice);
                 } catch (IllegalArgumentException unavailable) {
                     // The same preflight checks range, sight, components and the caster's action on submission.

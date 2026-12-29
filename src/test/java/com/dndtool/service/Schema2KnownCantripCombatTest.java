@@ -25,6 +25,42 @@ class Schema2KnownCantripCombatTest {
     private static final String SACRED_FLAME = "sacred_flame";
     private static final Position ORIGIN = new Position(0,0);
 
+    @Test void spellChoicesCheckOneSceneButEveryTargetAndNeverAuthorizeSubmission() {
+        var trial = new Scene();
+        UUID caster = trial.add("wizard"), near = trial.add("fighter"), far = trial.add("cleric");
+        trial.open(List.of(new Deployment(caster, ORIGIN, 0), new Deployment(near, new Position(24, 0), 1),
+                new Deployment(far, new Position(25, 0), 1)));
+        trial.command(Command.reenter(caster, List.of(caster, near, far)), 20, 2, 1);
+        var roster = trial.roster();
+        var checks = new AtomicInteger();
+        var rules = new Schema2CombatRules(context -> { checks.incrementAndGet(); return false; });
+        var battle = trial.battle();
+        var scene = rules.sceneCandidates(roster, battle);
+        var choices = scene.casts(null);
+        var valid = trial.cast(caster, "wizard", FIRE_BOLT, near);
+        var distant = trial.cast(caster, "wizard", FIRE_BOLT, far);
+        var invalid = trial.cast(caster, "cleric", SACRED_FLAME, near);
+        choices.check(caster, valid.castInput());
+        for (var command : List.of(distant, invalid)) {
+            var full = assertThrows(IllegalArgumentException.class, () -> new Schema2CombatRules().preflight(
+                    UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle, command));
+            assertEquals(full.getMessage(), assertThrows(IllegalArgumentException.class,
+                    () -> choices.check(caster, command.castInput())).getMessage());
+        }
+        choices.check(caster, valid.castInput());
+        var retreat = Command.action(Kind.WITHDRAW, caster);
+        var unavailable = assertThrows(IllegalArgumentException.class, () -> new Schema2CombatRules().preflight(
+                UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle, retreat));
+        assertEquals(unavailable.getMessage(), assertThrows(IllegalArgumentException.class,
+                () -> scene.check(retreat)).getMessage());
+        scene.check(Command.action(Kind.DODGE, caster));
+        assertThrows(UnsupportedOperationException.class, () -> scene.roster().clear());
+        assertEquals(roster.size(), checks.get());
+        rules.preflight(UUID.randomUUID(), battle.combatId(), battle.campaignId(), roster, battle, valid);
+        assertEquals(2 * roster.size(), checks.get());
+        assertTrue(Schema2CombatRules.combatant(battle, caster).actionAvailable());
+    }
+
     @Test void fireBoltAtExactRangeUsesEmptySlotsAndNoEquipmentAndRecordsCritDamage() {
         var trial = new Scene();
         UUID caster = trial.add("wizard");
@@ -221,15 +257,24 @@ class Schema2KnownCantripCombatTest {
 
         Command fireBolt = trial.cast(wizard,"wizard",FIRE_BOLT,target);
         var seen = hidden ? Set.of(wizard,cleric) : Set.of(wizard,cleric,target);
+        var scene = new Schema2CombatRules().sceneCandidates(trial.roster(), trial.battle());
+        var choices = scene.casts(seen);
         assertEquals(hidden,!Schema2ObservationRules.visible(trial.battle(),wizard,target));
         assertEquals(remembered,Schema2ObservationRules.knownPosition(trial.battle(),wizard,target));
         if (!hidden) {
             assertEquals("S2_HEALTH_DEAD",assertThrows(IllegalArgumentException.class,
                     () -> trial.preflightCandidate(fireBolt,seen)).getMessage());
+            assertEquals("S2_HEALTH_DEAD", assertThrows(IllegalArgumentException.class,
+                    () -> choices.check(wizard, fireBolt.castInput())).getMessage());
             trial.reject(fireBolt,"S2_HEALTH_DEAD");
             return;
         }
         assertDoesNotThrow(() -> trial.preflightCandidate(fireBolt,seen));
+        assertDoesNotThrow(() -> choices.check(wizard, fireBolt.castInput()));
+        // The unrestricted candidate also follows the caster's sight. It must not expose an
+        // unseen death by rejecting an otherwise legal shot at the remembered cell.
+        assertDoesNotThrow(() -> scene.casts(null).check(wizard, fireBolt.castInput()));
+        assertDoesNotThrow(() -> choices.check(wizard, fireBolt.castInput()));
         Command resolution = fireBolt;
         if (counterWindow) {
             assertTrue(trial.command(fireBolt).rolls().isEmpty());
@@ -445,11 +490,15 @@ class Schema2KnownCantripCombatTest {
             assertEquals(code,assertThrows(IllegalArgumentException.class,() -> command(command)).getMessage());
         }
 
-        void preflightCandidate(Command command,Set<UUID> seen) {
+        Map<UUID, Schema2CombatRules.Context> roster() {
             var roster = new HashMap<UUID,Schema2CombatRules.Context>();
             characters.forEach((id,character) -> roster.put(id,new Schema2CombatRules.Context(rules.projection(),
                     character.initial(),character.history().current(),second)));
-            new Schema2CombatRules().preflightCandidate(UUID.randomUUID(),roster,battle(),command,seen);
+            return roster;
+        }
+
+        void preflightCandidate(Command command,Set<UUID> seen) {
+            new Schema2CombatRules().preflightCandidate(UUID.randomUUID(),roster(),battle(),command,seen);
         }
 
         void assertRoundTrip() {
