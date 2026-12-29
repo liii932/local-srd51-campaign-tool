@@ -56,6 +56,33 @@ Connector 的环境占位符。普通存储配置直接读取进程环境或外�
 始终核验冻结材料。移动存储根须先停止应用，共同保管原包与账本、残留、数据库/journal、
 文件发布和清理材料及全部保存文件。见[备份恢复](backup-and-restore.md)。
 
+## Tomcat 10.1 安全维护
+
+[`pom.xml`](../pom.xml) 中的 `tomcat.version` 只指定[测试容器](testing.md#tomcat-测试依赖)的版本。
+外部容器提供 Servlet 6.0 API。[审计 WAR](testing.md#6-war-审计)时确认包内没有嵌入式 Tomcat 或 Servlet API。
+更新 Maven 依赖或替换 WAR 都不会给外部 Tomcat 打补丁。
+
+1. 对照 [Apache 安全公告](https://tomcat.apache.org/security-10.html)分别核实测试和运行版本。
+   从实际进程、服务或启动参数定位 JDK、`CATALINA_HOME` 和 `CATALINA_BASE`，用安装包内
+   `catalina.jar` 的 `ServerInfo.properties` 核实版本。检查 Host、全局和应用 Context
+   及部署内容。例如核查 [RewriteValve](https://tomcat.apache.org/tomcat-10.1-doc/rewrite.html)
+   时，检查 Host 配置目录和应用 `WEB-INF` 下的 `rewrite.config`。停机时只能核实配置和安装文件。
+2. 从 [Apache 下载页](https://tomcat.apache.org/download-10.cgi)选取已修复的 10.1.x 正式版，
+   核验 SHA-512 和发布签名。按[同系列迁移指南](https://tomcat.apache.org/migration-10.1.html)
+   比较新旧默认配置与实例差异。在新目录保留新版默认值，逐项合入 [Connector](#web-connector)、
+   ROOT Context、启动环境和日志设置。仅部署指定 ROOT 应用，逐项确认额外共享库的必要性。
+   使用批处理启停时，将停机端口限定在环回地址，按[安全指南](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html)
+   为 `Server.shutdown` 设置独立的高强度随机口令。
+3. 单独升级容器时，固定已核验的活动 WAR 摘要和对应的存储合同。按[隔离候选流程](deployment.md#isolated-war-candidate)
+   使用独立私有根验证。检查[桌面启动器](deployment.md#windows-dm-launcher)指向的安装目录、JDK、
+   候选 WAR 和换包参数。若候选缺失或摘要与活动 WAR 不同，先解决差异，避免启动时意外换包
+   或重置存储。应用跨版本升级另行验收。
+4. 获授权后按[可回滚替换](deployment.md#4-可回滚替换)停机并备份完整应用、配置和存储根。
+   一并保管旧容器、外部证书材料及原启动设置。核对备份、权限和摘要后切换，保持单实例独占根。
+   按[启动与验收](deployment.md#5-启动与验收)复核版本、监听、就绪和拒绝路径，再开放使用。
+   失败时停止候选，保管现场，恢复旧容器和启动设置，按[回滚流程](deployment.md#6-回滚)
+   核对匹配的应用与存储并复验。若切换后有新写入，先独立保管和核对，避免被旧备份覆盖。
+
 ## Web Connector
 
 DM 入口固定为 `http://127.0.0.1:8080`。该 Connector 只绑定 `127.0.0.1`；不要为 8080 配置局域网防火墙入站规则，不要启用 AJP、反向代理、`RemoteIpValve` 或 `RemoteIpFilter`，应用也不信任 `X-Forwarded-*`。

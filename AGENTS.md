@@ -4,35 +4,30 @@ These instructions apply to automated contributors working in this repository. C
 
 ## Prototype design and compatibility
 
-- This project is a prototype. Support the current application version; old saves and continuity across application versions are not acceptance requirements. Do not retain legacy readers, adapters, fallback models or upgrade paths solely for historical compatibility.
-- Treat documented designs as current choices that can be revised when requirements or evidence change. A design being recorded, approved, implemented or called a baseline does not make it permanent. Explain the affected assumptions and choose the model that fits the current task, rather than preserving it only because it already exists.
-- Distinguish observed implementation from the chosen target. Update affected contracts, code and tests together when adopting a replacement; a documentation change alone does not implement it. Complete runtime and file lifecycle integration against the chosen design, not as a prerequisite for reconsidering that design.
-- Preserve consistency within a supported run: authoritative state, rule interpretation, identity, digests, transactions and recovery must agree. This does not require retaining the same model or save format in the next application version.
-- Dropping legacy compatibility does not authorize deleting real data. Database migration, reset, deployment and external writes still require their own explicit authorization and target boundaries.
+- Support the current prototype. Retain an older reader, adapter or upgrade path only when the task requires specific data to survive across versions.
+- Start with the requested behavior. Use the code and tests to establish what works today. Use the design documents to understand the choices and dependencies behind it. Revise a design when its assumptions change, explaining the trade-off and the effect on callers.
+- When changing behavior, update the affected implementation, contracts and tests together. For a design proposal or documentation correction, describe the target and any implementation gap accurately.
+- Within each supported run, state, rule interpretation, identity, digests, transactions and recovery must agree. Changes to real data and deployments require explicit authorization for the intended target.
 
 ## Start from repository evidence
 
-1. Use this root file as the repository instructions. If its complete, current contents are already injected into context, do not read it again; otherwise read it from the repository root.
-2. At the first repository task in a new session or after context recovery, load the local `dnd-project-start` skill from `.agents/skills/dnd-project-start/SKILL.md` when it exists and its instructions are not already available. If it is absent, start directly from [docs/agent-context.md](docs/agent-context.md). Project skills are optional local navigation aids kept outside Git; do not preload every authority listed below.
-3. Inventory `git status --short --branch`, staged/unstaged names, untracked files and remotes. Before editing an affected file, inspect both its staged and unstaged diffs separately; do not dump unrelated patches merely for orientation.
-4. Treat every existing staged, unstaged or untracked change as user-owned unless repository evidence proves otherwise. Leave unrelated dirty files untouched.
-5. Read the closest production code, tests and relevant authoritative sections selected by the task map before editing. Expand only when a dependency, invariant or acceptance criterion requires it.
-6. Treat old conversations, historical reports, handoffs and historical test results only as search hints. Re-establish progress from the current repository, Git state and any explicitly authorized external evidence.
-7. Summarize the bounded change, protected contracts and intended verification before implementation.
+- Start with the user's goal and the closest relevant file, command or failing case. Use [the project map](docs/agent-context.md) when you need a starting point. The local `dnd-project-start` skill helps with navigation and `dnd-codex-harness` describes optional local tools. Both live outside Git.
+- Reuse current instructions, inspected sources and applicable results across steps and context recovery. Refresh information that is missing or may have changed. Verify historical claims against the current files before relying on them.
+- For a question or a review, inspect the requested scope and any dependencies needed to answer it. When the user also asks for fixes, make and verify the relevant changes.
+- Before editing, check the working tree and inspect staged and unstaged differences separately for affected files. Read untracked or ignored files directly. Preserve existing work, including changes alongside your own. Inspect remotes when the task involves them.
+- For a substantial change, briefly explain the scope, behavior to preserve and intended checks. Continue with the authorized work. A plan or a progress update does not require sign-off.
 
 ## Agent collaboration
 
-- The main agent plans the work and integrates the results. Delegate tasks according to their dependencies and which files they change.
-- By default, create subagents with explicit `model="gpt-6.2-sol"` and `reasoning_effort="xhigh"`. Keep the main session's model and reasoning settings. If delegation or the specified capability is unavailable, report the limitation without substituting a model or claiming that delegation occurred.
-- Give each subagent sufficient scope, inputs, protected contracts, allowed paths, acceptance criteria and known user changes. Avoid concurrent writes to the same files. Subagents stay within their assignment and check their own work before returning actual changes, verification evidence and remaining issues.
-- The main agent reviews the final diff, relevant contracts and verification results. Authors correct and recheck their changes. The main agent reviews changes to `AGENTS.md` directly, without a separate subagent review.
-- Follow the user's later task-specific directions. Delegation does not expand Git/GitHub, database, deployment, browser-write or other external-action authorization.
+- Work independently by default. Follow the user's instructions about collaboration, models and review. An independent review stays with the main agent.
+- When the user requests delegation, split work by dependency and file ownership. Share the relevant constraints and existing changes. If the requested capability is unavailable, explain the limitation and continue any work that can be completed independently within the request.
+- The main agent reviews the combined changes and verification results. Delegation carries the same limits on external actions as the original task.
 
 ## Sources of truth
 
 - [docs/agent-context.md](docs/agent-context.md): compact orientation and pointers; it does not override the authorities below.
 - [docs/product.md](docs/product.md): product purpose, current behavior, v2 target workflow and deferred scope.
-- [docs/design/v2/README.md](docs/design/v2/README.md): current, revisable v2 design choices and adoption boundaries, not implementation, deployment or release evidence. Project design belongs here rather than in ignored Agent workspaces.
+- [docs/design/v2/README.md](docs/design/v2/README.md) indexes the design by topic. [The domain map](docs/design/v2/domain-integration.md) connects current user actions to code and tests.
 - [docs/architecture.md](docs/architecture.md): product scope, components, trust and transaction boundaries.
 - [docs/references/srd-5.1/README.md](docs/references/srd-5.1/README.md): local SRD 5.1 source index. For original rule text, search the page-based Markdown and read only relevant pages; check ambiguous text or tables against the [local PDF](docs/references/srd-5.1.pdf). Use the official online source only when the local PDF is missing or damaged, or the task explicitly requires official-source verification; rebuild missing derived text from the local PDF. These references do not replace project implementation contracts or executable rule packages.
 - [docs/rules/srd-5.1.md](docs/rules/srd-5.1.md): frozen keys, algorithms, ranges and canonical encoding for the released MySQL v1 rules. Current SQLite campaign rule bindings are documented in [docs/storage-vitality-loop.md](docs/storage-vitality-loop.md).
@@ -41,18 +36,14 @@ These instructions apply to automated contributors working in this repository. C
 - [docs/testing.md](docs/testing.md): repeatable verification methods.
 - [docs/deployment.md](docs/deployment.md): build, rollback, deployment and HTTP acceptance.
 
-If these sources conflict, compare the relevant migration, frozen rules and current code. Do not silently persist data under an invented interpretation.
-Distinguish current behavior from a target design before treating a difference as a conflict. Record adoption gaps explicitly and reassess a design against current requirements when relevant; neither implementation absence nor historical approval settles that assessment. Local design notes are provenance hints, not a competing authority or proof of historical approval.
+If descriptions disagree, check the relevant entry point, tests and rule package or schema. For historical data use the version that wrote it. Resolve ambiguous persisted semantics before writing affected data.
 
 ## Local command environment
 
-- Consult the `use-local-tool-paths` registry before invoking common tools. Prefer its verified native Linux Git, Maven, Java, Python, Node.js and ripgrep paths when the agent runs in Linux/WSL.
-- In Linux/WSL, run repository commands directly in Bash and use the mounted repository path. Do not wrap Linux tools in `wsl.exe` or route them through Windows PowerShell.
-- Use Windows PowerShell and Windows tool paths only for Windows-specific administration, an explicitly requested Windows implementation, or required interoperability with Tomcat/MySQL/Windows scripts. Use PowerShell syntax and its call operator within that boundary.
-- Keep one Git implementation for a task. Repository `.gitattributes` defines cross-platform line endings; do not normalize or bulk-rewrite the working tree merely to change tools.
-- If a registered native tool is missing, perform one narrow lookup and then use the documented fallback. Do not recursively scan drives or silently change proxy, DNS, firewall or package sources.
-- Run normal local harness scripts for status, planning, checks and local tests without requesting additional approval. Platform execution permissions still apply; invoking a harness script does not authorize database, deployment, Git/GitHub, browser-write or other external actions.
-- Review diffs and file contents directly; do not use hashes as a substitute for review. Unless the user explicitly requests hash verification, do not generate baseline hashes for documentation or routine edits or repeatedly hash the full working tree. Preserve contract-required canonical/persisted digests, hashes at documented security trust boundaries, and build/release WAR audits and candidate/active hash checks.
+- Follow the host's tool selection instructions. Where provided, consult `use-local-tool-paths` before choosing tools and reuse verified paths. If a tool is missing, check its documented fallback or make a targeted lookup. Keep network and package source settings intact.
+- In Linux or WSL, run native tools directly in Bash. On a Windows host, follow the registered WSL launcher instructions for Linux commands. Use PowerShell for Windows scripts, administration and Windows-specific builds.
+- Keep one Git implementation throughout a task and let `.gitattributes` handle line endings. Review actual diffs and file contents. Use digests where a contract, security check, artifact audit or the user requires them.
+- Routine local checks can proceed within the task and platform permissions. An unavailable local helper need only affect steps that actually depend on it. For repository checks, use the direct commands in [docs/testing.md](docs/testing.md).
 
 ## Product and security boundaries
 
@@ -68,31 +59,36 @@ Distinguish current behavior from a target design before treating a difference a
 ## Stable contracts
 
 - When retaining an existing database, preserve its applied migration history and use a forward migration; never edit checksums to hide a mismatch. A prototype schema replacement may instead use a new initialization path and an explicitly authorized reset/rebuild. Coordinate its code, manifests, tests and documentation; no fixed historical migration range dictates the future schema design.
-- While a rule release is supported by the current version, its identity, canonical/archive values, algorithms, fields, event/effect types and digests must agree across readers, writers and runtime. Future versions may replace or remove that release and its readers without preserving old saves.
-- Catalogs, runtime models, APIs, canonical/archive projections and tests may evolve cohesively. Reject unsupported old formats clearly; do not silently reinterpret them or add compatibility shims unless the user explicitly requires particular data to survive.
-- SQLite is the supported Web runtime. The separate complete-rule DRAFT state and archive-format gates describe the supported rule boundaries. Change them only with the corresponding supported behavior and verification; do not present a design or partial mechanism as complete runtime support.
+- Keep the identities, canonical/archive values, algorithms, fields, event/effect types and digests of supported rules consistent across readers, writers and runtime. Reject unsupported formats explicitly.
+- SQLite campaigns use the bundled standard combination or accepted custom packages. Develop and verify individual mechanics against their actual callers. The [complete SRD release criteria](docs/rules/srd-5.1-complete.md#6-完成判定) apply to releasing that rule family and enabling its archive format.
 - Preserve `com.dndtool`, Maven coordinates, supported environment-variable contracts and retained rule identities unless a dedicated migration plan explicitly changes them.
 - Keep database credentials, Connector/J secrets, certificates, Tomcat external configuration, logs, backups and real save data outside Git and WAR.
 
 ## Implementation workflow
 
-1. Write or update focused tests for normal behavior, boundaries, malformed frozen data, stale versions/idempotency, transaction failure and forbidden partial writes as applicable.
-2. Make a cohesive production change that satisfies the current goal. Reuse services, repositories and shared boundaries when they still fit; replace obsolete abstractions and their callers together when they do not.
-3. Verify the current supported model and its rejection boundaries. Retain historical compatibility only for an explicit user requirement, not because a release, persisted identifier or test existed before.
-4. Keep Servlet/API parsing, service validation, persistence and module-catalog responsibilities separated.
-5. Test the owner of the changed behavior. Run playable rule packages through the affected author scenarios using the independent Python/JDK runner and a compatible application WAR. Check offline DRAFT catalog content with the independent Python catalog vector. For application mechanisms, parsing, persistence and transactions, run the affected application tests (`mvn '-Dtest=RelatedTest,OtherRelatedTest' test` for JUnit). For mixed changes, run both against the updated application. Extend application coverage to named callers of a changed shared contract. Run the full application suite only on explicit user request. Reuse relevant results at merge, release and deployment. Choose a clean build separately when stale output can affect the artifact. Follow `docs/testing.md` for commands, packaging and result reuse.
-6. When production code or packaged resources change, audit the WAR for byte size, SHA-256, entry count, required assets and forbidden/sensitive files. Review configuration/resource diffs for embedded secrets.
-7. Synchronize affected project documentation in the same change as implementation, design, schema, API, configuration or procedure changes; documentation is part of acceptance, not deferred follow-up work. Update the relevant root entry files and `docs/` authorities, links and adoption boundaries; Agent notes or completion reports do not replace project documentation. Write stable procedures, not changing PIDs, timestamps, personal paths or one-off execution logs.
+Choose checks by what changed. Combine the relevant rows for mixed changes. See [the testing guide](docs/testing.md) for commands and [the mechanism guide](docs/design/v2/mechanism-integration-checklist.md) for worked examples.
+
+| Change | Verification |
+|---|---|
+| Documentation, guidance or templates only | Check accuracy, links and formatting against the relevant sources. |
+| Playable rule content or its observable behavior | Run affected author scenarios with the independent Python/JDK runner and a compatible WAR. Use the updated WAR when the application also changed. |
+| Offline DRAFT catalog content | Run the independent Python catalog vector. |
+| Application behavior | Add or update focused tests and run the affected tests, including callers of changed shared contracts. For JUnit use `mvn '-Dtest=RelatedTest,OtherRelatedTest' test`. |
+| Production code or packaged resources | Audit WAR size, SHA-256, entry count, required assets and forbidden or sensitive files. Review configuration and resource changes for secrets. |
+
+Keep request parsing, service validation, persistence and catalog responsibilities distinct. Cover normal behavior and the relevant failure paths, including invalid frozen data, stale versions, duplicate requests and atomic rollback. Run the full application suite only on explicit user request. Reuse valid results across merge, release and deployment. Choose a clean build when stale output could affect the artifact.
+
+Document changed behavior, design or procedures where readers use them. Update indexes when their links, entry points or scope change. Keep one-off execution results in the change report.
 
 ## Public repository content
 
 - Write public documentation as current contracts and repeatable procedures. Do not preserve migration timelines, dated acceptance claims, local IP addresses, certificate failures, terminal transcripts or machine-specific paths as project guidance.
 - Replace obsolete descriptions rather than append a version-by-version narrative. Keep historical version details only when needed to explain current supported behavior, an explicitly required compatibility boundary or a database transition procedure; use Git history for superseded designs, implementation attempts and change chronology. Keep current behavior and target design explicit without turning project documentation into a changelog. Editing guidance does not authorize external database changes.
 - Keep community entry files at the repository root. Put durable documentation under `docs/`, external configuration examples under `config/` and reusable maintenance tools under `tools/`.
-- Do not move result captures, logs, table dumps, temporary recovery scripts or obsolete planning backups into `legacy`, `archive` or compatibility directories. Extract durable rules first, then delete material with no long-term value.
+- Keep captures, logs, dumps and temporary recovery material out of public documentation. When cleanup is in scope, extract durable instructions and preserve user-owned material.
 - Use conventional root filenames; use lowercase ASCII kebab-case for documentation, scripts, helper SQL and directories; use responsibility-based PascalCase names for Java types. Keep applied Flyway filenames unchanged when retaining their database history.
 - Treat code renames as domain changes: check destination conflicts and atomically update filenames, type names, imports, tests, registrations, reflection strings, configuration and documentation. Do not mechanically remove `Stage` from persisted operation names, digest domains or migration references.
-- GitHub Issues and Milestones are the durable home for unfinished public work. Before deleting an unchecked todo, identify its remaining items and confirm that they are completed, obsolete, deferred by current scope or transferred to GitHub; never claim an external transfer without evidence.
+- Keep outstanding work visible when revising a checklist. Preserve unresolved items or link their existing Issues or Milestones. Create or update GitHub records only when authorized.
 - A normal deletion removes a file only from the current tree, not from reachable Git history. If credentials, private data or other material requiring historical removal is found, stop and request a dedicated incident and history-rewrite plan.
 
 ## Database and deployment
@@ -108,7 +104,7 @@ Distinguish current behavior from a target design before treating a difference a
 
 - Never use reset, checkout, clean or destructive bulk formatting to make a dirty tree look clean.
 - Inspect both staged and unstaged diffs; a file can contain older staged content and newer working-tree edits.
-- Stage only the authorized change. Re-add a previously staged file after editing so the index is not stale.
+- Preserve the user's staged and unstaged split. When staging is requested, stage only the authorized changes. For a file with mixed edits, review and select the relevant hunks.
 - Before reporting staging complete, run `git diff --cached --check`, list staged names and identify pre-existing staged work.
 - Do not commit, amend, push, rebase, create/switch branches, rewrite history or force-push without explicit authorization.
 - Do not stage build outputs, logs, secrets, backups or private captured data.
@@ -126,4 +122,4 @@ Distinguish current behavior from a target design before treating a difference a
 
 ## Completion report
 
-Report the completed behavior and invariant, application checks and module scenarios actually run, WAR audit when applicable, database/deployment actions performed or explicitly not performed, documentation changes, Git staging state and any remaining user decision.
+Lead with the result or review findings. For edits, summarize the affected behavior or guidance, checks actually run, relevant gaps and staging state. Include author scenarios, WAR audit results, database or deployment actions and remaining decisions when relevant. Distinguish work completed locally from any pending external action.
