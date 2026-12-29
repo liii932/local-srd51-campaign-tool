@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$BackupRoot,
     [string]$Python = 'python',
     [string[]]$AdditionalBackupPaths = @(),
+    [ValidateNotNullOrEmpty()][string]$ResetStorageOnUpdate,
     [switch]$CheckOnly,
     [switch]$NoBrowser,
     [switch]$Desktop
@@ -210,7 +211,7 @@ function Assert-DmIdle($Readiness) {
     throw "The currently running DM table did not confirm IDLE. Check $dmUrl or inspect the Tomcat logs."
 }
 
-function Invoke-DmBatch([ValidateSet('startup.bat', 'shutdown.bat')][string]$Batch) {
+function Invoke-DmBatch([ValidateSet('startup.bat', 'shutdown.bat')][string]$Batch, $Launch) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
     $start.Arguments = "/d /v:off /c bin\$Batch <NUL >NUL 2>&1"
@@ -221,6 +222,9 @@ function Invoke-DmBatch([ValidateSet('startup.bat', 'shutdown.bat')][string]$Bat
     $start.Environment['CATALINA_HOME'] = $CatalinaBase
     $start.Environment['JAVA_HOME'] = $JavaHome
     $null = $start.Environment.Remove('JRE_HOME')
+    if ($management) {
+        Set-DmManagedEnvironment $management $start.Environment $Launch
+    }
     $process = [Diagnostics.Process]::Start($start)
     try {
         if (-not $process.WaitForExit(30000) -or $process.ExitCode -ne 0) {
@@ -243,15 +247,21 @@ function Stop-DmForUpdate($Instance) {
         if (-not (Test-DmSameProcess $Instance (Get-DmInstance)) -or -not (Test-DmListeners $Instance)) {
             throw 'Tomcat process or listener identity changed before shutdown.'
         }
+        if ($management) {
+            Assert-DmManagedDeployment $management
+            $runtimeHash = Get-DmFileHash $management.Runtime
+            Assert-DmManagedRuntime $management $Instance
+        }
         Invoke-DmBatch 'shutdown.bat'
         if (-not $process.WaitForExit(30000)) { throw 'Tomcat shutdown timed out. Inspect the Tomcat logs before retrying.' }
     } finally {
         $process.Dispose()
     }
     Assert-DmStopped
+    if ($management) { Clear-DmStoppedRuntime $management $runtimeHash }
 }
 
-function Wait-DmHttp($Instance) {
+function Wait-DmHttp($Instance, $Launch) {
     $deadline = [DateTime]::UtcNow.AddMinutes(5)
     $readiness = $null
     do {
@@ -261,7 +271,14 @@ function Wait-DmHttp($Instance) {
         if ($null -ne $Instance -and -not (Test-DmSameProcess $Instance $current)) {
             throw 'The expected Tomcat process exited or changed. Inspect the latest Tomcat logs.'
         }
-        if ($null -ne $current) { $Instance = $current }
+        if ($null -ne $current) {
+            if ($Launch) {
+                Complete-DmManagedLaunch $management $Launch $current
+                $Launch = $null
+            }
+            Assert-DmManagedRuntime $management $current
+            $Instance = $current
+        }
         if (Test-DmListeners $Instance $listeners) {
             $readiness = Get-DmReadiness
             if ($null -ne $readiness -and ($readiness.Usable -or $readiness.RecoveryRequired)) {
@@ -296,6 +313,7 @@ try {
     # The ports are shared across Windows sessions, including different Catalina bases.
     $operationLock = [Threading.Mutex]::new($false, 'Global\DndTool-DmLauncher-8005-8080-8443')
     $lockHeld = $false
+    $management = $null
     try {
         try {
             $lockHeld = $operationLock.WaitOne(0)
@@ -313,19 +331,33 @@ try {
         }
         $playerAddress = Read-DmNetworkConfiguration
         $storageRoot = Get-DmStorageRoot
-        $candidateWar = Get-DmCandidateWar -ProjectRoot $projectRoot
+        $candidateWar = Get-DmLocalDeploymentPath (Get-DmCandidateWar -ProjectRoot $projectRoot)
         if (-not $CheckOnly) { Write-Host "本次启动使用 $candidateWar" }
+        $management = Open-DmManagement -CatalinaBase $CatalinaBase -JavaHome $JavaHome -StorageRoot $storageRoot `
+            -BackupRoot $BackupRoot -CandidateWar $candidateWar -AdditionalBackupPaths $AdditionalBackupPaths
+        if ($management -and $playerAddress) { throw 'The managed DM_ONLY installation cannot use a player connector.' }
         $activeWar = Get-DmLocalDeploymentPath (Join-Path $CatalinaBase 'webapps\ROOT.war')
         $candidateHash = (Get-FileHash -LiteralPath $candidateWar -Algorithm SHA256).Hash
         $activeHash = if (Test-Path -LiteralPath $activeWar -PathType Leaf) {
             (Get-FileHash -LiteralPath $activeWar -Algorithm SHA256).Hash
         }
         $updateRequired = $candidateHash -ne $activeHash
+        if ($CheckOnly -or $updateRequired) {
+            $deploymentPaths = Resolve-DmDeploymentPaths -CandidateWar $candidateWar -CatalinaBase $CatalinaBase `
+                -StorageRoot $storageRoot -BackupRoot $BackupRoot -AdditionalBackupPaths $AdditionalBackupPaths
+        }
+        $resetStorage = Test-DmStorageReset $storageRoot $ResetStorageOnUpdate $BackupRoot $candidateHash $activeHash
+        if ($resetStorage) {
+            Assert-DmDisjointDeploymentPaths @($storageRoot, $projectRoot, $CatalinaBase, $JavaHome)
+            Assert-DmStorageUpdate $storageRoot $true
+        }
         $listeners = @(Get-DmListeners)
         $instance = Get-DmInstance
+        Assert-DmManagedRuntime $management $instance
         $bindingsReady = Test-DmListeners $instance $listeners
         $readiness = if ($bindingsReady) { Get-DmReadiness }
-        if ($playerAddress -and -not (Test-DmPlayerAddressAvailable)) {
+        $addressAvailable = Test-DmPlayerAddressAvailable
+        if ($playerAddress -and -not $addressAvailable) {
             Write-Warning "当前网卡没有已配置的玩家地址 $playerAddress。DM 可使用本机工作台，玩家暂时无法通过 HTTPS 加入。"
         }
         if ($CheckOnly) {
@@ -334,18 +366,31 @@ try {
                 CandidateSha256 = $candidateHash
                 ActiveSha256 = $activeHash
                 UpdateRequired = $updateRequired
+                Managed = $null -ne $management
+                PinnedWar = if ($management) { $management.Config.candidateWar }
+                PinnedSha256 = if ($management) { $management.Config.warSha256 }
+                RuntimeRecorded = $null -ne $management -and $null -ne $instance
                 StorageRoot = $storageRoot
+                ResetStorageOnUpdate = [bool]$ResetStorageOnUpdate
+                WillResetStorage = $resetStorage
+                HasRunEntries = Test-DmRunEntries $storageRoot
                 ProcessId = if ($null -ne $instance) { $instance.ProcessId }
                 ListenersReady = $bindingsReady
                 Readiness = $readiness
                 PlayerAddress = $playerAddress
-                PlayerAddressAvailable = Test-DmPlayerAddressAvailable
+                PlayerAddressAvailable = $addressAvailable
+                PlayerListenerReady = $addressAvailable -and $bindingsReady -and
+                    @($listeners | Where-Object LocalPort -eq 8443).Count -eq 1
             }
             return
         }
 
         if ($updateRequired) {
             if ($null -ne $instance) { Assert-DmIdle $readiness }
+            Assert-DmStorageUpdate $storageRoot $resetStorage
+            if ($resetStorage) {
+                Write-Warning "检测到新包。备份完成后将清空战役根 $storageRoot，包括运行、保存文件和自定义规则库。"
+            }
             Write-Host '项目 WAR 已变化，正在审计候选文件。'
             $auditedHash = Test-DmCandidateWar -ProjectRoot $projectRoot -CandidateWar $candidateWar -Python $Python -JavaHome $JavaHome
             if ($auditedHash -ne $candidateHash) {
@@ -354,28 +399,43 @@ try {
             if ($null -ne $instance) { Stop-DmForUpdate $instance }
             $instance = $null
             Assert-DmStopped
-            Install-DmWar -CandidateWar $candidateWar -ExpectedHash $auditedHash -CatalinaBase $CatalinaBase `
-                -StorageRoot $storageRoot -BackupRoot $BackupRoot -AssertStopped { Assert-DmStopped } `
-                -AdditionalBackupPaths $AdditionalBackupPaths
+            Install-DmWar @deploymentPaths -ExpectedHash $auditedHash -AssertStopped { Assert-DmStopped } `
+                -ResetStorageOnUpdate $ResetStorageOnUpdate -Management $management
+        } else {
+            Write-Host '已安装相同的 WAR，保留本次战役和存档。'
         }
+        $launch = $null
         if ($null -eq $instance) {
             Assert-DmStopped
             if ((Get-FileHash -LiteralPath $activeWar -Algorithm SHA256).Hash -ne $candidateHash) {
                 throw 'The installed ROOT.war does not match the selected candidate. Inspect the deployment before starting Tomcat.'
             }
             Write-Host '正在启动 Tomcat，工作台就绪后即可使用。'
-            Invoke-DmBatch 'startup.bat'
+            if ($management) { $launch = New-DmManagedLaunch $management }
+            Invoke-DmBatch 'startup.bat' $launch
         }
-        $readiness = Wait-DmHttp $instance
+        $readiness = Wait-DmHttp $instance $launch
+        if ($management) {
+            Assert-DmManagedDeployment $management
+            $running = Get-DmInstance
+            if ($null -eq $running) { throw 'Managed Tomcat exited after readiness.' }
+            Assert-DmManagedRuntime $management $running
+        }
+        if ((Get-FileHash -LiteralPath $activeWar -Algorithm SHA256).Hash -ne $candidateHash) {
+            throw '启动后 ROOT.war 与候选包不一致，请核对部署记录。'
+        }
         if ($readiness.RecoveryRequired) { Write-Warning '上次战役需要恢复，请在 DM 工作台处理。' }
         if (-not $NoBrowser) { Start-Process $dmUrl }
-        Write-Host "DM 工作台已就绪 $dmUrl ($($readiness.State))"
+        Write-Host "DM 工作台 $dmUrl ($($readiness.State)) · WAR $($candidateHash.Substring(0,12))"
+        if (-not $playerAddress) { Write-Host '玩家入口未配置。' }
+        elseif (Test-DmPlayerAddressAvailable) { Write-Host "请用玩家设备验证 HTTPS $($playerAddress):8443 的证书和邀请。" }
     } finally {
+        if ($management) { $management.Lock.Dispose() }
         if ($lockHeld) { $operationLock.ReleaseMutex() }
         $operationLock.Dispose()
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
-    if ($Desktop) { $null = Read-Host '按回车关闭窗口' }
+    if ($Desktop -and -not $CheckOnly) { $null = Read-Host '按回车关闭窗口' }
     exit 1
 }

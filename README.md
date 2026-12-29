@@ -177,7 +177,7 @@ python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-s
 
 在外部 Tomcat 中将发行 WAR 部署为 `ROOT.war`。WAR 自带 SQLite JDBC，启动无需配置 JNDI 或 MySQL。
 私有存储根、可回滚替换与验收见[部署指南](./docs/deployment.md)。
-在 Windows 上，DM 可从桌面启动已配置的 Tomcat，并在打开工作台前自动部署当前项目 WAR。[桌面启动器](./docs/deployment.md#windows-dm-launcher)
+在 Windows 上，DM 可用[桌面启动器](./docs/deployment.md#windows-dm-launcher)部署当前构建的 WAR 并打开工作台。实机验收可给快捷方式指定换包时清空的战役根。启用后，每次 WAR 内容改变都会先完整备份，再启用空白根。重复启动相同 WAR 会保留进度。
 
 当前应用、默认构建与测试只需要 SQLite。本机规则库保管已接受原包，历史 MySQL 库、账号、迁移账本和工具按匹配版本单独保管。[数据库合同](./docs/database.md#迁移合同) · [候选验收](./docs/testing.md#mysql-free-acceptance)
 
