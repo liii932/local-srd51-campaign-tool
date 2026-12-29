@@ -109,7 +109,11 @@ public final class BundledCampaignRules {
         try {
             var artifacts = slots.stream().map(slot -> Delivered.candidate(slot).requiredArtifact()).toList();
             var projection = ProductionSchema2Projection.compose(artifacts);
-            CampaignRuleSupport.validate(projection);
+            // Check the stored form once, including its chains, binding and runtime support.
+            // A reader can share it only if the entire typed material is identical.
+            var material = CampaignDomainData.Material.of(projection);
+            material.restore();
+            CampaignDomainCodec.rememberVerifiedRules(material);
             return new Bundle(artifacts, projection, null);
         } catch (RuntimeException failure) {
             return new Bundle(List.of(), null, failure);

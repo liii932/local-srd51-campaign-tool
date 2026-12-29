@@ -4,6 +4,7 @@ import com.google.gson.*;
 import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Function;
 import static com.dndtool.service.storage.CampaignData.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -60,6 +61,58 @@ class CampaignCodecTest {
         assertThrows(StorageException.class, () -> fragments.encode(many));
     }
 
+    @Test void frozenRulesRequireAllRowsAndNeverShareWritableBytes() {
+        var original = CampaignLifecycleFixture.snapshot().domains().material();
+        byte[] expected = CampaignJson.canonical(CampaignDomainCodec.toJson(original));
+        byte[] exposed = CampaignDomainCodec.encode(original);
+        assertArrayEquals(expected, exposed);
+        Arrays.fill(exposed, (byte) 0);
+        var same = CampaignDomainCodec.decode(expected, CampaignDomainData.Material.class);
+        assertArrayEquals(expected, CampaignDomainCodec.encode(same));
+        var incomplete = new CampaignDomainData.Material(original.interpretation(), original.binding(),
+                original.rules().subList(1, original.rules().size()), original.entries(), original.chains());
+        var changed = CampaignDomainCodec.encode(incomplete);
+        assertFalse(Arrays.equals(expected, changed));
+        assertNull(CampaignDomainCodec.verifiedRules());
+        assertArrayEquals(CampaignJson.canonical(CampaignDomainCodec.toJson(incomplete)), changed);
+        assertThrows(StorageException.class, incomplete::restore);
+        assertArrayEquals(expected, CampaignDomainCodec.encode(original));
+    }
+
+    @Test void frozenSubtreesAndDigestBindingShareTheWholeDocumentBudget() {
+        var row = new JsonArray();
+        for (int i = 0; i < 999; i++) row.add(false);
+        var frozen = new CampaignJson.Frozen(row);
+        row.add(true);
+        assertEquals(1000, frozen.nodesAt(31));
+        assertThrows(StorageException.class, () -> frozen.nodesAt(32));
+        var fragments = new CampaignJson.Fragments();
+        var root = new JsonObject();
+        var rows = new JsonArray();
+        root.add("a", rows);
+        for (int i = 0; i < 999; i++) rows.add(fragments.reference(frozen));
+        for (int i = 0; i < 996; i++) rows.add(false);
+        // 999,998 nodes before the binding, then one object and one digest.
+        Function<String, JsonObject> wrap = hash -> {
+            var binding = new JsonObject();
+            binding.addProperty("digest", hash);
+            return binding;
+        };
+        assertTrue(fragments.encodeWithDigest(root, "TEST", "b", wrap).length > 0);
+        assertThrows(IllegalArgumentException.class, () -> fragments.encodeWithDigest(root, "TEST", "a", wrap));
+        rows.add(false);
+        assertThrows(StorageException.class, () -> fragments.encodeWithDigest(root, "TEST", "b", wrap));
+        var nested = new JsonArray();
+        nested.add(fragments.reference(frozen));
+        for (int i = 0; i < 31; i++) {
+            var outer = new JsonArray();
+            outer.add(nested);
+            nested = outer;
+        }
+        var tooDeep = nested;
+        assertThrows(StorageException.class, () -> fragments.encode(tooDeep));
+    }
+
     @Test void canonicalPortableProjectionHasAnIndependentKnownFieldVectorAndRoundTripsAllFacts() {
         byte[] bytes = CampaignLifecycleFixture.fileBytes();
         assertEquals(new Document(CampaignLifecycleFixture.FILE, CampaignLifecycleFixture.snapshot()), codec.decode(bytes));
@@ -67,6 +120,95 @@ class CampaignCodecTest {
         assertEquals(Set.of("applicationModel", "campaign", "domains", "fileKey", "fileKind", "formatVersion", "integrity"), o.keySet());
         assertEquals("RULE_BOUND_CAMPAIGN", o.get("fileKind").getAsString());
         assertEquals("{\"a\":\"测试\",\"b\":\"quote\\\"slash\\\\\"}", new String(CampaignJson.canonical(JsonParser.parseString("{\"b\":\"quote\\\"slash\\\\\",\"a\":\"测试\"}")), StandardCharsets.UTF_8));
+    }
+
+    @Test void verifiedRuleBytesNeverStandInForTheEnvelopeTailOrChangedRows() {
+        byte[] source = CampaignLifecycleFixture.fileBytes();
+        Document checked = codec.decode(source);
+        var rules = CampaignDomainCodec.verifiedRules();
+        assertNotNull(rules);
+        assertEquals(checked.snapshot().domains().material(), rules.material());
+        assertEquals(checked, new CampaignCodec().decode(source));
+
+        String canonical = new String(source, StandardCharsets.UTF_8);
+        // A different layout is still a valid portable file and takes the strict full-reader path.
+        String spaced = canonical.replace("\"domains\":{", "\"domains\" : { ");
+        assertNotEquals(canonical, spaced);
+        assertEquals(checked, codec.decode(spaced.getBytes(StandardCharsets.UTF_8)));
+        String spacedTail = canonical.replace("\"resultDigest\":", " \"resultDigest\" : ");
+        assertNotEquals(canonical, spacedTail);
+        assertEquals(checked, codec.decode(spacedTail.getBytes(StandardCharsets.UTF_8)));
+        String twice = canonical.replace("\"resultDigest\":", "\"material\":{},\"resultDigest\":");
+        assertNotEquals(canonical, twice);
+        assertThrows(StorageException.class, () -> codec.decode(twice.getBytes(StandardCharsets.UTF_8)));
+        var forged = CampaignJson.read(source);
+        forged.addProperty("fileKey", UUID.randomUUID().toString());
+        assertThrows(StorageException.class, () -> codec.decode(CampaignJson.canonical(forged)));
+        var domains = forged.getAsJsonObject("domains");
+        domains.getAsJsonObject("material").getAsJsonArray("chains").remove(0);
+        resign(forged);
+        assertThrows(StorageException.class, () -> codec.decode(CampaignJson.canonical(forged)));
+        assertEquals(checked, codec.decode(source));
+        Arrays.fill(source, (byte) 0);
+        assertArrayEquals(CampaignLifecycleFixture.fileBytes(), codec.encode(checked));
+    }
+
+    @Test void matchingFrozenObjectFeedsTheExactCanonicalBytesToTheFileDigest() {
+        var rules = new JsonObject();
+        rules.addProperty("text", "雪 🧭 \"a\" \\");
+        var frozen = new CampaignJson.Frozen(rules);
+        var prefix = "{\"a\":".getBytes(StandardCharsets.UTF_8);
+        var original = new JsonObject();
+        original.add("a", rules);
+        original.addProperty("末", "保留后缀");
+        byte[] full = CampaignJson.canonical(original);
+        var compact = frozen.readMatchingObject(full, prefix, 1);
+        assertTrue(compact.getAsJsonObject("a").isEmpty());
+        assertEquals(CampaignJson.digest(CampaignCodec.FILE_DIGEST_DOMAIN, full),
+                frozen.digestWithObject(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(compact), prefix));
+        compact.addProperty("A", "new leading field");
+        assertThrows(StorageException.class, () ->
+                frozen.digestWithObject(CampaignCodec.FILE_DIGEST_DOMAIN, CampaignJson.canonical(compact), prefix));
+        full[prefix.length] = ' ';
+        assertNull(frozen.readMatchingObject(full, prefix, 1));
+    }
+
+    @Test void matchedRuleObjectsCountTheirFullSizeDepthAndNodesIncludingTheSuffix() {
+        var values = new JsonArray();
+        for (int i = 0; i < 999; i++) values.add(false);
+        var many = new JsonArray();
+        for (int i = 0; i < 999; i++) many.add(values);
+        var object = new JsonObject();
+        object.add("a", many);
+        var frozen = new CampaignJson.Frozen(object);
+        byte[] prefix = "{\"domains\":{\"material\":".getBytes(StandardCharsets.UTF_8);
+        String start = new String(prefix, StandardCharsets.UTF_8) + new String(frozen.bytes(), StandardCharsets.UTF_8);
+        assertNotNull(frozen.readMatchingObject((start + "}}").getBytes(StandardCharsets.UTF_8), prefix, 2));
+        String full = start + "},\"integrity\":[" + "0,".repeat(995) + "0]}";
+        assertThrows(StorageException.class, () -> frozen.readMatchingObject(full.getBytes(StandardCharsets.UTF_8), prefix, 2));
+        assertThrows(StorageException.class, () -> frozen.readMatchingObject((start + "}}").getBytes(StandardCharsets.UTF_8), prefix, 31));
+        assertThrows(StorageException.class, () -> frozen.readMatchingObject(new byte[CampaignJson.MAX_BYTES + 1], prefix, 2));
+    }
+
+    @Test void eachFileKeyAndChangedTailProduceIndependentCanonicalBytes() {
+        var original = CampaignLifecycleFixture.snapshot();
+        var extended = CampaignVerifiedPrefixTest.note(original, "雪地 🧭 \"记号\" \\");
+        for (var snapshot : List.of(original, original, extended, original)) {
+            var key = UUID.randomUUID().toString();
+            var document = new Document(key, snapshot);
+            byte[] actual = codec.encode(document);
+            var parsed = CampaignJson.read(actual);
+            assertEquals(key, parsed.get("fileKey").getAsString());
+            assertEquals(CampaignDomainCodec.toJson(snapshot.domains().material()),
+                    parsed.getAsJsonObject("domains").get("material"));
+            resign(parsed);
+            assertArrayEquals(CampaignJson.canonical(parsed), actual);
+            assertEquals(document, new CampaignCodec().decode(actual));
+            assertEquals(actual.length, codec.validateFileBudget(snapshot));
+            assertEquals(CampaignJson.countNodes(parsed, 0), codec.capacity(snapshot).fileNodes().used());
+            Arrays.fill(actual, (byte) 0);
+            assertArrayEquals(CampaignJson.canonical(parsed), codec.encode(document));
+        }
     }
 
     @Test void reopenedRevisionsRemainDistinctAndResignedRevisionGapsAreRejected() {
@@ -133,6 +275,26 @@ class CampaignCodecTest {
         long overBudget = CampaignJson.canonicalSize(new JsonPrimitive(text + "😀"));
         assertEquals(CampaignJson.MAX_BYTES + 4L, overBudget);
         assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> CampaignJson.requireByteBudget(overBudget)).code());
+        var unsigned = new JsonObject();
+        unsigned.addProperty("a", "x".repeat(CampaignJson.MAX_BYTES - 8));
+        assertEquals(CampaignJson.MAX_BYTES, CampaignJson.canonicalSize(unsigned));
+        assertThrows(StorageException.class, () -> new CampaignJson.Fragments()
+                .encodeWithDigest(unsigned, "TEST", "b", hash -> new JsonObject()));
+    }
+
+    @Test void largeDocumentsRequireValidUtf8AcrossChunksAndThroughTheEnd() {
+        String label = "a".repeat(8185) + "🧭 汉字".repeat(80);
+        String json = "{\"a\":\"" + label + "\"}";
+        byte[] valid = json.getBytes(StandardCharsets.UTF_8);
+        assertEquals(label, CampaignJson.read(valid).get("a").getAsString());
+        byte[] damaged = valid.clone();
+        damaged[8192] = (byte) 0xff;
+        byte[] trailing = Arrays.copyOf(valid, valid.length + 1);
+        trailing[valid.length] = (byte) 0xc3;
+        for (byte[] invalid : List.of(damaged, trailing, ("\ufeff" + json).getBytes(StandardCharsets.UTF_8),
+                (json + "{}").getBytes(StandardCharsets.UTF_8))) {
+            assertEquals("INVALID_FILE", assertThrows(StorageException.class, () -> CampaignJson.read(invalid)).code());
+        }
     }
 
     @Test void strictReaderRejectsInvalidUtf8BomDuplicateKeysTrailingContentUnknownFieldsAndLoneSurrogates() {

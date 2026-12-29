@@ -72,7 +72,39 @@ public final class CampaignDomainCodec {
         }
     }
 
-    public static byte[] encode(Object value) { return CampaignJson.canonical(toJson(value)); }
+    // Only the typed writer populates this single entry. A binding or a digest alone is not a key.
+    private static final int MAX_CACHED_RULE_BYTES = 4 * 1024 * 1024;
+    record FrozenRules(CampaignDomainData.Material material, CampaignJson.Frozen json, boolean verified) { }
+    private static volatile FrozenRules lastRules;
+
+    static CampaignJson.Frozen cachedRules(CampaignDomainData.Material material) {
+        var retained = lastRules;
+        return retained != null && retained.material().equals(material) ? retained.json() : null;
+    }
+
+    static CampaignJson.Frozen frozenRules(CampaignDomainData.Material material) {
+        var cached = cachedRules(material);
+        if (cached != null) return cached;
+        var json = new CampaignJson.Frozen(toJson(material));
+        if (json.byteSize() <= MAX_CACHED_RULE_BYTES) lastRules = new FrozenRules(material, json, false);
+        return json;
+    }
+
+    /** Encoding a caller-supplied record alone cannot authorize a typed read. */
+    static void rememberVerifiedRules(CampaignDomainData.Material material) {
+        var json = frozenRules(material);
+        if (json.byteSize() <= MAX_CACHED_RULE_BYTES) lastRules = new FrozenRules(material, json, true);
+    }
+
+    static FrozenRules verifiedRules() {
+        var cached = lastRules;
+        return cached != null && cached.verified() ? cached : null;
+    }
+
+    public static byte[] encode(Object value) {
+        if (value instanceof CampaignDomainData.Material material) return frozenRules(material).bytes();
+        return CampaignJson.canonical(toJson(value));
+    }
     public static String text(Object value) { return new String(encode(value), StandardCharsets.UTF_8); }
     public static <T> T decode(byte[] bytes, Class<T> expected) { return fromJson(CampaignJson.read(bytes), expected); }
     public static <T> T fromJson(JsonElement json, Class<T> expected) {
@@ -89,7 +121,7 @@ public final class CampaignDomainCodec {
         return toJson(value, null);
     }
 
-    /** The byte-budget check can omit subtrees whose exact canonical size is measured separately. */
+    /** File writers can supply a previously encoded subtree or account for its exact size separately. */
     static JsonElement toJson(Object value, Function<Object, JsonElement> substitute) {
         if (value == null) return JsonNull.INSTANCE;
         if (substitute != null) {

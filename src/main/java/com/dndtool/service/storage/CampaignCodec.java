@@ -7,6 +7,8 @@ import com.dndtool.service.storage.CampaignDomainData.Volume;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import static com.dndtool.service.storage.CampaignData.*;
@@ -33,9 +35,12 @@ public final class CampaignCodec {
         uuid(document.fileKey());
         var proof = new CampaignResultProof();
         var snapshot = CampaignDomainValidation.validate(document.snapshot(), null, new CampaignDomainCommands(), proof, previous);
-        JsonObject root = unsigned(snapshot, document.fileKey(), CampaignDomainCodec.toJson(archive(snapshot, proof)));
-        root.add("integrity", integrity(digest(FILE_DIGEST_DOMAIN, canonical(root))));
-        byte[] bytes = canonical(root);
+        var fragments = new Fragments();
+        var domains = CampaignDomainCodec.toJson(archive(snapshot, proof), value ->
+                value instanceof CampaignDomainData.Material material
+                        ? fragments.reference(CampaignDomainCodec.frozenRules(material)) : null);
+        JsonObject root = unsigned(snapshot, document.fileKey(), domains);
+        byte[] bytes = fragments.encodeWithDigest(root, FILE_DIGEST_DOMAIN, "integrity", CampaignCodec::integrity);
         previous = proof;
         return bytes;
     }
@@ -165,6 +170,10 @@ public final class CampaignCodec {
             if (!(value instanceof CampaignDomainData.Material || value instanceof CampaignDomainData.Root
                     || value instanceof Volume)) return null;
             Size size = cached.get(value);
+            if (size == null && value instanceof CampaignDomainData.Material material) {
+                var rules = CampaignDomainCodec.cachedRules(material);
+                if (rules != null) size = new Size(rules.byteSize(), rules.nodesAt(2));
+            }
             if (size == null) {
                 var document = CampaignDomainCodec.toJson(value);
                 size = new Size(canonicalSize(document), countNodes(document, value instanceof CampaignDomainData.Material ? 2 : 3));
@@ -187,8 +196,39 @@ public final class CampaignCodec {
         return decode(bytes, null);
     }
 
-    synchronized Document decode(byte[] bytes, Snapshot verifiedBase) {
-        JsonObject root = read(bytes);
+    /** The header is merely a guess at the byte offset. Rebuild it with the canonical writer
+     * so neither a nested lookalike nor a string containing a field name can select the subtree. */
+    private static byte[] materialPrefix(byte[] bytes, CampaignDomainCodec.FrozenRules rules) {
+        if (rules == null || bytes.length < rules.json().byteSize()) return null;
+        JsonObject campaign;
+        try {
+            campaign = peekObject(Arrays.copyOf(bytes, Math.min(1024, bytes.length)), "campaign");
+        } catch (IOException | IllegalArgumentException | IllegalStateException | StorageException unavailable) {
+            return null;
+        }
+        JsonObject header = new JsonObject(), domains = new JsonObject();
+        header.addProperty("applicationModel", APPLICATION_MODEL);
+        header.add("campaign", campaign);
+        header.add("domains", domains);
+        domains.add("material", JsonNull.INSTANCE);
+        byte[] encoded = canonical(header);
+        return Arrays.copyOf(encoded, encoded.length - "null}}".length());
+    }
+
+    Document decode(byte[] bytes, Snapshot verifiedBase) {
+        return decode(bytes, verifiedBase, new CampaignDomainCommands());
+    }
+
+    synchronized Document decode(byte[] bytes, Snapshot verifiedBase, CampaignDomainCommands commands) {
+        var rules = CampaignDomainCodec.verifiedRules();
+        var prefix = materialPrefix(bytes, rules);
+        var root = prefix == null ? null : rules.json().readMatchingObject(bytes, prefix, 2);
+        var bindings = new IdentityHashMap<JsonElement, Object>();
+        if (root == null) {
+            root = read(bytes);
+        } else {
+            bindings.put(object(object(root, "domains"), "material"), rules.material());
+        }
         fields(root, "applicationModel", "campaign", "domains", "fileKey", "fileKind", "formatVersion", "integrity");
         if (!string(root, "fileKind").equals("RULE_BOUND_CAMPAIGN")
                 || !string(root, "applicationModel").equals(APPLICATION_MODEL)) throw bad("Unsupported campaign model");
@@ -199,15 +239,19 @@ public final class CampaignCodec {
         String expected = string(integrity, "digest");
         if (!string(integrity, "algorithm").equals("SHA-256") || !expected.matches("[0-9a-f]{64}")) throw bad("Unsupported integrity binding");
         root.remove("integrity");
-        if (!digest(FILE_DIGEST_DOMAIN, canonical(root)).equals(expected)) throw bad("Campaign integrity digest differs");
+        byte[] unsigned = canonical(root);
+        String actual = bindings.isEmpty() ? digest(FILE_DIGEST_DOMAIN, unsigned)
+                : rules.json().digestWithObject(FILE_DIGEST_DOMAIN, unsigned, prefix);
+        if (!actual.equals(expected)) throw bad("Campaign integrity digest differs");
         JsonObject campaign = object(root, "campaign"); fields(campaign, "campaignKey", "eventTail", "name");
         try {
-            var archive = CampaignDomainCodec.fromJson(object(root, "domains"), Archive.class);
+            var archive = CampaignDomainCodec.fromJson(object(root, "domains"), Archive.class, bindings);
             long count = archive.roots().size() + (archive.volumes().isEmpty() ? 0L : archive.volumes().getLast().last());
             if (integer(campaign, "eventTail") != count) throw bad("Event tail differs from complete domain history");
             var proof = new CampaignResultProof();
             var snapshot = CampaignDomainValidation.restore(string(campaign, "campaignKey"), string(campaign, "name"),
-                    archive, verifiedBase, proof, previous);
+                    archive, verifiedBase, proof, previous, commands);
+            if (bindings.isEmpty()) CampaignDomainCodec.rememberVerifiedRules(snapshot.domains().material());
             previous = proof;
             return new Document(key, snapshot);
         } catch (StorageException invalid) {
