@@ -1,30 +1,21 @@
-## Scope
+## Change
 
-- Describe the bounded change.
+Describe the problem and the result. For a design proposal, explain the choice and what remains to implement.
 
-## Preserved contracts
+## Review focus
 
-- Describe any effect on SQLite campaign rule bindings, supported save formats, or the separate complete-SRD DRAFT release gate.
-- For changes affecting historical data custody, identify the matching release, original artifacts and required read access.
-- The single-DM entry remains loopback-only; optional player HTTPS access follows the documented security boundary.
-- No secrets, private campaign data, backups, logs or build outputs are included.
+Point out affected callers, rule bindings, stored data or access boundaries where relevant. Link the updated guidance.
 
-## Verification observed
+## Verification
 
-List the checks covering this change and their observed results.
+List the checks you ran and their results. Mention any important gap. Choose the checks that fit the change.
 
-- Application changes — affected tests or build checks.
-- Playable rule packages — author scenarios, candidate packages and application WAR used.
-- Offline DRAFT language/tool catalog — independent catalog vector result.
-- Production code or packaged resources — candidate WAR audit.
-- Documentation or templates — content, links and formatting.
+- Documentation or templates — accuracy, links and formatting.
+- Application — focused tests and affected callers.
+- Playable packages — author scenarios, packages and WAR used.
+- Offline DRAFT catalog — independent catalog vector.
+- Production code or packaged resources — WAR audit.
 
-## Database, deployment and external actions
+## Operations
 
-- [ ] No database DDL/DML/migrations/grants were executed.
-- [ ] No Tomcat deployment or browser business writes were performed.
-- List authorized Issue/PR/merge actions separately; identify any repository-setting or release changes.
-
-## Notes for reviewers
-
-- Add reviewer notes or write "None".
+State whether the change involved a database operation, deployment or browser write. For any external changes, identify the authorized target and outcome. Keep credentials and private campaign data out of the report.

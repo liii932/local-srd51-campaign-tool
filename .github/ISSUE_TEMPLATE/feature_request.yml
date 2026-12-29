@@ -1,12 +1,12 @@
 name: Feature request
-description: Propose a bounded change aligned with the documented campaign-tool scope.
+description: Suggest a change to the campaign tool, its rules or its documentation.
 title: "Feature: "
 labels: ["enhancement", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Describe how the proposal fits the current product and security boundaries, including the loopback-only DM entry and optional player HTTPS access. Identify any scope that needs separate design. Do not include private campaign content or proprietary third-party rules text.
+        Tell us what you want to do at the table or while developing the tool. Use made-up examples and leave out private campaign data and proprietary rules text.
   - type: textarea
     id: problem
     attributes:
@@ -18,7 +18,7 @@ body:
     id: proposal
     attributes:
       label: Proposed behavior
-      description: Describe the smallest observable behavior change.
+      description: What should the user be able to do, and what result should they see?
     validations:
       required: true
   - type: dropdown
@@ -26,22 +26,24 @@ body:
     attributes:
       label: Scope area
       options:
-        - Released v1 behavior
-        - SQLite campaign runtime and player participation
-        - Draft SRD 5.1 character rules
+        - DM workbench and campaign packs
+        - Player participation
+        - Campaign storage and recovery
+        - Characters and progression
+        - Rule packages and authoring
         - Combat/conditions
         - Spells
         - Equipment/adventure
         - Monsters/magic items
         - Documentation/tooling
-        - Out of current product scope
+        - Other
     validations:
       required: true
   - type: textarea
     id: contracts
     attributes:
-      label: Contracts and boundaries to preserve
-      description: Mention supported rule identities, migration history, file formats, DM/player access boundaries, or other invariants that matter.
+      label: Constraints (optional)
+      description: Are there existing workflows, save files or access rules this change needs to preserve?
   - type: textarea
     id: alternatives
     attributes:
