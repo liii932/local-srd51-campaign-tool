@@ -17,6 +17,7 @@ const arena = {id: 'arena', nodeId: world.id, name: '规则竞技场', resolutio
 const field = {id: 'field', nodeId: world.id, name: '裁定场地', resolution: 'DM', mode: 'COMBAT', width: 201, height: 201};
 const empty = {id: 'empty', nodeId: world.id, name: '空场景', resolution: 'DM', mode: 'EXPLORATION', width: 1, height: 1};
 const character = {id: 'hero', name: '战士', kind: 'PC', active: true, level: 1, hitPoints: 10, maximumHitPoints: 10,
+  history: {events: []},
   state: {proficiencyBonus: 2, classes: [], knownCantrips: [], resources: [], equipment: [], proficiencies: [],
     health: {dead: false}, rest: {active: null}}};
 const manual = {id: 'manual', name: '<自由卡>', kind: 'NPC', active: true};
@@ -24,6 +25,7 @@ const monsterRule = {moduleKey: 'test', ruleType: 'adventure.monster', ruleKey: 
 const environment = {moduleKey: 'test', ruleType: 'adventure.environment', ruleKey: 'environment.antimagic'};
 
 const projection = {
+  creationNumbers: {wolf: 1, 'other-wolf': 2}, latestChecks: {}, eventTail: 2,
   characters: [character], manual: {characters: [{current: manual}]},
   nodes: [{id: world.id, name: '世界节点', adjacent: []}], items: [],
   roots: [
@@ -41,7 +43,7 @@ const projection = {
     clocks: [world, ...[arena, field, empty].map(scene => sceneRef(scene.id))].map(space => ({space, second: 0}))
   },
   rules: {catalog: [{moduleKey: environment.moduleKey, type: environment.ruleType, key: environment.ruleKey, name: '抗魔区域'}]},
-  combats: [{events: [], current: {
+  combats: [{events: [], withdrawals: [], current: {
     combatId: arena.id, status: 'ACTIVE', round: 1, activeOrdinal: 0,
     initiative: [character.id, 'wolf'].map((characterId, i) => ({characterId, rollSource: characterId, d20: 18 - i,
       dexterityModifier: 0, total: 18 - i})),
@@ -113,6 +115,7 @@ async function run() {
           nextStateReadBarrier = null;
           if (barrier) await barrier;
           return route.fulfill({json: {
+            status: 'OK',
             storage: {state: active ? 'ACTIVE' : 'IDLE', runId: active ? 'run' : null,
               epoch: '1', residualRunIds: [], saveFiles: []},
             campaign: active ? {campaignId: 'campaign', name: '地图夹具', revision: 0, history: [], domain: projection} : null,
@@ -145,6 +148,11 @@ async function run() {
     const fieldOf = name => actionForm.locator(`[name="${name}"]`);
     const draft = () => actionForm.evaluate(form => Object.fromEntries(
       ['combatId', 'actorId', 'kind', 'x', 'y', 'path', 'dragPath'].map(name => [name, form.elements[name].value])));
+    const assertEmptyMove = async () => {
+      const {x, y, path, dragPath} = await draft();
+      assert.deepEqual({x, y, path, dragPath}, {x: '', y: '', path: '', dragPath: ''});
+      assert.ok(await page.locator('#cancel-map-move').isHidden());
+    };
     const cellPoint = (x, y) => canvasPoint(canvas, arena, x + .5, y + .5);
     const clickGrid = async (x, y) => {
       const point = await cellPoint(x, y);
@@ -409,6 +417,7 @@ async function run() {
     projection.positions[1].grid = {x: 5, y: 4};
     projection.combats[0].current.combatants[1].position = projection.positions[1].grid;
     await refresh(sceneRef(arena.id), /当前回合 狼/);
+    await assertEmptyMove();
     assert.match(await combatControls.innerText(), /当前行动者 狼/);
     assert.equal(await page.locator('#domain-monster [name="actorId"]').inputValue(), 'wolf');
     assert.match(await markerList.locator('[data-current-turn]').textContent(), /狼.*\(5, 4\)/s);
@@ -480,6 +489,8 @@ async function run() {
     const explorationDraft = await draft();
     await clickGrid(0, 4);
     assert.deepEqual(await draft(), explorationDraft);
+    await fieldOf('kind').selectOption('EXPLORATION_MOVE');
+    await fieldOf('path').fill('1,0\n2,0');
     await page.locator('#domain-combat-opening-settings').click();
     assert.equal(await page.locator('#domain-opening').getAttribute('open'), '');
     assert.equal(await page.locator('#domain-opening-roster .opening-participant').count(), 2);
@@ -501,6 +512,7 @@ async function run() {
     await page.evaluate(() => { window.mapLabels = []; });
     await refresh(sceneRef(field.id), /X 0–200，Y 0–200/);
     assert.equal(await prepare.textContent(), '打开裁定模式');
+    await assertEmptyMove();
     await prepare.press('Enter');
     assert.equal(await activeControl(), 'domain-scene-mode:mode');
     await tab('combat').click();
