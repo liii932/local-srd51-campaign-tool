@@ -18,7 +18,7 @@
 | 启动失败类别 | 核对项 |
 | --- | --- |
 | `STORAGE_ROOT_INVALID` | 所选路径的语法、绝对本地目录和仓库/应用树边界。两处覆盖均未设置时，检查 JVM 的 `user.home` 是否提供有效的绝对路径 |
-| `STORAGE_UNAVAILABLE` | 实际运行身份、权限、可用文件系统及应用资源 |
+| `STORAGE_UNAVAILABLE` | 实际运行身份、权限、可用文件系统、应用资源及 SQLite 原生库加载条件 |
 | `STORAGE_ROOT_IN_USE` | 私有根已有独占所有者 |
 
 受管根须在 Git、WAR 和展开应用外。应用分开管理 `runs/`、`saves/`、本机保存标签
@@ -45,6 +45,14 @@ Windows 部署须先用 `DriveInfo.DriveType` 核对根所在盘为本机固定�
 `StorageApplicationListener` 装配 `CampaignStorageService`。SQLite 驱动和受审 JSON
 结构声明随 WAR 打包。生产 Tomcat 只需应用运行身份及私有根的访问权限。
 Host 直接使用随 WAR 交付的 SQLite JDBC，构建、外部 Tomcat 和本机规则库均无需 MySQL 驱动、凭据或 JNDI 数据源。
+
+监听器在创建存储服务前并行加载存档类型、准备内置标准组合，并用独立的内存连接检查 SQLite。
+准备阶段只读取应用声明和随包资源，不扫描战役文件，也不创建工作库。临时连接和加载线程在发布服务前关闭。
+驱动注册成功仍可能无法加载原生库。此时就绪检查返回 `503` 和 `STORAGE_UNAVAILABLE`，
+应核对运行平台、JVM 原生访问设置及运行账号对驱动临时目录的权限。
+
+标准组合不可用时记录警告。选择该组合仍会得到 `BUNDLED_RULES_UNAVAILABLE`，
+已冻结战役的恢复及其他组合仍按各自的校验结果处理。预加载不会授予本机规则包接受资格。
 
 交互启动的 `startup.bat` / `catalina.bat` 从启动进程继承环境，读取
 [setenv 示例](../config/tomcat/setenv.bat.example)中的 JVM 设置。Windows 服务的进程环境、

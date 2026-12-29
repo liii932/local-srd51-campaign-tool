@@ -388,9 +388,23 @@
       if(state.configured && hostView?.campaign && String(hostView.campaign.revision)!==String(state.revision)) document.dispatchEvent(new Event('dnd:storage-refresh'));
       if(showMessage && state.configured && hostView?.campaign) message(activeCampaignMessage);
     }catch(failure){if(showMessage) message(messages[failure.message] || '暂时无法读取玩家席位。');}
-    finally{readPromise=null;clearTimeout(timer);timer=setTimeout(()=>{if(!document.hidden && !busy) refresh(false);else schedule();},document.hidden?15000:4000);}})();return readPromise;
+    finally {
+      readPromise = null;
+      clearTimeout(timer);
+      // Listener configuration is fixed for this deployment. Manual refresh remains available.
+      if (state?.configured !== false) {
+        timer = setTimeout(() => {
+          if (!document.hidden && !busy) refresh(false);
+          else schedule();
+        }, document.hidden ? 15000 : 4000);
+      }
+    }})();
+    return readPromise;
   }
-  function schedule(){clearTimeout(timer);timer=setTimeout(()=>refresh(false),document.hidden?15000:4000);}
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => refresh(false), document.hidden ? 15000 : 4000);
+  }
   document.addEventListener('dnd:storage-view', event => {
     hostView = event.detail;
     const log = domain()?.participation?.shares?.find(share => share.active && share.kind === 'LOG'
@@ -471,6 +485,8 @@
   shareForm.elements.subjectId.addEventListener('change',renderSharePolicy);
   shareForm.elements.audience.addEventListener('change',()=>$('host-player-share-members').hidden=shareForm.elements.audience.value!=='SELECTED');
   shareForm.addEventListener('submit',event=>{event.preventDefault();const values=new FormData(event.currentTarget),share=(participation().shares || []).find(share=>share.kind===values.get('kind')&&share.subjectId===values.get('subjectId'));const selected=Array.from($('host-player-share-members').querySelectorAll('input:checked'),input=>input.value).sort();if(values.get('audience')==='SELECTED'&&!selected.length){message('请至少选择一位接收成员。');return;}governance('share',{shareId:share?.id||null,shareVersion:String(share?.version??0),kind:values.get('kind'),subjectId:values.get('subjectId'),audience:{type:'participation.Audience',kind:values.get('audience')==='SELECTED'?'SPECIFIC':'ALL',memberIds:values.get('audience')==='SELECTED'?selected:[]},active:values.get('audience')!=='NONE'});});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(false);});
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state?.configured !== false) refresh(false);
+  });
   refresh();
 })();

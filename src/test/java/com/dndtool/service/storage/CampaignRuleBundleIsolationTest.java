@@ -101,6 +101,8 @@ class CampaignRuleBundleIsolationTest {
     public static final class Child {
         public static void main(String[] args) throws Exception {
             Path root = Path.of(args[1]);
+            // Preloading must retain each combination's own error without granting local acceptance.
+            assertEquals("variant".equals(args[0]), BundledCampaignRules.standardAvailable());
             switch (args[0]) {
                 case "variant" -> missingVariant(root);
                 case "standard" -> mismatchedStandard(root, args[2], Path.of(args[3]));

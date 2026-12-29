@@ -129,9 +129,10 @@ public final class CampaignDomainValidation {
 
     /** Files omit derived projections. Verify their independent digest before publishing a new prefix. */
     static CampaignData.Snapshot restore(String id, String name, Archive archive,
-            CampaignData.Snapshot verifiedBase, CampaignResultProof proof, CampaignResultProof previous) {
+            CampaignData.Snapshot verifiedBase, CampaignResultProof proof, CampaignResultProof previous,
+            CampaignDomainCommands commands) {
         var source = new Source(id, name, archive.material(), archive.volumes(), archive.roots());
-        var replay = session(source, verifiedBase, new CampaignDomainCommands(), proof, previous);
+        var replay = session(source, verifiedBase, commands, proof, previous);
         var checked = replay.run();
         if (!archive.resultDigest().equals(proof.digest()))
             throw CampaignJson.bad("Complete facts differ from retained root consequences");

@@ -17,62 +17,123 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Closed, typed record documents. No class names, SQL, arbitrary objects or executable types are accepted. */
 public final class CampaignDomainCodec {
     private record RecordType(String tag, Class<?> type, RecordComponent[] components, Set<String> keys, Constructor<?> constructor) { }
-    private static final Map<String, RecordType> TYPES = new HashMap<>();
-    private static final Map<Class<?>, RecordType> RECORDS = new HashMap<>();
     private static final Pattern SIGNED_INTEGER = Pattern.compile("0|-?[1-9][0-9]*");
-    static {
-        register("rule", Schema2CompositionKernel.class);
-        register("material", ProductionSchema2Projection.class);
-        register("character", Schema2CharacterRuntime.class);
-        type("check.RolledScore", com.dndtool.service.Schema2CharacterCheckRules.RolledScore.class);
-        register("battle-history", Schema2CombatHistory.class);
-        register("scene", Schema2CombatState.class);
-        register("initial", Schema2InitialCharacterPlanService.class);
-        register("grants", Schema2InitialProficiencyRules.class);
-        type("rules-binding", Schema2RulesBinding.class);
-        type("preparation-identity", Schema2PreparationIdentity.class);
-        register("campaign", CampaignDomainData.class);
-        register("space", CampaignSpaceData.class);
-        register("participation", CampaignParticipationData.class);
-        register("participation-command", CampaignParticipationCommands.class);
-        register("clue", CampaignClues.class);
-        register("adjudication", CampaignAdjudicationData.class);
-        register("adjudication-command", CampaignAdjudicationCommands.class);
-        register("check-effects", CampaignCheckEffects.class);
-        register(CampaignGroupCheck.ACTION, CampaignGroupCheck.class);
-        register(CampaignContestCheck.ACTION, CampaignContestCheck.class);
-        register("manual", CampaignManualData.class);
-        register("manual-command", CampaignManualCommands.class);
-    }
+    private static volatile Registry registered;
+
     private CampaignDomainCodec() { }
-    private static void register(String prefix, Class<?> container) {
-        for (Class<?> nested : container.getDeclaredClasses())
-            if (nested.isRecord() && Modifier.isPublic(nested.getModifiers())) type(prefix + "." + nested.getSimpleName(), nested);
+
+    /** Standalone readers need no executor. Only a fully built registry is visible to other threads. */
+    private static Registry registry() {
+        var current = registered;
+        if (current != null) return current;
+        prepareTypes(Runnable::run);
+        return registered;
     }
-    private static void type(String tag, Class<?> type) {
-        RecordComponent[] components = type.getRecordComponents();
-        Set<String> keys = new HashSet<>(Set.of("type"));
-        Class<?>[] parameters = new Class<?>[components.length];
-        for (int i = 0; i < components.length; i++) {
-            keys.add(components[i].getName());
-            parameters[i] = components[i].getType();
+
+    public static synchronized void prepareTypes(Executor loader) {
+        if (registered == null) registered = new Registry(loader);
+    }
+
+    private static final class Registry {
+        private final Map<String, RecordType> byTag = new HashMap<>();
+        private final Map<Class<?>, RecordType> byClass = new HashMap<>();
+
+        Registry(Executor loader) {
+            // Only load the fixed Java declarations concurrently. Register on this thread in a fixed order.
+            var pending = new LinkedHashMap<String, CompletableFuture<Class<?>[]>>();
+            discover(pending, loader, "rule", Schema2CompositionKernel.class);
+            discover(pending, loader, "material", ProductionSchema2Projection.class);
+            discover(pending, loader, "character", Schema2CharacterRuntime.class);
+            discover(pending, loader, "battle-history", Schema2CombatHistory.class);
+            discover(pending, loader, "scene", Schema2CombatState.class);
+            discover(pending, loader, "initial", Schema2InitialCharacterPlanService.class);
+            discover(pending, loader, "grants", Schema2InitialProficiencyRules.class);
+            discover(pending, loader, "campaign", CampaignDomainData.class);
+            discover(pending, loader, "space", CampaignSpaceData.class);
+            discover(pending, loader, "participation", CampaignParticipationData.class);
+            discover(pending, loader, "participation-command", CampaignParticipationCommands.class);
+            discover(pending, loader, "clue", CampaignClues.class);
+            discover(pending, loader, "adjudication", CampaignAdjudicationData.class);
+            discover(pending, loader, "adjudication-command", CampaignAdjudicationCommands.class);
+            discover(pending, loader, "check-effects", CampaignCheckEffects.class);
+            discover(pending, loader, CampaignGroupCheck.ACTION, CampaignGroupCheck.class);
+            discover(pending, loader, CampaignContestCheck.ACTION, CampaignContestCheck.class);
+            discover(pending, loader, "manual", CampaignManualData.class);
+            discover(pending, loader, "manual-command", CampaignManualCommands.class);
+            type("check.RolledScore", com.dndtool.service.Schema2CharacterCheckRules.RolledScore.class);
+            type("rules-binding", Schema2RulesBinding.class);
+            type("preparation-identity", Schema2PreparationIdentity.class);
+            pending.forEach((prefix, declarations) -> {
+                for (var nested : declarations.join())
+                    if (nested.isRecord() && Modifier.isPublic(nested.getModifiers()))
+                        type(prefix + "." + nested.getSimpleName(), nested);
+            });
         }
-        try {
-            var record = new RecordType(tag, type, components, Set.copyOf(keys), type.getConstructor(parameters));
-            TYPES.put(tag, record);
-            RECORDS.put(type, record);
-        } catch (NoSuchMethodException failure) {
-            throw new IllegalStateException("Unsupported record constructor for " + tag, failure);
+
+        private static void discover(Map<String, CompletableFuture<Class<?>[]>> pending, Executor loader,
+                                     String prefix, Class<?> container) {
+            pending.put(prefix, CompletableFuture.supplyAsync(container::getDeclaredClasses, loader));
+        }
+
+        private void type(String tag, Class<?> type) {
+            RecordComponent[] components = type.getRecordComponents();
+            Set<String> keys = new HashSet<>(Set.of("type"));
+            Class<?>[] parameters = new Class<?>[components.length];
+            for (int i = 0; i < components.length; i++) {
+                keys.add(components[i].getName());
+                parameters[i] = components[i].getType();
+            }
+            try {
+                var record = new RecordType(tag, type, components, Set.copyOf(keys), type.getConstructor(parameters));
+                byTag.put(tag, record);
+                byClass.put(type, record);
+            } catch (NoSuchMethodException failure) {
+                throw new IllegalStateException("Unsupported record constructor for " + tag, failure);
+            }
         }
     }
 
-    public static byte[] encode(Object value) { return CampaignJson.canonical(toJson(value)); }
+    // Only the typed writer populates this single entry. A binding or a digest alone is not a key.
+    private static final int MAX_CACHED_RULE_BYTES = 4 * 1024 * 1024;
+    record FrozenRules(CampaignDomainData.Material material, CampaignJson.Frozen json, boolean verified) { }
+    private static volatile FrozenRules lastRules;
+
+    static CampaignJson.Frozen cachedRules(CampaignDomainData.Material material) {
+        var retained = lastRules;
+        return retained != null && retained.material().equals(material) ? retained.json() : null;
+    }
+
+    static CampaignJson.Frozen frozenRules(CampaignDomainData.Material material) {
+        var cached = cachedRules(material);
+        if (cached != null) return cached;
+        var json = new CampaignJson.Frozen(toJson(material));
+        if (json.byteSize() <= MAX_CACHED_RULE_BYTES) lastRules = new FrozenRules(material, json, false);
+        return json;
+    }
+
+    /** Encoding a caller-supplied record alone cannot authorize a typed read. */
+    static void rememberVerifiedRules(CampaignDomainData.Material material) {
+        var json = frozenRules(material);
+        if (json.byteSize() <= MAX_CACHED_RULE_BYTES) lastRules = new FrozenRules(material, json, true);
+    }
+
+    static FrozenRules verifiedRules() {
+        var cached = lastRules;
+        return cached != null && cached.verified() ? cached : null;
+    }
+
+    public static byte[] encode(Object value) {
+        if (value instanceof CampaignDomainData.Material material) return frozenRules(material).bytes();
+        return CampaignJson.canonical(toJson(value));
+    }
     public static String text(Object value) { return new String(encode(value), StandardCharsets.UTF_8); }
     public static <T> T decode(byte[] bytes, Class<T> expected) { return fromJson(CampaignJson.read(bytes), expected); }
     public static <T> T fromJson(JsonElement json, Class<T> expected) {
@@ -89,7 +150,7 @@ public final class CampaignDomainCodec {
         return toJson(value, null);
     }
 
-    /** The byte-budget check can omit subtrees whose exact canonical size is measured separately. */
+    /** File writers can supply a previously encoded subtree or account for its exact size separately. */
     static JsonElement toJson(Object value, Function<Object, JsonElement> substitute) {
         if (value == null) return JsonNull.INSTANCE;
         if (substitute != null) {
@@ -119,7 +180,7 @@ public final class CampaignDomainCodec {
             rows.sort(Comparator.comparing(row -> new String(CampaignJson.canonical(row.get(0)), StandardCharsets.UTF_8)));
             JsonArray array = new JsonArray(); rows.forEach(array::add); return array;
         }
-        RecordType record = RECORDS.get(value.getClass());
+        RecordType record = registry().byClass.get(value.getClass());
         if (record == null) throw CampaignJson.bad("Unsupported domain type");
         JsonObject object = new JsonObject(); object.addProperty("type", record.tag());
         try {
@@ -129,9 +190,9 @@ public final class CampaignDomainCodec {
         return object;
     }
 
-    /** Event facts share immutable state objects between consecutive versions and across owners.
+    /** Event and projection facts share immutable states between consecutive versions and across owners.
      * The same typed writer and canonical JSON still cover every field of every occurrence. */
-    static final class EventEncoder {
+    static final class FactEncoder {
         private final IdentityHashMap<Object, JsonElement> trees = new IdentityHashMap<>();
         private final CampaignJson.Fragments fragments = new CampaignJson.Fragments();
 
@@ -142,8 +203,19 @@ public final class CampaignDomainCodec {
             return fragments.encode(toJson(event, this::shared));
         }
 
+        /** History signatures belong to the current step. Only self-contained state can cross steps. */
+        byte[] projection(CampaignDomainData.State state, Map<Object, JsonElement> substitutions) {
+            if (fragments.full()) clear();
+            return fragments.encode(toJson(state, value -> selfContained(value) ? shared(value) : substitutions.get(value)));
+        }
+
+        private static boolean selfContained(Object value) {
+            return value instanceof Schema2InitialCharacterPlanService.InitialPlan
+                    || value instanceof Schema2CharacterRuntime.State || value instanceof Schema2CombatState.Battle;
+        }
+
         private JsonElement shared(Object value) {
-            if (!(value instanceof Schema2CharacterRuntime.State || value instanceof Schema2CombatState.Battle
+            if (!(selfContained(value)
                     || value instanceof Collection<?> rows && !rows.isEmpty()
                     || value instanceof Map<?, ?> map && !map.isEmpty())) return null;
             var previous = trees.get(value);
@@ -163,7 +235,7 @@ public final class CampaignDomainCodec {
     }
 
     static JsonObject changedFields(Object before, Object after, Function<Object, JsonElement> encode) {
-        var type = RECORDS.get(after.getClass());
+        var type = registry().byClass.get(after.getClass());
         var changes = new JsonObject();
         try {
             for (var field : type.components()) {
@@ -178,7 +250,7 @@ public final class CampaignDomainCodec {
 
     /** Complete the closed record with the predecessor's fields, preserving explicit nulls. */
     static Object applyChanges(JsonObject changes, Class<?> target, Object before, Map<JsonElement, Object> bindings) {
-        var type = RECORDS.get(target);
+        var type = registry().byClass.get(target);
         if (changes.has("type") || !type.keys().containsAll(changes.keySet())) throw CampaignJson.bad("Unknown change field");
         Object[] values = new Object[type.components().length];
         try {
@@ -255,7 +327,7 @@ public final class CampaignDomainCodec {
             return Arrays.stream(target.getEnumConstants()).filter(e -> ((Enum<?>) e).name().equals(name)).findFirst().orElseThrow(() -> CampaignJson.bad("Unknown enum value"));
         }
         if (!value.isJsonObject()) throw CampaignJson.bad("Expected typed record");
-        JsonObject object = value.getAsJsonObject(); RecordType actual = TYPES.get(CampaignJson.string(object, "type"));
+        JsonObject object = value.getAsJsonObject(); RecordType actual = registry().byTag.get(CampaignJson.string(object, "type"));
         if (actual == null || !target.isAssignableFrom(actual.type())) throw CampaignJson.bad("Unexpected record discriminator");
         if (!object.keySet().equals(actual.keys())) throw CampaignJson.bad("Unknown or missing record fields");
         RecordComponent[] components = actual.components();

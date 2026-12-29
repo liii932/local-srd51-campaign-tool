@@ -493,6 +493,25 @@ Windows 通过。`CampaignArcaneRecoveryIntegrationTest` 覆盖短休资格、�
 每日限制、法术书、幂等、晚写回滚和保存/END/重开。
 `StorageApplicationListenerTest`、`StorageReadinessTest` 验证配置优先级、显式空根失败关闭、
 运行就绪、残留需恢复及活动库损坏阻断。独立保存文件损坏时只将该文件标为不可用。
+监听器测试在独立 JVM 中检查首次原生连接、驱动归属及关闭。原生库不可用时不得发布服务或创建存储根。
+用 `CampaignCodecTest` 核对类型加载被中断后可以重新建立完整注册表，且文件中的类名不能充当类型标识。
+用 `CampaignRuleBundleIsolationTest` 核对标准组合加载失败后其他组合的可用性与本机接受边界。
+
+测量冷启动时，给每个新 JVM 提供独立存储根和同一组逐字节一致的合成存档，交错运行待比较的 WAR。
+先关闭采样，保持 JVM 参数和容器配置一致，分开计时容器启动、空闲列表、打开请求和紧接着的状态读回，
+同时报告启动到读回的总耗时。并发发出列表和席位请求，记录各自起止、线程 CPU 和等待存储服务锁的时间。
+用 `CampaignSaveSummaryTest` 在解码暂停时核对会话查询、并发打开、替换、删除与关闭。
+
+每次从同一保存点开启独立运行，核对来源文件、记录总数与状态。测试撤出时核对只提交一次、
+序号与本地修订各前进一、回执未重放。记录浏览器点击、请求开始、响应结束和控件可操作的时间。
+在同一进程中保存结束并重开原文件，复测预热后的操作，记录新增存档对列表的影响。
+
+随后以同一输入和相同配置单独开启 JFR。按请求线程和区间匹配 `jdk.JavaMonitorEnter`、类加载和方法事件。
+核对首份和后续 `CampaignCodec.decode`、材料还原、历史回放、SQLite 连接、数据库初始化和首存。
+撤出时核对 `CampaignSpaceCommands.sceneCommand`、`CampaignHandoff.check` 和视图构建。
+持久化使用 `com.dndtool.persistence.storage.CampaignDomainRepository` 的 `project`、`applyChanges`、
+`verify` 及同包 `CampaignRepository.acceptCommand`。确认相应请求中确有目标方法事件，
+缺失的事件不能记为零耗时。嵌套或并发区间按时间并集计算。采样组用于归因，日常等待时间使用无采样组。
 
 系统临时目录也必须在 Git/WAR 树外；若环境在临时根放置 `.git` 或 `WEB-INF` 标记，
 应用会拒绝其下的运行。此时为 Maven 和测试 JVM 同时指定合格的
@@ -554,7 +573,24 @@ node tools/storage/browser-workbench-feedback.cjs --fresh-root "$storage_root"
 在 8080 空闲且已配置 Playwright 的环境运行 `node tools/storage/browser-campaign-pack.cjs /var/tmp`。脚本自建临时存储并启动专属测试进程，
 检查内置开团、先攻与行动者、守洞狼啮咬的合法目标与动作消耗、从地图选格后提交移动、结束保存、本机文件上传和新实例身份。上传的狼舍还核对无效装备的错误原因及整场状态不变，再用单次普通攻击核对一个请求、一个历史事件、动作消耗和命令输出中的实际伤害与生命值。
 
-同样准备测试 classpath 后，在专用空闲端口环境运行 `node tools/storage/browser-save-files.cjs /var/tmp`。脚本自建临时根和测试进程，检查同名同记录数、旧进度另存、打开来源、刷新预选、移除最近保存和下载回导。用 `CampaignStorageLifecycleTest` 核对标签与准确文件的绑定、P3 中断、恢复和不可确认时的处理。
+同样准备测试 classpath 后，在专用空闲端口环境运行 `node tools/storage/browser-save-files.cjs /var/tmp`。脚本自建临时根和测试进程，检查同名同记录数、旧进度另存、打开来源、刷新预选、移除最近保存和下载回导。活动战役另开页面时，核对最近保存、运行标识、状态读取次数及玩家入口未配置时的轮询行为。用 `CampaignStorageLifecycleTest` 核对标签与准确文件的绑定、P3 中断、恢复和不可确认时的处理。
+
+排查工作台等待时，用同一组原创存档和全新隔离根交替运行对照包与候选包。保持运行环境、文件数、
+战役根数、路径层级和动作顺序一致，分开记录新 JVM 的首次操作和同一进程的重复操作。
+
+- 分开计时空闲列表首读、完整文件重开和残留恢复。重开时区分源文件解码与重演、本机规则绑定、
+  初始化及工作库读回、首存独立核验与工作台展示。使用 `Prefer: return=minimal` 时还要记录随后的状态请求。
+- 在同一运行分别测量普通刷新和新标签页。记录导航到状态请求、服务端处理、响应读完与解码、
+  界面解锁和外部工具首次观察到就绪的时刻。对照无并发请求和与保存重叠的读取。服务锁的等待会
+  与持锁请求重叠，不能累加。保留慢样本对应的请求时序、线程 CPU 时间与垃圾回收暂停。
+- 比较移动与撤出时，固定出口、下一名行动者及其候选法术。分别测量命令执行、文件容量与离场预检、
+  数据库投影与提交、视图生成和浏览器解锁。记录 `Preference-Applied` 和操作前后修订，核对每次操作
+  只有一次业务 POST，回执、末条战役根及撤出操作标识一致。
+
+`CampaignSaveSummaryTest` 检查活动页不会重演无关文件，`CampaignStorageServiceTest` 检查重复读取仍能发现
+同版本收据和文档损坏。`CampaignAmbushHandoffIntegrationTest` 核对怪物撤出及反应中断，
+`CampaignMonsterSpaceIntegrationTest` 用独立重算核对连续预检的摘要和容量。
+`CampaignFileVectorTest` 与 `CampaignCodecTest` 检查完整文件规范字节、规则材料、跨块 UTF-8 与预算边界。
 
 浏览器还会逐张翻阅狼舍角色卡，核对四种职业、代表性特性和资源，以及牧师、法师的戏法来源。使用 `CampaignRuleLabelsTest` 核对标准组合与检定变体的内置译名和可见说明，区分同名物品与法术，并保留第三方或作者改写的原文。使用 `CampaignPackTest` 检查包格式、预设、保存重开和首存中断恢复。使用
 `StorageHttpIntegrationTest#campaignPackHttpUsesProtectedDistinctLoadAndUploadRoutes` 检查内置与上传入口的请求校验。

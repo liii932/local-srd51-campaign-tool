@@ -44,20 +44,31 @@ class CampaignMonsterSpaceIntegrationTest {
         var initiatives = List.of(20, 1).iterator();
         combat(Command.reenter(fighter, List.of(fighter, hound)), sides -> initiatives.next());
         assertEquals(fighter, battle().activeActor());
+        var beforeAttack = state().characters().getFirst();
         combat(Command.action(Kind.BEGIN_ATTACK, fighter), NO_DICE);
+        assertTrue(beforeAttack.history() == state().characters().getFirst().history(), "Attack start has no character event");
+        assertTrue(beforeAttack == state().characters().getFirst(), "Unchanged cards keep their verified projection");
         combat(Command.attack(fighter, hound, sword), sides -> sides == 20 ? 20 : 1);
         assertTrue(monster(hound).hitPoints() < fullHp);
         assertTrue(monster(hound).hitPoints() > 0);
         combat(Command.action(Kind.END_TURN, fighter), NO_DICE);
         assertEquals(hound, battle().activeActor());
+        var departure = new CampaignResultProof();
+        departure.finish(state(), null);
         combat(Command.breath(hound, new EntryIdentity(rule, "actions", rule.moduleKey(), "fire_breath"), 0), sides -> 1);
+        departure = verifyContinuation(departure);
         var pending = battle().activeFlow();
         assertNotNull(pending);
         assertFalse(monster(hound).actions().getFirst().available());
+        var beforeDamage = state().characters().getFirst();
         combat(Command.continueBreath(hound, pending.flowKey(), pending.leafFrameKey()), sides -> 20);
+        departure = verifyContinuation(departure);
+        assertNotSame(beforeDamage, state().characters().getFirst());
+        assertTrue(state().characters().getFirst().history().current().hitPoints() < beforeDamage.history().current().hitPoints());
         assertTrue(state().characters().getFirst().history().current().hitPoints() > 0);
         assertNull(battle().activeFlow());
         combat(Command.action(Kind.END_COMBAT, hound), NO_DICE);
+        verifyContinuation(departure);
         var damagedAndSpent = monster(hound);
         assertEquals(126, characterSeconds());
         assertEquals(6, state().space().clock(Ref.scene(first)).second());
@@ -110,6 +121,15 @@ class CampaignMonsterSpaceIntegrationTest {
         for (UUID id : subjects) rows.add(input("id", id, "version", position(id).version()));
         request.add("subjects", rows);
         apply("scene-leave", request);
+    }
+
+    private CampaignResultProof verifyContinuation(CampaignResultProof previous) {
+        var trial = previous.continuation(state());
+        var fresh = new CampaignResultProof();
+        assertEquals(fresh.finish(state(), null), trial.finish(state(), null));
+        assertEquals(fresh.activeBytes(), trial.activeBytes());
+        assertEquals(fresh.expandedBytes(), trial.expandedBytes());
+        return trial;
     }
 
     private void focus(Ref target) { apply("focus-set", CampaignSpaceFixtures.target(target)); }

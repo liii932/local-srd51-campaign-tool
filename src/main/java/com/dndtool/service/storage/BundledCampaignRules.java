@@ -28,6 +28,8 @@ public final class BundledCampaignRules {
     public record BundledCandidate(StoredMember member, String name, boolean available) { }
 
     public static ProductionSchema2Projection projection() { return projection(STANDARD); }
+    /** Preparing the built-in combination must not prevent recovery or a different rule selection. */
+    public static boolean standardAvailable() { return Standard.BUNDLE.failure() == null; }
     public static ProductionSchema2Projection projection(String combination) { return selected(combination).projection(); }
     public static List<ProductionRuleArtifact> artifacts(String combination) { return selected(combination).artifacts(); }
 
@@ -109,7 +111,11 @@ public final class BundledCampaignRules {
         try {
             var artifacts = slots.stream().map(slot -> Delivered.candidate(slot).requiredArtifact()).toList();
             var projection = ProductionSchema2Projection.compose(artifacts);
-            CampaignRuleSupport.validate(projection);
+            // Check the stored form once, including its chains, binding and runtime support.
+            // A reader can share it only if the entire typed material is identical.
+            var material = CampaignDomainData.Material.of(projection);
+            material.restore();
+            CampaignDomainCodec.rememberVerifiedRules(material);
             return new Bundle(artifacts, projection, null);
         } catch (RuntimeException failure) {
             return new Bundle(List.of(), null, failure);

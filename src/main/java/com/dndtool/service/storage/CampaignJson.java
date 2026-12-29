@@ -9,6 +9,7 @@ import java.nio.charset.*;
 import java.security.*;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Strict portable JSON, shared by the finite codec and allocation markers. */
@@ -21,19 +22,30 @@ public final class CampaignJson {
     private CampaignJson() { }
 
     public static JsonObject read(byte[] bytes) {
+        return read(bytes, 0);
+    }
+
+    private static JsonObject read(byte[] bytes, int reservedNodes) {
         if (bytes.length == 0 || bytes.length > MAX_BYTES) throw bad("JSON size is outside the supported budget");
-        try {
-            String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-            if (text.charAt(0) == '\ufeff') throw bad("UTF-8 BOM is forbidden");
-            JsonReader reader = new JsonReader(new StringReader(text));
+        // JsonReader accepts a leading BOM. Reject it before either strict UTF-8 reader sees the input.
+        if (bytes.length >= 3 && bytes[0] == (byte) 0xef && bytes[1] == (byte) 0xbb && bytes[2] == (byte) 0xbf)
+            throw bad("UTF-8 BOM is forbidden");
+        try (var reader = new JsonReader(utf8(bytes))) {
             reader.setStrictness(Strictness.STRICT);
-            JsonElement result = readValue(reader, 0, new int[]{0});
+            JsonElement result = readValue(reader, 0, new int[]{reservedNodes});
             if (reader.peek() != JsonToken.END_DOCUMENT || !result.isJsonObject()) throw bad("Expected one JSON object");
             return result.getAsJsonObject();
         } catch (IOException | IllegalStateException | IllegalArgumentException e) {
             throw new StorageException("INVALID_FILE", "Malformed strict UTF-8 JSON", e);
         }
+    }
+
+    private static Reader utf8(byte[] bytes) throws CharacterCodingException {
+        var decoder = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        // Avoid an entire second copy of a large archive and a stream buffer for every tiny event.
+        return bytes.length > 8192 ? new InputStreamReader(new ByteArrayInputStream(bytes), decoder)
+                : new StringReader(decoder.decode(ByteBuffer.wrap(bytes)).toString());
     }
 
     /** Read one top-level object from a bounded prefix for scheduling only. This is never validation. */
@@ -84,6 +96,57 @@ public final class CampaignJson {
         return canonical(value, null);
     }
 
+    /** Created only by the canonical writer. The original tree and caller-owned bytes are never retained. */
+    static final class Frozen {
+        private final Fragments.Fragment fragment;
+        private final byte[] data;
+
+        Frozen(JsonElement value) {
+            var text = new StringBuilder();
+            int[] nodes = new int[1];
+            int depth = append(text, value, 0, nodes, null);
+            fragment = new Fragments.Fragment(text.toString(), nodes[0], depth);
+            data = fragment.text().getBytes(StandardCharsets.UTF_8);
+            requireByteBudget(data.length);
+        }
+
+        byte[] bytes() { return data.clone(); }
+        int byteSize() { return data.length; }
+        /** Only an exact canonical prefix and subtree can be spliced. The strict reader still
+         * sees the complete enclosing structure, including duplicate keys and the integrity field. */
+        JsonObject readMatchingObject(byte[] input, byte[] prefix, int depth) {
+            requireByteBudget(input.length);
+            int end = prefix.length + data.length;
+            if (end > input.length || !Arrays.equals(input, 0, prefix.length, prefix, 0, prefix.length)
+                    || !Arrays.equals(input, prefix.length, end, data, 0, data.length)) return null;
+            byte[] compact = new byte[input.length - data.length + 2];
+            System.arraycopy(prefix, 0, compact, 0, prefix.length);
+            compact[prefix.length] = '{';
+            compact[prefix.length + 1] = '}';
+            System.arraycopy(input, end, compact, prefix.length + 2, input.length - end);
+            return read(compact, nodesAt(depth) - 1);
+        }
+
+        /** Feed the same unsigned canonical bytes to SHA-256 without building the large string
+         * again. Sorting the compact document must leave the placeholder at the exact prefix. */
+        String digestWithObject(String domain, byte[] compact, byte[] prefix) {
+            int end = prefix.length + 2;
+            if (compact.length < end || !Arrays.equals(compact, 0, prefix.length, prefix, 0, prefix.length)
+                    || compact[end - 2] != '{' || compact[end - 1] != '}') throw bad("Canonical object position differs");
+            requireByteBudget((long) compact.length - 2 + data.length);
+            MessageDigest md = startDigest(domain);
+            md.update(prefix);
+            md.update(data);
+            md.update(compact, end, compact.length - end);
+            return HexFormat.of().formatHex(md.digest());
+        }
+
+        int nodesAt(int depth) {
+            if (depth + fragment.depth() > MAX_DEPTH) throw bad("JSON nesting or node budget exceeded");
+            return fragment.nodes();
+        }
+    }
+
     /** Local to one encoder of immutable facts. Only this writer can populate a fragment.
      * Reuse still charges the original subtree's byte length, node count and nesting depth. */
     static final class Fragments {
@@ -94,8 +157,35 @@ public final class CampaignJson {
         private int characters;
 
         void retain(JsonElement element) { entries.put(element, null); }
+        JsonElement reference(Frozen value) {
+            var reference = new JsonObject();
+            entries.put(reference, value.fragment);
+            return reference;
+        }
         boolean full() { return characters >= MAX_CHARACTERS || entries.size() >= 1024; }
         byte[] encode(JsonElement element) { return canonical(element, this); }
+
+        /** The digest covers the complete unsigned object. Only a lexically last field can be appended. */
+        byte[] encodeWithDigest(JsonObject root, String domain, String field, Function<String, JsonObject> binding) {
+            if (root.isEmpty() || root.keySet().stream().anyMatch(key -> key.compareTo(field) >= 0))
+                throw new IllegalArgumentException("Expected the final canonical field");
+            int[] nodes = new int[1];
+            buffer.setLength(0);
+            append(buffer, root, 0, nodes, this);
+            byte[] unsigned = buffer.toString().getBytes(StandardCharsets.UTF_8);
+            requireByteBudget(unsigned.length);
+
+            var suffix = new StringBuilder(",");
+            string(suffix, field);
+            suffix.append(':');
+            append(suffix, binding.apply(digest(domain, unsigned)), 1, nodes, null);
+            byte[] end = suffix.append('}').toString().getBytes(StandardCharsets.UTF_8);
+            int offset = unsigned.length - 1;
+            requireByteBudget((long) offset + end.length);
+            byte[] result = Arrays.copyOf(unsigned, offset + end.length);
+            System.arraycopy(end, 0, result, offset, end.length);
+            return result;
+        }
         void clear() {
             entries.clear();
             characters = 0;
@@ -303,10 +393,14 @@ public final class CampaignJson {
     }
 
     public static String digest(String domain, byte[] bytes) {
+        return HexFormat.of().formatHex(startDigest(domain).digest(bytes));
+    }
+
+    private static MessageDigest startDigest(String domain) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             md.update((domain + "\0" + "1" + "\0").getBytes(StandardCharsets.US_ASCII));
-            return HexFormat.of().formatHex(md.digest(bytes));
+            return md;
         } catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
     }
     public static StorageException bad(String message) { return new StorageException("INVALID_FILE", message); }

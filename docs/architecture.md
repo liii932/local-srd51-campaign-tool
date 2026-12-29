@@ -9,9 +9,14 @@ DM 新建或打开战役后可使用角色卡、冒险、检定和当前规则�
 
 应用采用 Java 21+、Jakarta Servlet 6、外部 Tomcat 10.1 和随 WAR 打包的 SQLite JDBC。
 `WEB-INF/web.xml` 显式注册生产 Servlet、Filter 和 `StorageApplicationListener`。
-监听器按[配置优先级](configuration.md#sqlite-当前应用存储配置)解析私有根、取得实例锁并
-装配 `CampaignStorageService`。启动时保留已有残留供显式处理。根不可用时战役读写
-失败关闭，就绪入口返回稳定类别。
+容器可能在 WAR 加载前就完成 JDBC 驱动扫描。监听器在启动时显式初始化 SQLite 驱动，
+确认 `DriverManager` 已登记该驱动后，按[配置优先级](configuration.md#sqlite-当前应用存储配置)
+解析私有根、取得实例锁并装配 `CampaignStorageService`。启动时保留已有残留供显式处理。
+驱动或根不可用时战役读写失败关闭，就绪入口返回稳定类别。
+
+SQLite 连接按操作关闭。应用销毁时，监听器先关闭存储服务，释放运行锁和实例锁，
+再注销由当前 Web 应用类加载器加载的 SQLite 驱动。即使存储初始化失败，应用销毁时
+也会执行这一步。父类加载器提供的共享驱动由其所有者管理。
 
 | 路径 | 责任 |
 | --- | --- |

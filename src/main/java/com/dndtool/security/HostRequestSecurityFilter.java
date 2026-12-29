@@ -67,7 +67,7 @@ public final class HostRequestSecurityFilter implements Filter {
         var context = filterConfig.getServletContext();
         hostStateEpochRepository = () -> {
             try {
-                return StorageApplicationListener.service(context).status().epoch();
+                return StorageApplicationListener.service(context).currentHostEpoch();
             } catch (RuntimeException | LinkageError failure) {
                 throw new java.sql.SQLException("STORAGE_UNAVAILABLE");
             }
