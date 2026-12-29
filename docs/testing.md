@@ -1,19 +1,18 @@
 # 测试指南
 
-默认选择覆盖变更的最小充分验证。模组内容和可见行为使用独立作者工具，应用代码按受影响边界选择 Maven 定向测试。
-SQLite WAR 用于外部 Tomcat 和独立作者场景。每次运行的计数、制品摘要和实际结果记录在验证或发布证据中。
-[WAR 审计](#6-war-审计) · [无 MySQL 采用验收](#mysql-free-acceptance)
+按改动选择验证。日常开发从[聚焦测试](#1-聚焦测试)开始。需要检查无 MySQL 环境中的整套候选时使用[第 3 节](#mysql-free-acceptance)。生产代码或打包资源变化时执行[WAR 审计](#6-war-审计)。
 
 ## 1. 聚焦测试
 
-先检查本次 diff、调用方、共享边界和资源引用，再选择相关证据：
+先看改动影响哪条用户操作、哪些调用方和资源，再选择下表中的相应检查。
 
 | 改动 | 验证 |
 |---|---|
-| 模组作者声明、目录、数值、授予、覆盖或模组行为用例 | [模组作者向量与成品行为](#模组作者向量与成品行为)。用非 Maven 工具校验实际交付内容和受影响的可见行为。 |
-| 应用机制、加载/解释、命令、权威状态、事务、持久化或 Web 边界 | 选择受影响的 JUnit 机制、调用方和失败边界，使用 `-Dtest` 定向运行。 |
-| 新增或修改应用机制，同时交付模组内容或改变其可见行为 | 应用机制及接入使用定向 JUnit，作者声明和成品表现使用独立模组验证。两边各自保留证据。 |
-| 纯文档或 skill | 核对内容、链接和格式。 |
+| 文档、设计、模板或 skill | 对照相关来源核对事实、路径、链接和格式，检查示例是否符合当前入口。 |
+| 可玩规则包的声明、数值、授予、覆盖或行为用例 | 用兼容 WAR 和候选包运行受影响的[独立作者场景](#模组作者向量与成品行为)。 |
+| 离线 DRAFT 语言和工具目录 | 使用[独立目录向量](rules/language-author-package.md#独立验证)核对正式作者内容。 |
+| 应用机制、规则读取、命令、事务、存储或 Web 边界 | 用 `-Dtest` 运行相关 JUnit 测试，覆盖实际调用方与错误路径。涉及网页交互时选相应浏览器用例。 |
+| 应用改动同时影响模组表现 | 运行受影响的应用测试，再用更新后的 WAR 验证对应作者场景。 |
 
 模组相关的应用 JUnit 用例通过 [Surefire 专用夹具](../src/test/fixtures/application-rules/storage/rules)
 验证解释、冻结、事务和恢复。Maven 为这组夹具单独生成身份清单，Surefire 优先读取夹具及对应清单。
@@ -28,17 +27,14 @@ mvn '-Dtest=CampaignCheckEffectsTest' test
 
 根据变更覆盖正常行为、边界值、Unicode 码点/NFC、非法冻结数据、过期 `row_version`、幂等冲突、事务失败与禁止部分写入。重命名批次还应覆盖受影响的 Servlet 注册、反射字符串、页面资源和脚本引用。
 
-原型验收只针对当前应用版本：验证当前格式的完整往返及不支持格式的明确拒绝，不要求旧存档
-仍可导入。设计替换时同步改写或移除只固定旧模型的测试，保留当前有效的安全、事务和失败路径
-覆盖；既有测试通过或历史批准不能单独证明该设计应继续保留。
+原型验收覆盖同版文件往返和不支持格式的明确拒绝。替换设计时，按当前行为调整测试，保留依然适用的安全、事务和故障断言。
 
-只确认生产代码可编译时使用 `mvn compile`。定向 `test` 已含前置编译阶段，不需要机械重复 `compile`。保留无匹配测试的失败行为，不用 `failIfNoTests=false` 或 `surefire.failIfNoSpecifiedTests=false` 隐藏选错测试。
+### 编译、打包和结果复用
 
-需要制品且应用测试待执行时，可用 `mvn '-Dtest=实际相关测试类' package`。已有同输入的应用测试证据，或本次仅改模组内容时，使用 `mvn -DskipTests package` 并记录为跳过测试的打包。交付可运行模组时用候选 WAR 验证受影响的作者场景。生产代码或打包资源变化按第 6 节审计 WAR。部署的干净构建按[部署指南](deployment.md#1-构建候选)处理。
-
-`-Dtest` 仅约束 Surefire。使用 `verify`、profile 或多模块 reactor 前检查 POM 及插件绑定，不能据此假定 Failsafe、其他插件或所有模块均已缩小范围。
-
-相关测试失败时先修复并重跑相关范围，不自动扩大为全量。复用本次对相同代码、资源、依赖、配置及相关环境取得的有效结果；后续改动影响证据时才重跑对应范围。不得同时运行会写同一 `target` 的 Maven 命令。
+- 只检查编译时运行 `mvn compile`。定向 `test` 已包含编译。若未匹配到测试，检查类名或方法名。
+- 既要测试又要 WAR 时可用 `mvn '-Dtest=CampaignCheckEffectsTest' package`，按实际改动替换测试类。已有同输入的应用测试结果或只改模组内容时，可用 `mvn -DskipTests package` 打包，记录本次跳过测试。
+- `-Dtest` 只选择 Surefire 用例。使用其他构建阶段、profile 或多模块工程时，检查 POM 绑定的插件和模块。写入同一 `target` 的 Maven 命令串行运行。
+- 代码、资源、依赖、配置和相关环境一致时，合并、发布或部署可以复用有效结果。修复后只补跑失败及受影响的范围。部署候选的干净构建见[部署指南](deployment.md#1-构建候选)。
 
 当前工作台的启动、规则绑定、完整文件与就绪测试见[SQLite 结构、完整文件与运行验收](#sqlite-结构完整文件与运行验收)。
 
@@ -117,43 +113,34 @@ DRAFT 语言与工具内容运行 `python3 -B tools/rule-packages/catalog-vector
 
 ## 2. 必要时的完整验证
 
-只有用户明确要求全量应用回归时才执行完整 Maven 套件。共用机制或跨域契约变化时，列出受影响的具体应用责任和覆盖缺口，补选对应测试组。发布、部署、合并、候选打包及任务收尾都按改动选择相关验证。
-
-用户要求全量时使用下列命令。`clean` 独立判断，有旧产物残留风险或需要干净候选时才使用。
+共享机制变化时，沿实际调用方补选测试。只有用户明确要求全量应用回归时才运行完整 Maven 套件。
 
 ```bash
 mvn verify
 ```
 
-Maven 验证记录实际命令、最终退出码、测试总数、失败、错误与跳过数。模组验证记录候选包、使用的 WAR（如适用）、实际运行的场景和结果。不要从截断或仍在运行的输出宣称成功，不将定向通过、零测试或跳过测试表述成全量通过。
+是否运行 `clean` 取决于旧产物风险和候选构建需要。如另建构建目录，保留源码与资源的相对路径，排除原 `target`、秘密和真实数据。
 
-全量运行中断或修正局部失败后，可保留本次已完成、输入未受影响的通过报告，只补跑失败、
-未完成及修改影响的测试。逐类核对合并覆盖与跳过原因，分别报告原命令和补跑结果；不能把
-它描述成一次全量命令通过。需要更换构建目录时复制当前源码和资源，保持相对目录结构，
-在无旧产物的目录构建候选；不要复制秘密、真实数据或旧 `target`。
+Maven 报告记录实际命令、最终退出码、测试总数、失败、错误和跳过原因。模组报告列出候选包、适用的 WAR、场景和结果。运行中断时可以复用已完成且输入未变的结果，单列未完成项、补跑范围和结果。
 
-普通构建的数据库测试使用隔离临时根及实际 SQLite 文件。外部容器、浏览器和真实平台各按下文的入口执行。
+数据库测试使用隔离的临时根与实际 SQLite 文件。外部容器、浏览器和平台验证按下文相应步骤执行。
 
 <a id="mysql-free-acceptance"></a>
 
-## 3. 无 MySQL 采用验收
+## 3. 无 MySQL 的候选验收
 
-默认产品构建和采用验收在完全无 MySQL 的清洁环境完成。下表列出旧测试责任的去向，
-便于核对保留业务的实际证据。验证报告分别记录默认构建、真实外部 WAR、完整文件和同版恢复。
-[退役与既有资料保管](design/v2/mysql-retirement.md)
+本节用于验证候选能在没有 MySQL 的环境中构建、运行、移机打开文件并恢复原库。日常修改按[第 1 节](#1-聚焦测试)选择相关测试。历史数据库及专用工具由[匹配版本](design/v2/mysql-retirement.md)保管。
 
-### 测试处置矩阵
+### 按行为定位测试
 
-| 当前测试责任 | 处置 | 目标验收证据 |
-| --- | --- | --- |
-| 纯规则、声明解释、ZIP 安全和冻结身份，例如 `ProductionRuleArtifactTest`、`Schema2CompositionGoldenTest`、`Schema2*RulesTest` | 保留；从混合测试拆出仍有消费方的断言与固定夹具 | 以现行消费者核对严格解析、Unicode、预算、算法、候选/字段覆盖链、unsupported/DRAFT 拒绝、当前摘要和原包身份。 |
-| 原包接受、来源分区和运行快照，例如 `Schema2SourceInstallationTest`、`LanguagePartitionEquivalenceTest`、`CharacterCatalogChainTest`、`Schema2SnapshotTransferServiceTest`、`JdbcSchema2*Snapshot*Test` | 迁移产品判据；旧 PARTITION、双库转存及离线票据专属断言随入口删除 | `LocalRuleLibraryTest`、`CampaignRuleBindingIntegrationTest`、`CampaignRuleBundleIsolationTest` 核对原字节与身份、导入/接受分离、缺包/未接受、顺序/覆盖、篡改、故障回滚及提交不明后的原操作查证。保留语言/工具的独立字段与字节判据，按 DRAFT 作者目录、当前规则组合和文件的各自协议核验。[来源责任处置](design/v2/mysql-retirement.md) |
-| JDBC 角色、检定、装备、休息、场景、战斗、持续效果、怪物和施法，例如 `JdbcSchema2*HistoryTest`、`Schema2CombatRuntimeServiceTest`、`Schema2SpellSaveDamageRuntimeServiceTest` | 合并已有等价断言；将缺失的业务判据迁到对应 SQLite 测试 | 由 `CampaignDomains*IntegrationTest` 等生产命令、真实 SQLite 和读回用例承担。保留手算/固定期望、原骰次序、全目标预检、子事实、精确继续点和晚写失败；未支持机制失败关闭。[领域验收索引](design/v2/domain-integration.md#可重复验收索引) |
-| 遭遇直接定位与检定分支定位 | 使用现行 SQLite 安置和根历史 | `CampaignScenePlacementIntegrationTest`、`CampaignCheckEffectsTest`、`CampaignManualIntegrationTest` 和 `StorageHttpIntegrationTest#dmPlacesEnteredCharactersAndAppliesConditionalPlacementInOneHttpCommand` 检查非相邻定位、两个检定分支、无效未选分支、晚写回滚、原收据及完整文件重开。工作台路径由 `browser-smoke.cjs` 验证。[定位合同](design/v2/world-and-scene-spaces.md#直接定位与分支定位) |
-| `BusinessWriteTransactionsTest`、`BusinessWriteGuardSchemaTest`、`MySqlIntegrationIT` 的事务责任 | 迁移可观察的事务断言；首条 SQL 守卫、DBCP 复位及连接目标保护随 MySQL 实现删除 | 用 `CampaignCheckEffectsTest`、`CampaignDomainRecoveryTest`、`CampaignStorageServiceTest`、`CampaignStorageLifecycleTest`、`CampaignStorageCrashTest` 等验证串行、过期版本、同键重放/异意图、零 RNG/写入的预检拒绝、晚失败整笔回滚及 UNKNOWN 查证。逐项读回事实、根/子历史、效果、版本和收据。 |
-| SQLite 结构、文件、备份恢复、Host/玩家及安全 | 保留 | 保留 `StorageSchemaCatalogTest`、`SqliteSchemaTest`、`CampaignFileVectorTest`、`CampaignCodecTest`、故障/平台用例、HTTP/浏览器与手工入口。核对格式 5 的独立字节向量、同模型格式 4 的读取、不支持格式和损坏文件的拒绝、退役路由 `404`、会话和存档秘密边界。[SQLite 验收](#sqlite-结构完整文件与运行验收) · [玩家测试](#玩家参与原型验证) |
-| MySQL 静态迁移、schema/授权、诊断、真实 JDBC 验收、旧存档与 Host 专属实现 | 随对应实现删除，包括 `SchemaMigrationsTest`、`RuleSchemaMigrationsTest`、`DatabaseDiagnosticsTest`、`MySqlIntegrationTestSupportTest`、`LanguagePartitionJdbcIT`、`verify-language-jdbc.py` 及其脚本测试 | format 1 和内部 format 2 的专属读写与 JDBC 恢复测试随入口退出；现行测试独立核对格式 5 文件的完整性，确认不支持的格式和敏感字段会被拒绝。发布资格、规范编码及作者向量按各自消费方保留。明确选择的旧版维护使用匹配旧版的隔离入口。 |
-| 作者源与独立向量 | 保留 SQLite 成品 Python/JDK 场景、ZIP 一致性检查、DRAFT `catalog-vector.py` 和 `rule-vectors-test.py` 中保留格式的断言 | 固定应用夹具在 Surefire，交付原包用候选 WAR。独立手写期望覆盖可玩组合及 DRAFT 目录各自承诺的内容。移除专属路径前逐项核对自带 SQL、旧数据库快照行、JDBC 代理或 golden 向量的剩余消费方。 |
+| 验证对象 | 现行入口与预期 |
+|---|---|
+| 作者声明、ZIP 和规则身份 | `ProductionRuleArtifactTest`、`Schema2CompositionGoldenTest` 检查解析、Unicode、预算、覆盖链和摘要。正式作者内容另用候选包场景或 DRAFT 目录向量。 |
+| 本机规则库与战役绑定 | `LocalRuleLibraryTest`、`CampaignRuleBindingIntegrationTest`、`CampaignRuleBundleIsolationTest` 核对原包字节、导入与接受、加载顺序、缺包、篡改、回滚及结果查证。 |
+| 角色、战斗与施法 | `CampaignDomainsIntegrationTest` 和 `CampaignDomainsCombatIntegrationTest` 核对规则结果、原骰顺序、目标、历史及中途恢复。其他能力见[领域索引](design/v2/domain-integration.md#可重复验收索引)。 |
+| 直接定位与检定分支 | `CampaignScenePlacementIntegrationTest`、`CampaignCheckEffectsTest`、`CampaignManualIntegrationTest` 和 `StorageHttpIntegrationTest#dmPlacesEnteredCharactersAndAppliesConditionalPlacementInOneHttpCommand` 覆盖定位、两分支预检、回滚、收据及重开。工作台用 `browser-smoke.cjs` 验证。[定位规则](design/v2/world-and-scene-spaces.md#直接定位与分支定位) |
+| 写入与故障 | `CampaignDomainRecoveryTest`、`CampaignStorageServiceTest`、`CampaignStorageLifecycleTest` 和 `CampaignStorageCrashTest` 检查过期请求、幂等、整笔回滚、中断和提交结果查证。 |
+| 结构、文件及访问控制 | `StorageSchemaCatalogTest`、`SqliteSchemaTest`、`CampaignFileVectorTest` 和 `CampaignCodecTest` 验证结构、格式 5 的独立字节向量和非法文件拒绝。按 [SQLite 验收](#sqlite-结构完整文件与运行验收)和[玩家测试](#玩家参与原型验证)检查已退役路由、会话和敏感字段隔离。 |
 
 ### 两个清洁环境
 
@@ -673,14 +660,9 @@ node tools/storage/browser-combat-smoke.cjs /absolute/empty/combat-screenshots
 HP 和法术位共同变化，以及 FINAL 重开后事实不变。随机先攻和命中按实际结果处理，
 不通过注入固定骰子绕过生产路径。报告、截图和完整示例存档属于测试输出，不进入 WAR。
 
-WAR 须包含 `/storage/campaign-schema.json`、第 6 节所列准确规则 ZIP 和领域类型、严格聚合/领域引擎、
-结构/运行服务、SQLite JDBC、Host 入口和对应静态资源；不得包含测试 launcher、真实
-db/journal、保存文件或本地根。浏览器、真实 SQLite/HTTP、纯规则及故障测试分别承担
-其实际场景责任，不能互相代替。自由卡、MANUAL/SAVING_THROW、有序检定效果、焦点和共享
-网格由上述领域测试及浏览器路径共同验收，同时核对其与 schema-2 规则卡的隔离。
-周期 AUTO/轮换是容量测量后的后续能力，当前测试按每命令耐久与显式完整保存验收。
-下列是[全域实施路线](design/v2/storage-data-map-and-rollout.md)的当前完整验收责任，
-各候选以实际执行结果判断，不从测试类或本文列表推定通过、完整 SRD 发布或平台断电耐久。
+工作台验收用实际表单核对自由卡、固定修正和豁免检定、有序后果、焦点与共享网格。规则角色和自由卡分别验证各自的输入权限。保存测试覆盖每条命令的持久化、初始保存、手动保存和最终保存。
+
+涉及[运行与文件存储](design/v2/storage-data-map-and-rollout.md)时，从以下项目中选择受影响的部分。
 
 - 纯计划：独立字段/结构期望覆盖 JSON 严格解析、类型/默认值/键/约束、模块和外键依赖、
   完整未来写入足迹、确定性顺序及计划摘要。拒绝材料不得分配目录、执行 DDL 或消费 RNG。

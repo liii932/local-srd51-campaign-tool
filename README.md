@@ -1,123 +1,70 @@
 # Local 5E Campaign Tool
 
-Local 5E Campaign Tool 帮助一名 DM 在本机主持 D&D 5e 2014 战役。打开 `http://127.0.0.1:8080`，输入战役名称，使用应用随附的标准规则开团。角色、行动、骰点和历史由本机 SQLite 保存。结束战役后可用完整文件继续游戏。可选的玩家 HTTPS 入口默认关闭。
+Local 5E Campaign Tool 帮助一名 DM 在本机主持 D&D 5e 2014 战役。DM 可以独自管理整桌，也可以邀请玩家在各自的设备上查看角色卡、提议行动和处理反应。战役保存在本机，玩家 HTTPS 入口默认关闭。
 
-本项目是原型，支持当前版本的战役文件。已实现的职业、法术和动作范围见[产品说明](./docs/product.md)。
+[安装与启动](docs/getting-started.md) · [主持第一场战斗](docs/dm-workbench-playtest.md) · [当前规则范围](docs/product.md#当前可用范围) · [开发与验证](#构建与测试)
+
+## 从一场冒险开始
+
+部署后打开 `http://127.0.0.1:8080`，进入主持工作台。可以从三种方式开始。
+
+| 想做什么 | 如何开始 |
+|---|---|
+| 用现成的队伍熟悉战斗 | 点击“开始狼舍战役”。四名角色和一只守洞狼已经就位。按[试跑指南](docs/dm-workbench-playtest.md#角色的普通攻击)选择攻击者、目标和手中武器，查看骰点、伤害及剩余 HP。 |
+| 主持连续冒险 | 在工作台加载本机[战役包](docs/campaign-packs.md)，如仓库中的[林道与旧天文台](docs/examples/journey.json)。按[连续试跑](docs/dm-workbench-playtest.md#用公开样例试跑连续冒险)带队调查、战斗、旅行和回访。单场遭遇可用[林道伏击主持单](docs/ambush.md)。 |
+| 自己建队 | 输入战役名称，使用标准规则创建。建好角色后安排位置、设置场景，再进入探索或战斗。参见[短冒险流程](docs/storage-vitality-loop.md#跑一段短冒险)。 |
+
+工作台左栏管理规则库和玩家，右栏显示角色卡和局部地图。开战前可在“设置开场”中分组、调整隐匿和先攻顺序。点击地图填入移动目标，提交后在命令输出中查看结果。战役记录保留早先的行动和便笺。[工作台操作](docs/storage-vitality-loop.md#战役工作台)
 
 ## 当前已实现
 
-DM 入口的 `/` 和 `/host` 均返回 `303`，转到 `/host/storage`。操作见 [SQLite 战役工作台](./docs/storage-vitality-loop.md)。
-首次体验可按[短冒险流程](./docs/storage-vitality-loop.md#跑一段短冒险)完成建队、探索、战斗和保存后继续；
-隔离本地启动、存档重开耗时对照与浏览器验收见[测试指南](./docs/testing.md#sqlite-结构完整文件与运行验收)。
-使用标准规则即可开始。要使用外部包或家规组合，在“自定义规则组合”中逐包审阅、接受并预览。工作台可以：
+### 角色与成长
 
-- 创建标准数组的人类或矮人 fighter、Life-domain cleric 或 Wizard PC/NPC，保存初始卡、当前卡和完整角色历史。标准包矮人穿重甲时保有 25 尺步速，家规可分别调整[基础步速、重甲策略、减速量和力量门槛](docs/rules/schema-2-combat-authoring.md#步行来源)；
-- 矮人可选山丘矮人亚种，标准[强韧](docs/rules/schema-2-character-statistics.md#山丘矮人强韧)在一级和以后每个角色总等级各增加 1 点最大 HP。
-- DM 可用[被动检定](docs/rules/schema-2-character-foundations.md#被动检定)判断反复搜寻等任务是否成功。标准包采用 10 加适用修正，优势加 5、劣势减 5，可预设成败后果并在保存重开后继续。
-- 两名角色争抢同一件物品时，DM 可发起[对抗检定](docs/rules/schema-2-character-foundations.md#对抗检定)。双方分别掷骰，标准包领先 1 分即胜，检定变体需领先 2 分。
-- 角色结伴过沼泽等共同任务可用[团队属性检定](docs/rules/schema-2-character-foundations.md#团队属性检定)。每人各掷一次检定，标准包至少一半成功即全队成功，检定变体要求三分之二。
-- DM 可在智力（历史）检定中选择“辨认石工作品来历”。矮人的[石工知识](docs/rules/schema-2-character-foundations.md#石工知识)在标准包下提供双倍熟练加值。
-- 一级游荡者选四项职业技能和两项专精，使用灵巧或远程武器合格命中后可选择偷袭，每个战斗回合限一次。二级可用附赠动作疾走、撤离或躲藏。[游荡者合同](docs/rules/schema-2-rogue.md)
-- 按随附规则建一级战士时，主持人须选定防御风格。穿甲时 AC 加一。二级战士可发动动作如潮，在同一回合再攻击一次或疾走。[防御风格与动作如潮](docs/rules/schema-2-fighter-actions.md)
-- 单职业战士 1 级正常取得[回气](docs/rules/schema-2-second-wind.md)，在本人战斗回合用附赠动作恢复 `1d10＋战士等级` HP，次数随标准短休或长休恢复；
-- 五级战士可在同一回合抓住对手、用第二击推倒，再拖带移动。目标可选择防守技能并在自己的回合挣脱。[近战控制玩法](docs/rules/schema-2-melee-control.md)
-- 单职业战士正常升到 5 级取得[额外攻击](docs/rules/schema-2-extra-attack.md)，自己回合的每个 Attack 动作可攻击两次，6 级保持；首击后的余数随完整文件保存恢复；
-- 单职业战士 3 级选择勇士后取得[精通重击](docs/rules/schema-2-improved-critical.md)，3–6 级的普通近战、短弓和近战借机或 Ready 攻击选中 19 或 20 时重击。
-- 由现有纯规则消费者执行已接入的成长/ASI/多职业、熟练、检定、装备、健康、休息与资源命令；
-- 使用有限普通战斗、移动、机会攻击、施法反应、法术书和奥术回想。法师和牧师可在建卡时选择[已知戏法](docs/rules/schema-2-cantrips.md)，在法术位用完后以普通动作施放 Fire Bolt 或 Sacred Flame。二级塑能学派法师施放一环燃烧之手时，可以保护锥形内至多两名自己看得见的其他生物。[法术塑形](docs/rules/schema-2-spell-save-damage.md#法术塑形)
-- 在工作台按规则怪物的步速逐格移动，玩家可对向本人揭示的怪物借机攻击或放弃。角色卡和主持端可核对普通动作、附赠动作、反应和剩余移动。[回合与移动](docs/rules/schema-2-combat.md)
-- 合格近战使目标降至零 HP 时，攻击者可选择击昏或正常结算。DM 可指定出口，成员沿实际路径撤出。确认停战后，从保留下来的位置、HP 和装备继续探索。[战斗交接](docs/rules/schema-2-combat.md#combat-handoff)
-- 开战时，DM 可指定谁尝试隐匿，并让同类怪物共用先攻骰。每名参战者分别判断是否受惊，首个本人回合结束后即可反应。[遭遇开场](docs/rules/schema-2-combat.md#encounter-opening)
-- 规则角色可在探索中或本人战斗回合[主动卧倒、双倍成本爬行和起身](docs/rules/schema-2-prone.md)；探索卧倒不耗时，移动与起身各推进六秒，战斗起身花半速；复用倒地攻防、OA 与 Ready 移动，姿态和未决路径随完整文件恢复；
-- 建立世界节点、路线及有界网格场景，显式入退场、旅行与切换唯一执行焦点；后台时钟、角色、效果与未决动作冻结；
-- 点击“开始狼舍战役”即可使用四名预设 PC、一只守洞狼、一个战场和两个相连的世界节点。也可从本机 JSON 文件创建独立战役。[战役包](docs/campaign-packs.md) · [DM 工作台试跑指南](docs/dm-workbench-playtest.md)
-- 用[林道伏击主持单](docs/ambush.md)练习四对四遭遇，或加载[林道与旧天文台](docs/examples/journey.json)，让四名一级角色调查、旅行、换场、再次遭遇并原路回访。工作台为同行队员建议空闲落点，支持取回本人掉落物和翻查早期便笺。[连续冒险验收](docs/testing.md#continuous-adventure)
-- 在工作台左栏管理规则库与玩家，右栏翻阅角色卡、缩放和拖动局部地图。开战前可在“设置开场”中批量分组、逐人调整同分顺位。中栏可展开战斗地图、命令输出和战役记录，选择操作页签会收起记录或输出。点格只填写移动表单，执行后可核对实际行动、原骰和结果。同名保存点可按文件标识、保存时间、记录数和地点区分。[战役工作台](./docs/storage-vitality-loop.md#战役工作台)
-- DM 为角色选“攻击”、目标和持用的武器后即可执行。首击自动开始攻击动作，额外攻击沿用剩余次数。命令输出显示命中结果、伤害、目标生命值变化或失败原因。命令输出和战役记录默认各显示最近 100 条，展开时定位到最新一条。[狼舍试跑](./docs/dm-workbench-playtest.md#角色的普通攻击)
-- 角色可双手持短弓，逐支用箭。骷髅可在自己的回合射击。射程、近身敌人和护盾术都实际参与命中判定。[短弓与远程攻击](docs/rules/schema-2-ranged-attacks.md)
-- 狼与地狱犬都可在本人回合或借机时啮咬。狼命中后目标做 DC 11 力量豁免，失败倒地。主持人可在借机或护盾术窗口保存重开，在战役记录查看原骰和姿态。[怪物近战与借机攻击](docs/rules/schema-2-monster-attacks.md)
-- 保存有限怪物吐息/充能、持续效果、DM 抗魔区域、唯一安置、简单物品、角色状态与消息根历史；
-- 管理独立的 DM-managed 自由卡、基础字段、职业等级和熟练，为 MANUAL/SAVING_THROW 检定设置有序后果，
-  在同一运行内复用检定草稿，并在共享网格上使用 DM 裁定战斗和阵营。
-- 在一个 SQLite 事务提交完整领域后果、历史、版本与幂等结果；保存初始及当前完整 JSON，下载/上传导入、同版重开，显式恢复或精确放弃残留。
+标准规则可用标准数组创建人类、矮人和山丘矮人的 PC 或 NPC。矮人穿重甲时保有 25 尺步速，可使用[石工知识](docs/rules/schema-2-character-foundations.md#石工知识)。山丘矮人每个角色等级还会从[强韧](docs/rules/schema-2-character-statistics.md#山丘矮人强韧)获得额外最大 HP。
 
-标准规则使用 WAR 随附身份清单中的四个准确原包。若某个原包损坏，仅依赖它的内置组合不可用。
-自定义组合可选用本机规则库里已导入、接受的内置或外部原包。组合最多八包，
-经过严格生产 reader、依赖/覆盖组合及当前机制与创建模板的完整支持校验。随附家规让运动默认使用感知，DM 也可为长途游泳选用体质（运动）。该组合的固定直接伤害为 3，工匠初始语言为侏儒语。[标准包指南](./rule-packages/srd51-runtime/package-guide.md) · [家规说明](./rule-packages/srd51-runtime/dm-runtime-check-variant/package-guide.md)
-创建、候选、结算、来源展示和恢复使用同一战役
-冻结上下文；不能在活动战役中切换。它们不是完整 SRD `RELEASED` 发布，
-不借用旧完整规则族的 `DRAFT` 身份。Fighter 支持到职业 6 级、Life-domain cleric 到 2 级、
-Wizard 到 5 级。二级生命领域牧师可在本人回合呈示圣徽，分配治疗或驱散亡灵。[引导神力](docs/rules/schema-2-channel-divinity.md)
+| 职业 | 支持的职业等级 | 玩法举例 |
+|---|---|---|
+| 战士 | 1–6 | [防御风格与动作如潮](docs/rules/schema-2-fighter-actions.md)、[回气](docs/rules/schema-2-second-wind.md)、勇士的[精通重击](docs/rules/schema-2-improved-critical.md)、五级的[额外攻击](docs/rules/schema-2-extra-attack.md) |
+| 游荡者 | 1–2 | 一级选择四项职业技能与两项专精，符合条件的命中可以追加[偷袭](docs/rules/schema-2-rogue.md)。二级可用附赠动作疾走、撤离或躲藏。 |
+| 生命领域牧师 | 1–2 | 祝福术、疗伤术和圣火术。二级可用[引导神力](docs/rules/schema-2-channel-divinity.md)分配治疗或驱散亡灵。 |
+| 法师 | 1–5 | 法术书、准备法术、[奥术回想](docs/rules/schema-2-arcane-recovery.md)、护盾术和法术反制。塑能学派法师用一环燃烧之手时可[保护锥形内的同伴](docs/rules/schema-2-spell-save-damage.md#法术塑形)。 |
 
-未接入的职业特性保留目录元数据，不自动授予。
-准确领域覆盖、现行能力差异及剩余采用门见[领域接合表](./docs/design/v2/domain-integration.md)。
+[产品说明](docs/product.md)列出各等级实际开放的特性、[职业戏法](docs/rules/schema-2-cantrips.md)和多职业限制。需要自行裁定的角色可用自由卡，直接记录属性、职业、熟练和生命值，在同一张地图上参与 DM 裁定的遭遇。
 
-战役默认存放在运行账号的 `${user.home}/.dndtool/campaigns`。通过 `DND_STORAGE_ROOT` 可指定其他私有目录。
+### 探索与战斗
 
-本机规则库负责准确原包和接受账本，作者工具单独校验 DRAFT 目录与规则制品。
-通用外部规则安装、完整 SRD 发布、完整通用 archive format 2 和跨版本存档兼容
-不由此有限应用模型自动完成。当前业务/根/接受在一个 SQLite 事务提交，未知结果显式
-恢复；每命令耐久和 INITIAL/MANUAL/FINAL 承担保存责任，周期 AUTO/轮换仍为后续目标。
-DM-managed 自由卡与有限规则角色各自校验，不自动互相转换；具体操作和限制见
-[SQLite 战役操作台](./docs/storage-vitality-loop.md)。
+- 检定可以预设成败后果。反复搜寻可用[被动检定](docs/rules/schema-2-character-foundations.md#被动检定)，争抢物品可用[对抗检定](docs/rules/schema-2-character-foundations.md#对抗检定)，结伴过沼泽可用[团队属性检定](docs/rules/schema-2-character-foundations.md#团队属性检定)。
+- 世界节点之间可旅行。局部场景使用五尺网格。DM 选择当前推进的场景，其他场景的时间和待处理动作暂停。回访时可以从原来的位置和进度继续。
+- [遭遇开场](docs/rules/schema-2-combat.md#encounter-opening)逐人判断受惊。战斗支持[移动与反应](docs/rules/schema-2-combat.md)、[短弓和箭支](docs/rules/schema-2-ranged-attacks.md)、[擒抱与推撞](docs/rules/schema-2-melee-control.md)、[卧倒、爬行与起身](docs/rules/schema-2-prone.md)。狼和地狱犬可在自己回合或借机时[啮咬](docs/rules/schema-2-monster-attacks.md)，地狱犬还能[吐息和充能](docs/rules/schema-2-monster-breath.md)。
+- 合格的近战命中可选择击昏。角色能从指定出口撤出，停战后按原位置、生命值与装备继续探索。[战斗交接](docs/rules/schema-2-combat.md#combat-handoff)
+
+### 规则、保存与继续
+
+标准规则使用应用随附的四个规则包。需要家规时，在“自定义规则组合”中审阅、接受并按顺序选择最多八个包。应用检查依赖和支持范围。例如[检定变体](rule-packages/srd51-runtime/dm-runtime-check-variant/package-guide.md)把运动的默认属性改为感知，也允许 DM 为长距离游泳选择体质（运动）。战役开始后固定使用选定的组合。[标准包指南](rule-packages/srd51-runtime/package-guide.md)
+
+每条成功的命令都写入本机 SQLite。手动保存可以保留待决反应、已付资源和骰点，正常结束会生成最后一份完整文件。重新打开文件可从保存点继续。遇到意外中断时，先在工作台处理未结束的运行。[保存与恢复](docs/storage-vitality-loop.md#保存导入删除与残留)
+
+工作台只读写当前应用模型的 `RULE_BOUND_CAMPAIGN` 格式 5 文件，每份文件包含全部历史卷、未封存的操作和冻结规则。
+导入时会拒绝其他格式。工作库残留只能用匹配的应用版本恢复。
+[操作与校验流程](./docs/campaign-operation-flows.md)列出检定、场景动作、保存和恢复的检查时点。
+
+移机时保留同版应用和完整文件，自定义组合还要在目标机器上导入并接受匹配的原包。默认存储目录是运行账号的 `${user.home}/.dndtool/campaigns`，可用 `DND_STORAGE_ROOT` 指定其他私有目录。[备份清单](docs/backup-and-restore.md)
 
 ## 产品目标
 
-完整规则目标以 D&D 5e 2014 的 SRD 5.1 为规则与许可边界，包括：
+项目以 D&D 5e 2014 的 SRD 5.1 为规则范围，目标覆盖角色构筑、冒险、战斗、装备、法术、怪物和魔法物品。服务端计算有明确规则的结果，DM 对需要叙事判断的部分作出裁定。
 
-- 完整角色构筑、升级、多职业、种族、背景、职业能力、熟练项和专长；
-- 通用检定、豁免、攻击、伤害、治疗、死亡豁免、休息和资源恢复；
-- 先攻、轮次、回合、动作、附赠动作、反应、移动、距离、范围和状态；
-- 法术目录、已知/准备法术、法术位、成分、目标、区域、专注、仪式和升环；
-- 武器、护甲、冒险装备、货币、价格、负重、消耗品、魔法物品和同调；
-- 完整 SRD 怪物属性块、能力、动作、反应、抗性、免疫、CR/XP 和遭遇支持；
-- 可确定规则由服务端自动计算；需要叙事判断的规则通过类型化 DM 裁定记录处理。
-
-完整范围、自动化边界和兼容原则见[完整 SRD 5.1 覆盖目标](./docs/rules/srd-5.1-complete.md)。
-本文所列目标不是对当前版本已完成功能的声明。
-
-[产品说明](./docs/product.md)区分当前行为和 v2 使用流程；[v2 设计导航](./docs/design/v2/README.md)
-记录[四层职责与执行](./docs/design/v2/module-layering.md)、[模组接口与组合](./docs/design/v2/module-interface-baseline.md)、
-[本机规则库](./docs/design/v2/local-rule-library.md)、[私有运行存储](./docs/design/v2/rule-storage-and-versioning.md)、
-[完整战役文件](./docs/design/v2/save-and-recovery.md)及[生命周期](./docs/design/v2/runtime-and-transactions.md)。
-当前 SQLite 运行按[世界与场景](./docs/design/v2/world-and-scene-spaces.md)维护每个空间的
-逻辑时钟及唯一安置。DM 裁定本次旅行耗时，角色恢复资格按累计实际经历时间计算。
-工作台写出 `RULE_BOUND_CAMPAIGN` 格式 5，每份文件包含全部历史卷、未封存的操作和冻结规则。
-可读取同一应用模型的格式 4 文件。其他模型的战役文件和工作库应保留匹配的应用版本。
-[操作与校验流程](./docs/campaign-operation-flows.md)列出检定、场景动作、保存和恢复的检查时点。
-新建和文件打开均核对所绑定的完整规则，自定义组合还要核验本机接受记录。活动运行、保存及本机残留恢复使用冻结材料。
-目标以应用随版本交付的[JSON 表结构声明](./docs/design/v2/storage-schema-and-planning.md)，
-按规则、机制、历史与未决状态闭包建立每次打开独占的 SQLite 运行空间，使用完整 JSON
-保存与同版残留显式恢复。[数据覆盖与替换路线](./docs/design/v2/storage-data-map-and-rollout.md)
-列出全部现行表组、公共接口和分步验收。当前 SQLite 已接合有限规则下的角色、冒险与战斗
-聚合及同版完整文件；逐领域采用和剩余差异以[接合表](./docs/design/v2/domain-integration.md)为准，
-完整 SRD 与通用完整 v2 发布门仍未完成。
-具体机制的设计与采用按[机制接入责任清单](./docs/design/v2/mechanism-integration-checklist.md)逐项核对。
-设计进入项目文档不表示功能已实现或完整规则已发布。
+[机制覆盖表](docs/rules/srd-5.1-coverage.md)列出已实现的玩法和缺口。[完整 SRD 规则族](docs/rules/srd-5.1-complete.md)处于 DRAFT，按跨领域条件发布。开发者可从 [v2 设计导航](docs/design/v2/README.md)查找专题，用[机制接入指南](docs/design/v2/mechanism-integration-checklist.md)选择验证范围。
 
 ## 产品边界
 
-DM 通过本机 loopback 操作。SQLite 的可选玩家原型使用独立 HTTPS 入口，支持邀请审批、
-PC 控制分配、明确共享、有限服务端候选动作、DM 裁定和操作收据查证。玩家可在共享场景中
-按本人角色的视角查看规则怪物的当前或最后已知格位，用近战武器或短弓攻击，并看到命中、实际伤害和击倒结果。DM 可布置掩护，地精可用附赠动作躲藏或撤离。[躲藏、观察与掩护](./docs/rules/schema-2-observation.md)
+DM 入口只绑定本机环回地址。可选的玩家 HTTPS 入口需要单独配置。DM 逐人批准加入，分配角色控制权和共享范围。玩家只能查看获准的内容，从服务端给出的行动中选择。怪物的当前或最后已知位置按各角色的观察结果显示。[躲藏、观察与掩护](docs/rules/schema-2-observation.md)
 
-共享行动记录时，获准玩家也能读到此前写入的战役便笺。主持秘密请另行保管，开启共享前先在[工作台](./docs/dm-workbench-playtest.md#用公开样例试跑连续冒险)核对便笺和接收成员。
+**共享行动记录会一并共享此前写入的战役便笺。** 开启共享前请核对便笺和成员，主持秘密另行保管。
 
-Host 接口与完整战役文件
-仅对 DM 开放。监听需要显式配置，应用不会自行创建 Connector。
-使用范围见[运行合同](./docs/storage-vitality-loop.md)，边界见[安全说明](./docs/security.md)，
-隔离验证见[玩家参与原型](./docs/testing.md#玩家参与原型验证)和[四人战斗、存档重开与停战交接](./docs/testing.md#four-player-combat)。真实局域网部署、证书信任和外部设备验收
-仍需完成。
+主持接口和完整战役文件只对 DM 开放。项目不提供公网服务、匿名旁观、全局玩家账号、多 DM、聊天或投票。规则包声明内容，应用负责执行和数据库结构。脚本插件、用户提供的 SQL、公开 API 和推送均在当前范围之外。
 
-以下仍不属于目标范围：
-
-- 公网、端口转发、云端中继、全局玩家账号、多 DM、匿名旁观、聊天和投票；
-- `/display`、`/api/public/*` 和无需认证的战役投影；
-- WebSocket、推送、脚本插件、模组/用户提供的任意 DDL 和 JSON 数据库属性袋。
-  目标运行空间由应用自有 JSON 声明表、列、键、约束与依赖，编译为 SQLite DDL；
-  模组作者提供规则内容，应用负责结构和执行能力。
-
-完整范围与边界见[架构文档](./docs/architecture.md)。
+[配置玩家入口](docs/deployment.md#可选玩家-https-入口) · [安全说明](docs/security.md) · [四人战斗与恢复验证](docs/testing.md#four-player-combat) · [架构](docs/architecture.md)
 
 ## 技术栈
 
@@ -189,8 +136,7 @@ python3 -B tools/rule-packages/verify-module-scenario.py --war target/dnd-tool-s
 - 客户端不能指定骰点、选中骰、派生修正、最终结果、效果算法或规范业务身份；
 - 未知、重复、未发布、摘要不一致或不受支持的冻结规则必须失败关闭；
 - 权威状态、事件、骰子、效果、字段变化、版本和幂等结果在同一事务提交或回滚；
-- SQLite 完整 JSON 保留当前有限模型的状态、历史与规则材料，排除玩家凭据、私钥和本机控制材料；
-- 数据库账号按迁移、运行和只读验收职责分离。
+- SQLite 完整 JSON 保留战役状态、历史与规则材料，排除玩家凭据、私钥和本机控制材料。
 
 ## 项目结构
 
@@ -212,19 +158,17 @@ tools/              规则制品与摘要校验、SQLite 隔离启动和验收�
 
 ## 文档索引
 
-The [English SRD 5.1 semantic specification](./docs/semantics/srd-5.1/README.md)
-defines source behavior independently of runtime support. Its coverage ledger
-tracks semantic drafting and source review separately from implementation.
+[英文 SRD 5.1 语义说明](docs/semantics/srd-5.1/README.md)整理原文规则和项目解释。具体玩法的实现与限制见[应用覆盖表](docs/rules/srd-5.1-coverage.md)。
 
 | 文档 | 内容 |
 |---|---|
 | [快速开始](./docs/getting-started.md) | 环境前提、构建、配置和最小启动验收 |
 | [产品说明](./docs/product.md) | 当前行为、v2 使用流程与暂缓范围 |
-| [SQLite 当前有限战役](./docs/storage-vitality-loop.md) | 规则选择、领域运行、严格完整文件与显式恢复 |
-| [领域接合表](./docs/design/v2/domain-integration.md) | 当前实际覆盖、旧能力差异和剩余接合门 |
-| [v2 设计基线](./docs/design/v2/README.md) | 已确定的目标设计、实现差异和采用前提 |
-| [模组分层与执行架构](./docs/design/v2/module-layering.md) | 核心/机制/规则内容/UI、接口、事实 owner 与分步端到端验收 |
-| [规则行为接口验证](./docs/design/v2/rule-behavior-interface-validation.md) | 16 个 SRD 样例、原接口判定、修订合同的纸面复验与当前程序支持 |
+| [战役工作台](docs/storage-vitality-loop.md) | 规则选择、行动、选档与恢复 |
+| [领域索引](docs/design/v2/domain-integration.md) | 各项功能的代码、数据与测试入口 |
+| [v2 设计导航](docs/design/v2/README.md) | 当前实现、设计目标和相关专题 |
+| [模组分层](docs/design/v2/module-layering.md) | 应用、规则内容和界面如何协作 |
+| [规则行为示例](docs/design/v2/rule-behavior-interface-validation.md) | 16 个 SRD 示例的设计推演和程序支持范围 |
 | [本机规则库](./docs/design/v2/local-rule-library.md) | 准确原包、独立接受、组合准备及移机打开 |
 | [世界与场景焦点](./docs/design/v2/world-and-scene-spaces.md) | 当前节点与二维网格、单焦点和全状态恢复，及跨空间被动因果目标 |
 | [时间与日历](./docs/design/v2/time-and-calendar.md) | 目标空间钟、自然日和黎明、个人经历与期限迁移 |
@@ -235,8 +179,8 @@ tracks semantic drafting and source review separately from implementation.
 | [存储数据覆盖与替换路线](./docs/design/v2/storage-data-map-and-rollout.md) | 当前表组/领域/所有者映射、公共接口、配置切换、实施步骤与验收 |
 | [Agent 项目上下文](./docs/agent-context.md) | 新会话使用的精简项目地图和权威资料索引 |
 | [架构](./docs/architecture.md) | 产品范围、组件、事务与信任边界 |
-| [规则数据库分离设计](./docs/rule-database-separation.md) | 当前存储、双 schema 职责及 v2 采用边界 |
-| [schema 2 制品与安装接受](./docs/rules/schema-2-installation-and-acceptance.md) | 原始 ZIP、生产摘要、审阅绑定、独立接受和提交查证 |
+| [规则与战役存储](docs/rule-database-separation.md) | 随附包、本机规则库和战役工作库的分工 |
+| [规则包导入与接受](docs/rules/schema-2-installation-and-acceptance.md) | 原始 ZIP、摘要、审阅、接受和结果查证 |
 | [schema 2 来源到运行快照](./docs/rules/schema-2-runtime-snapshot.md) | 历史来源与运行快照保管、当前冻结组合与直接恢复入口 |
 | [schema 2 初始语言／工具授予](./docs/rules/schema-2-proficiency-grants.md) | 真实来源与稳定槽、原子授予字段、跨模组选择和固定快照计划 |
 | [schema 2 检定、装备与健康作者来源](./docs/rules/schema-2-foundation-authoring.md) | 四类类型化定义、字段和引用、负修正、清空、纯组合与真实来源边界 |
@@ -271,10 +215,4 @@ tracks semantic drafting and source review separately from implementation.
 
 ## 参与开发
 
-提交修改前请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)；自动化代理还应遵守 [AGENTS.md](./AGENTS.md)。
-
-- 按完整 SRD 5.1 目标做最小领域切片，并准确区分当前行为与目标行为；
-- 不修改已经应用的编号迁移，应新增下一条前向迁移；
-- 按上方验证入口核对模组内容，应用改动验证受影响的机制及调用方；
-- 生产代码或资源变化时审计生成的 WAR；
-- 不提交构建产物、数据库秘密、Tomcat 外部配置、日志、备份或真实存档。
+从[贡献指南](CONTRIBUTING.md)选择适合改动的验证方式。自动化贡献者另见[仓库说明](AGENTS.md)和[项目地图](docs/agent-context.md)。
