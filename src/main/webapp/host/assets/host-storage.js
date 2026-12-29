@@ -4,6 +4,7 @@
   const byId = id => document.getElementById(id);
   let view = null;
   let busy = false;
+  let commandBlock = '';
   const savedFiles = window.DndHostSaveFiles.create({endpoint, command});
   let manualSelected = null;
   let workspaceScope;
@@ -112,7 +113,17 @@
     IDEMPOTENCY_CONFLICT: '本次操作与已接受的操作不一致，请刷新后重试。',
     INVALID_REQUEST: '请检查输入和操作字段，必要时刷新后重试。'
   };
-  const message = text => { byId('storage-message').textContent = text; };
+  const message = text => { byId('storage-message').textContent = commandBlock || text; };
+  function blockCommands(feedback, failure) {
+    commandBlock = feedback;
+    message(feedback);
+    if (failure) console.error('工作台状态更新失败', failure.cause || failure);
+    // Keep the log, its paging controls and the panel tabs available for verification.
+    for (const button of document.querySelectorAll('#storage-idle button, #campaign-operations button, #domain-combat-controls button, #storage-domain button'))
+      button.disabled = true;
+    for (const receipt of document.querySelectorAll('.action-receipt')) receipt.remove();
+    return {feedback};
+  }
   function setBusy(value, text) {
     busy = value;
     byId('storage-workspace').disabled = value;
@@ -1858,9 +1869,18 @@
       else if (attack) appendCommandOutput(result.feedback, true);
       return result;
     }
-    const event = battleHistory(battle.combatId)?.events.findLast(entry => entry.operationId === result.receipt.requestId);
-    const root = domain().roots.findLast(entry => entry.operationId === result.receipt.requestId);
-    if (!event || !root) return result;
+    try {
+      showCombatReceipt(battle, command, result.receipt, fromCommandLine);
+      return result;
+    } catch (failure) {
+      return displayFailure(result.receipt, failure);
+    }
+  }
+  function showCombatReceipt(battle, command, receipt, fromCommandLine) {
+    const attack = ['ATTACK', 'MONSTER_ATTACK'].includes(command.kind);
+    const event = battleHistory(battle.combatId)?.events.findLast(entry => entry.operationId === receipt.requestId);
+    const root = domain().roots.findLast(entry => entry.operationId === receipt.requestId);
+    if (!event || !root || root.sequence !== receipt.sequence) throw new Error('战斗回执与战役记录不符');
     const budget = battleHistory(battle.combatId)?.turnBudgets?.[command.actorId];
     const details = [...combatAudit(event), ...placementHistory(root), ...clockHistory(root)];
     if (budget && ['MOVE', 'DODGE', 'ATTACK', 'MONSTER_ATTACK'].includes(command.kind)) {
@@ -1886,7 +1906,6 @@
     }
     if (lines.length) appendCommandOutput(lines.join('\n'), false, true, rolls.join('\n'));
     else if (!fromCommandLine) appendCommandOutput(feedback, false, false);
-    return result;
   }
   function openingActor(battle) {
     return fightParticipants(battle).find(actor => roster().some(character => character.id === actor.characterId))?.characterId;
@@ -2968,13 +2987,32 @@
     for (const scene of state.combats) expand(scene, true);
     return state;
   }
+  class DisplayError extends Error {}
+  function displayState(body, preferredFile) {
+    view = body;
+    try {
+      restoreEventViews(body.campaign?.domain);
+      render(preferredFile);
+    } catch (cause) {
+      throw new DisplayError('工作台渲染失败', {cause});
+    }
+  }
+  function displayFailure(receipt, failure) {
+    const record = receipt ? `（第 ${receipt.sequence} 条）` : '';
+    return blockCommands(`操作已提交${record}，但工作台渲染失败。请刷新页面并核对战役记录，不要重复提交。`, failure);
+  }
+  function loadFailure(failure) {
+    const reason = failure instanceof DisplayError ? '已读到战役，但工作台渲染失败。'
+      : messages[failure.message] || '无法读取当前战役。';
+    blockCommands(reason + ' 请刷新页面核对进度。', failure);
+  }
   async function load(preferredFile = null) {
     const response = await fetch(endpoint + 'state', {
       credentials: 'same-origin', cache: 'no-store', headers: {Prefer: 'active-saves'}
     });
     const body = await response.json();
-    if (!response.ok) throw new Error(body.code || 'STORAGE_UNAVAILABLE');
-    restoreEventViews(body.campaign?.domain); view = body; render(preferredFile);
+    if (!response.ok || body?.status !== 'OK' || !body.storage) throw new Error(body?.code || 'STORAGE_UNAVAILABLE');
+    displayState(body, preferredFile);
   }
   async function digest(action, epoch, revision, fields) {
     const bytes = [];
@@ -3027,17 +3065,18 @@
     return [description, ...parts].join('；');
   }
   async function command(action, fields, upload = null) {
+    if (commandBlock) return {feedback: commandBlock};
     if (busy || !view) return;
     setBusy(true, progressMessage(action));
     const epoch = view.storage.epoch, revision = String(view.campaign?.revision ?? 0);
-    let submitted = false, accepted = false, rejected = false, preferredFile = null;
+    let submitted = false, accepted = false, rejected = false, receipt = null;
     try {
-      const request = await signedPost(action, epoch, revision, fields, upload, crypto.randomUUID());
+      const requestId = crypto.randomUUID();
+      const request = await signedPost(action, epoch, revision, fields, upload, requestId);
       const refreshSession = ['recover', 'open', 'pack-load', 'pack-upload'].includes(action);
       request.headers.Prefer = refreshSession ? 'return=minimal' : 'active-saves';
       submitted = true;
       const response = await fetch(endpoint + action, request);
-      rejected = !response.ok && response.status < 500;
       if (refreshSession && response.status === 204) {
         accepted = true;
         await load();
@@ -3046,12 +3085,21 @@
         else message('战役包已加载，战役已就绪。');
         return;
       }
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok || body?.status !== 'OK' || !body.storage) throw responseFailure(body || {});
+      const body = await response.json();
+      if (!response.ok) {
+        // The storage servlet also reports an uncertain commit as HTTP 409.
+        rejected = response.status < 500 && body?.status === 'ERROR'
+          && !['COMMIT_UNKNOWN', 'RULE_LIBRARY_COMMIT_UNKNOWN', 'SAVE_PENDING'].includes(body.code);
+        throw responseFailure(body || {});
+      }
+      if (body?.status !== 'OK' || (action === 'domain' && body.commandResult?.requestId !== requestId))
+        throw new Error('未收到与请求匹配的操作结果');
       accepted = true;
       if (combatMapDraft && body.commandResult && fields.action?.[0] === 'combat-command'
           && JSON.parse(fields.payload[0]).command.kind === 'MOVE') acceptMapMove();
-      preferredFile = body.savedFile || body.importedFile || null;
+      receipt = body.commandResult;
+      if (!body.storage) throw new Error('操作结果中缺少当前状态');
+      const preferredFile = body.savedFile || body.importedFile || null;
       if (action === 'domain' && fields.action?.[0] === 'character-create') {
         const creation = byId('domain-create').elements;
         creation.fightingStyleKey.value = '';
@@ -3060,7 +3108,7 @@
       }
       if (action === 'domain' && fields.action?.[0] === 'manual-create' && body.commandResult?.subjectId) manualSelected = body.commandResult.subjectId;
       if (String(body.storage.epoch) !== String(epoch)) await load(preferredFile);
-      else { restoreEventViews(body.campaign?.domain); view = body; render(preferredFile); }
+      else displayState(body, preferredFile);
       const feedback = body.commandResult?.replayed ? '已确认先前操作，战役记录没有重复。'
         : action === 'end' ? '战役已保存并结束，可以再次打开。' : action === 'save' ? '战役已保存。'
         : action === 'pack-load' || action === 'pack-upload' ? '战役包已加载，战役已就绪。'
@@ -3073,19 +3121,31 @@
           && Boolean(focusedBattle()?.flows.some(flow => flow.status === 'ACTIVE'))) {
         byId('domain-pending-section').scrollIntoView({block: 'nearest'});
       }
-      return {feedback, receipt: body.commandResult};
+      return {feedback, receipt};
     } catch (failure) {
-      let refreshed = false;
-      try { await load(preferredFile); refreshed = true; } catch (_) { /* Keep the last visible state; no command is retried. */ }
+      if (accepted) {
+        if (failure instanceof DisplayError) return displayFailure(receipt, failure);
+        return blockCommands('操作已提交，但未能读回当前状态。请刷新页面并核对战役记录，不要重复提交。', failure);
+      }
+      if (!submitted) {
+        const feedback = '未发送操作，请检查输入后重试。';
+        message(feedback);
+        return {feedback, rejected: true};
+      }
+      const reason = rejected ? failureText(failure) : '本次操作的结果尚未确认。请核对战役记录，不要重复提交。';
+      try { await load(); }
+      catch (refreshFailure) {
+        const problem = refreshFailure instanceof DisplayError ? '工作台渲染失败' : '当前状态读取失败';
+        return blockCommands(`${reason} ${problem}，请刷新页面核对进度。`, refreshFailure);
+      }
+      if (!rejected) return blockCommands(reason + ' 已重新读取当前状态，请刷新页面后再操作。', failure);
       if (failure.message === 'RULE_LIBRARY_BLOCKED' && typeof failure.operationId === 'string') {
         blockedRuleOperationId = failure.operationId;
         renderRuleOperations();
       }
-      const feedback = accepted ? `操作已提交；${refreshed ? '已重新读取当前战役。' : '尚未读回当前状态，请重新进入页面确认进度。'}`
-        : submitted && !rejected ? `本次操作的结果尚未确认；${refreshed ? '已重新读取当前战役，请核对进度后再操作。' : '暂时无法读取状态，请重新进入页面确认进度。'}`
-        : `${failureText(failure)}${refreshed ? ' 已重新读取当前战役。' : ''}`;
+      const feedback = reason + ' 已重新读取当前战役。';
       message(feedback);
-      return {feedback, rejected: !submitted || rejected};
+      return {feedback, rejected: true};
     } finally { setBusy(false); }
   }
   function form(id, action) {
@@ -3948,12 +4008,12 @@
   window.attachHostCampaignPack(byId('campaign-package-controls'), command);
   setBusy(true, '正在读取战役…');
   document.addEventListener('dnd:storage-refresh', async () => {
-    if (busy) return;
+    if (busy || commandBlock) return;
     setBusy(true);
     try { await load(); }
-    catch (failure) { message(messages[failure.message] || '无法读取当前战役。'); }
+    catch (failure) { loadFailure(failure); }
     finally { setBusy(false); }
   });
   load().then(() => message(view.campaign ? '战役已就绪。' : '创建、打开或恢复一个战役。'))
-    .catch(failure => message(messages[failure.message] || '无法读取战役。')).finally(() => setBusy(false));
+    .catch(loadFailure).finally(() => setBusy(false));
 })();

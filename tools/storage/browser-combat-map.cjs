@@ -17,6 +17,7 @@ const arena = {id: 'arena', nodeId: world.id, name: '规则竞技场', resolutio
 const field = {id: 'field', nodeId: world.id, name: '裁定场地', resolution: 'DM', mode: 'COMBAT', width: 201, height: 201};
 const empty = {id: 'empty', nodeId: world.id, name: '空场景', resolution: 'DM', mode: 'EXPLORATION', width: 1, height: 1};
 const character = {id: 'hero', name: '战士', kind: 'PC', active: true, level: 1, hitPoints: 10, maximumHitPoints: 10,
+  history: {events: []},
   state: {proficiencyBonus: 2, classes: [], knownCantrips: [], resources: [], equipment: [], proficiencies: [],
     health: {dead: false}, rest: {active: null}}};
 const manual = {id: 'manual', name: '<自由卡>', kind: 'NPC', active: true};
@@ -24,6 +25,7 @@ const monsterRule = {moduleKey: 'test', ruleType: 'adventure.monster', ruleKey: 
 const environment = {moduleKey: 'test', ruleType: 'adventure.environment', ruleKey: 'environment.antimagic'};
 
 const projection = {
+  creationNumbers: {wolf: 1, 'other-wolf': 2}, latestChecks: {}, eventTail: 2,
   characters: [character], manual: {characters: [{current: manual}]},
   nodes: [{id: world.id, name: '世界节点', adjacent: []}], items: [],
   roots: [
@@ -41,7 +43,7 @@ const projection = {
     clocks: [world, ...[arena, field, empty].map(scene => sceneRef(scene.id))].map(space => ({space, second: 0}))
   },
   rules: {catalog: [{moduleKey: environment.moduleKey, type: environment.ruleType, key: environment.ruleKey, name: '抗魔区域'}]},
-  combats: [{events: [], current: {
+  combats: [{events: [], withdrawals: [], current: {
     combatId: arena.id, status: 'ACTIVE', round: 1, activeOrdinal: 0,
     initiative: [character.id, 'wolf'].map((characterId, i) => ({characterId, rollSource: characterId, d20: 18 - i,
       dexterityModifier: 0, total: 18 - i})),
@@ -113,6 +115,7 @@ async function run() {
           nextStateReadBarrier = null;
           if (barrier) await barrier;
           return route.fulfill({json: {
+            status: 'OK',
             storage: {state: active ? 'ACTIVE' : 'IDLE', runId: active ? 'run' : null,
               epoch: '1', residualRunIds: [], saveFiles: []},
             campaign: active ? {campaignId: 'campaign', name: '地图夹具', revision: 0, history: [], domain: projection} : null,

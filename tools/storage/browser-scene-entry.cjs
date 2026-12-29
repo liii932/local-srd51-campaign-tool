@@ -14,6 +14,7 @@ const sceneRef = id => ({kind: 'SCENE', id});
 const scenes = ['full', 'visited', 'dm'].map(id => ({id, name: id, nodeId: anchor.id, width: 12, height: 8,
   resolution: id === 'dm' ? 'DM' : 'RULES', mode: 'EXPLORATION'}));
 const ruleCards = ['returning', 'former', 'newcomer'].map(id => ({id, name: id, kind: 'PC', active: true, level: 1,
+  history: {events: []},
   hitPoints: 10, maximumHitPoints: 10, state: {proficiencyBonus: 2, classes: [], equipment: [], resources: [],
     proficiencies: [], knownCantrips: [], health: {dead: false}, rest: {active: null}}}));
 const manual = {id: 'manual', name: '自由卡', kind: 'NPC', active: true};
@@ -21,7 +22,7 @@ const resident = {id: 'resident', name: '已在场的自由卡', kind: 'NPC', ac
 const monsterRule = {moduleKey: 'fixture', ruleType: 'adventure.monster', ruleKey: 'monster.wolf'};
 const fullRoster = Array.from({length: 64}, (_, n) => ({monsterId: `wolf-${n}`, monster: monsterRule,
   disposition: n === 63 ? 'CAPTURED' : 'FREE', hitPoints: 11}));
-const battle = (id, monsters, members) => ({events: [], members: members.map(characterId => ({characterId})),
+const battle = (id, monsters, members) => ({events: [], withdrawals: [], members: members.map(characterId => ({characterId})),
   current: {combatId: id, status: 'EXPLORATION', version: 0, initiative: [], flows: [], monsterRests: [],
     concentrationHolders: [], shields: [], readyPreparations: [], ongoingEffects: [], environmentZones: [], monsters,
     observation: {cells: [], pairs: [], checks: []},
@@ -31,6 +32,7 @@ const combats = [battle('full', fullRoster, []), battle('visited', [], ['returni
 const projection = {
   // Small character and batch limits let the fixture exercise both with a few participants.
   sceneAdmissionLimits: {ruleSubjects: 64, ruleCharacters: 2, transferSubjects: 2},
+  creationNumbers: {}, latestChecks: {}, eventTail: 0,
   characters: ruleCards, manual: {characters: [manual, resident].map(current => ({current}))}, combats, roots: [], items: [],
   participation: {members: [], controls: [], shares: [], exploration: []},
   rules: {catalog: []}, nodes: [{id: anchor.id, name: '锚点', adjacent: []}],
@@ -65,8 +67,20 @@ async function run() {
       }
       if (requestOrigin === origin && request.method() === 'POST' && pathname === '/api/host/storage/domain') {
         const body = new URLSearchParams(request.postData());
-        submissions.push({action: body.get('action'), payload: JSON.parse(body.get('payload'))});
-        return route.fulfill({json: state});
+        const payload = JSON.parse(body.get('payload'));
+        submissions.push({action: body.get('action'), payload});
+        const requestId = request.headers()['x-request-id'];
+        const space = sceneRef(payload.sceneId);
+        const after = {...projection.space, focus: {space, generation: 4}};
+        const positions = projection.positions.map(row => {
+          const entry = payload.subjects.find(subject => subject.id === row.characterId);
+          return entry ? {...row, space, version: row.version + 1, side: Number(entry.side),
+            grid: {x: Number(entry.x), y: Number(entry.y)}} : row;
+        });
+        const root = {kind: 'scene-enter', operationId: requestId, sequence: 1, space: {
+          before: projection.space, after, beforePositions: projection.positions, afterPositions: positions, request: body.get('payload')}};
+        return route.fulfill({json: {...state, commandResult: {requestId, sequence: root.sequence, replayed: false},
+          campaign: {...state.campaign, revision: 3, domain: {...projection, space: after, positions, eventTail: root.sequence, roots: [root]}}}});
       }
       return route.abort();
     });
@@ -237,7 +251,7 @@ async function run() {
     assert.ok(await button.isEnabled());
     assert.deepEqual(submissions, []);
     await button.click();
-    await page.getByText('战役已更新。', {exact: true}).waitFor();
+    await page.locator('#storage-message').filter({hasText: /第 1 条.*锚点 → dm.*returning \(10, 0\).*自由卡 \(0, 0\)/}).waitFor();
     assert.deepEqual(submissions, [{action: 'scene-enter', payload: {sceneId: 'dm',
       subjects: [{id: 'returning', version: '3', x: '10', y: '0', side: '1'},
         {id: 'manual', version: '3', x: '0', y: '0', side: '0'}], focus: {space: anchor, generation: '3'}}}]);
